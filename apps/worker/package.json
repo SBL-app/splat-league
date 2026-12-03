@@ -1,0 +1,17 @@
+{
+  "name": "@splat-league/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@splat-league/core": "workspace:*",
+    "@splat-league/db": "workspace:*",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  }
+}
