@@ -1,0 +1,159 @@
+# splat-league — Spécification
+
+> Nom provisoire. Plateforme de gestion de ligues Splatoon 3 : site web + bot Discord + (v2) import automatique des résultats SplatNet 3.
+> Inspiration fonctionnelle : sendou.ink (UX, fonctionnalités) et Splatelo (import SplatNet). Aucun code repris.
+
+## 1. Périmètre par version
+
+| Version | Contenu |
+|---|---|
+| **v1** | Organisations, ligues, saisons, divisions, équipes, rosters, mouvements de joueurs, calendrier round-robin, planification, reports, pick/ban, saisie manuelle des scores, classement, site public, bot Discord, back-office staff. |
+| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels. |
+| Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo. |
+
+## 2. Modèle du domaine
+
+```
+Organization (= 1 serveur Discord)
+ └─ League
+     └─ Season
+         └─ Division (rang 1 = plus haute)
+             ├─ SeasonTeam (inscription d'une Team à la saison, porte le roster)
+             └─ Week → Match → Game
+Team (durable, traverse les saisons)
+Player (= compte Discord) + historique des pseudos en jeu
+```
+
+- Toutes les tables portent un `organization_id` dès la v1 (multi-organisation prévu ; une seule organisation créée à la main en v1).
+- Un seul bot sert toutes les organisations ; l'organisation est identifiée par l'id du serveur Discord.
+
+## 3. Rôles
+
+| Rôle | Source | Droits |
+|---|---|---|
+| Admin d'organisation | Rôle Discord configurable | Tout. |
+| Staff | Rôle Discord configurable | Valide les mouvements et reports, tranche les litiges, saisit/corrige des scores. Peut agir sur toutes les divisions. |
+| Staff référent | Assignation par division (1..n) | Reçoit en priorité les notifications de sa division. |
+| Capitaine | Par équipe (1..n), dans l'application | Gère l'équipe, le roster, planifie, déclare/valide les scores, fait le pick/ban, demande les reports. Doit faire partie du roster. |
+| Joueur | Compte Discord | S'inscrit, déclare son pseudo en jeu. |
+
+Notifications staff : mention Discord du/des référent(s) dans un salon staff + file « à traiter » filtrable par division dans le back-office.
+
+## 4. Identité
+
+- Authentification : **Discord OAuth uniquement** (site et bot partagent l'identité Discord).
+- Pseudo en jeu `nom#1234` déclaré à l'inscription. Changement interdit en saison sauf déclaration via site/bot ; **historique daté** conservé (sert à l'association des parties en v2). Pas de notification staff.
+
+## 5. Saisons, divisions, équipes
+
+- Les équipes s'inscrivent pendant une période d'inscription ; l'admin les **place manuellement** dans les divisions. Nombre de divisions et d'équipes par division libre.
+- Team durable : réinscription à chaque saison, option « reprendre le roster précédent » ; le roster d'une saison n'a aucune contrainte vis-à-vis de la précédente. Historique des saisons visible sur pages équipe et joueur.
+- Création d'équipe : un capitaine crée l'équipe sur le site, invite par lien ; le joueur se connecte via Discord, renseigne son pseudo en jeu, rejoint.
+
+### Roster
+
+- Maximum **8 joueurs**, pas de titulaire/remplaçant.
+- Un joueur appartient à **une seule équipe par saison**.
+
+### Mouvements de joueurs (à partir de la semaine 1)
+
+- Avant la semaine 1 : ajouts libres, sans quota.
+- Quotas **par équipe et par saison** : **2 ajouts** + **2 transferts entrants** (le transfert A → B consomme le quota de B).
+- Aucun ajout/transfert si le roster est à 8.
+- Départs libres, sans quota.
+- Pas de fenêtre de transfert.
+- Transfert : demandé par un capitaine de B → accepté par le joueur → **validé par le staff**. L'équipe A est notifiée.
+- Tous les mouvements (ajouts, transferts, départs) sont **validés par le staff** (règle susceptible d'être assouplie plus tard).
+- **Règle de division** : un joueur de la division n peut être transféré vers une division m si **m ≤ n + 1** (descente d'au plus une division, montée libre). Ex. : D1 → D1/D2 seulement ; D7 → D1 autorisé.
+
+## 6. Calendrier
+
+- Une saison = **round-robin simple** par division, généré automatiquement (méthode du cercle, exemption si nombre impair).
+- **1 match par semaine**. Semaine = lundi 00:00 → dimanche 23:59, fuseau configurable par organisation (défaut `Europe/Paris`).
+- Après la dernière semaine : **semaine(s) de rattrapage** pour les matchs reportés (défaut 1, configurable jusqu'à 2).
+- Pas de montée/descente. Playoffs optionnels en v2.
+
+## 7. Planification
+
+- Un capitaine propose **autant de créneaux qu'il veut** ; un capitaine adverse en accepte un → l'heure du match est fixée et publiée.
+- Relance des capitaines si aucun créneau n'est fixé le jeudi.
+- Rappel automatique **1 h avant** le match.
+
+## 8. Reports
+
+- Quota : **2 reports par équipe et par saison**, **1 en attente maximum**.
+- Report demandé : accord des **deux équipes** + **validation staff**. Le match passe en semaine de rattrapage.
+- **Match non planifié à la deadline** → report automatique, compté pour **les deux équipes** :
+  - une équipe hors quota (2 reports utilisés ou 1 déjà en attente) → **forfait pour elle** ;
+  - les deux hors quota → **décision staff**.
+- **Match planifié mais non joué** → décision staff : report ou forfait d'une équipe.
+- **Match non joué à la fin du rattrapage** → décision staff.
+
+## 9. Format de match
+
+- **Bo7** (premier à 4 manches).
+- **Modes des manches imposés par l'organisation, par semaine.**
+- Cartes, au choix par semaine :
+  - **imposées** : l'organisation fixe la carte de chaque manche ;
+  - **pick/ban** : voir ci-dessous.
+- Liste de cartes par mode et par semaine configurable, avec option « toutes les cartes du jeu ».
+- Cartes et modes de Splatoon 3 : **liste statique dans le code**.
+
+### Pick/ban
+
+1. **Manche 0** en Guerre de territoire, carte imposée par l'organisation. **Ne compte pas au score** ; sert à déterminer qui bannit/choisit.
+2. Manche 1 : le gagnant de la manche 0 **bannit** (1 carte, nombre configurable), le perdant **choisit** dans la liste du mode de la manche.
+3. Manches suivantes : le gagnant de la manche précédente bannit, le perdant choisit.
+4. Une carte déjà jouée dans le match est exclue.
+5. Délai par action : **2 min** (configurable par organisation). Dépassé : pas de ban / carte tirée au hasard parmi les restantes.
+6. Déroulé en direct dans le fil Discord du match, via boutons ; après chaque manche, n'importe quel capitaine clique sur le vainqueur.
+
+## 10. Scores et classement
+
+- Saisie **manche par manche** (vainqueur, carte, mode) :
+  - pick/ban : saisie en direct pendant le déroulé ;
+  - cartes imposées : saisie à la fin du match.
+- Score final soumis au **capitaine adverse** : validation explicite ou **automatique après 24 h**. Contestation → décision du staff (référent notifié).
+- Points : victoire **3**, défaite **0**. Forfait = **4-0**. Pas de double forfait.
+- Départage : points → **différence de manches** → confrontation directe → **match(s) de départage**.
+- Égalité en cours de saison : normale, rang partagé, aucune alerte.
+- Égalité persistante à la clôture (cas possible : égalité circulaire à 3+ équipes) : alerte staff ; le staff crée un ou plusieurs **matchs de départage** (Bo7, même déroulé qu'un match normal) dans une semaine de départage. Ils ne comptent ni dans les points ni dans la différence de manches : ils ne servent qu'à ordonner les équipes encore à égalité.
+
+## 11. Bot Discord
+
+À la création d'une division, le bot crée une **catégorie** contenant :
+- `#résultats` (annonce des résultats validés),
+- `#matchs-de-la-semaine` (annonce des matchs de la semaine qui commence),
+- `#discussion` (général),
+- un **fil privé par match** (membres des deux équipes + staff référent) : planification, pick/ban, saisie des scores, rappels, report, contestation.
+
+Salons visibles par tout le serveur ; seuls les fils de match sont privés.
+Commandes slash : inscription, voir son équipe, classement, changement de pseudo en jeu.
+Inscription d'équipe, roster, mouvements et back-office restent sur le site.
+
+## 12. Site web
+
+- Lecture **publique sans connexion** : classements, calendrier, résultats, détail des manches d'un match, pages équipe et joueur.
+- Connexion requise pour agir.
+- Back-office admin/staff : configuration des saisons/divisions/semaines (modes, cartes, format), placement des équipes, file « à traiter », validation des mouvements et reports, litiges, corrections.
+- Français uniquement, textes en dur.
+
+## 13. v2 — Import SplatNet 3 (modèle Splatelo)
+
+- Liaison **volontaire** du compte Nintendo sur le site ; `session_token` **chiffré au repos** (AES-256-GCM, clé hors base). Déliage = suppression immédiate.
+- Token `f` via **nxapi-znca-api** : client à enregistrer auprès de nxapi-auth ; consentement explicite des joueurs (id_token/coral token transmis à un tiers).
+- Interrogation des parties privées **uniquement dans la fenêtre du match** (dès l'heure prévue, ~2 h 30 max).
+- Association d'une partie : mode + carte prévus + joueurs adverses (pseudo / id npln, avec l'historique des pseudos).
+- Résultat importé **validé automatiquement**. Secours : un staff sélectionne les manches dans l'historique.
+- Prérequis posés dès la v1 : heure de match précise, mode et carte de chaque manche stockés.
+- Risques connus : usage non officiel (CGU Nintendo), dépendance à nxapi, historique limité aux 50 dernières parties privées.
+
+## 14. Stack et infrastructure
+
+- Monorepo **pnpm**, TypeScript :
+  - `apps/web` : React Router v7 (framework mode)
+  - `apps/bot` : discord.js
+  - `packages/db` : Drizzle + PostgreSQL, règles métier partagées
+  - `apps/worker` : import SplatNet (v2)
+- Hébergement : VPS IONOS 4 vCore / 4 Go RAM / 120 Go NVMe, **docker-compose** + **Caddy** (HTTPS), sauvegarde Postgres quotidienne.
+- Nom et domaine : à définir (placeholder `splat-league`).
