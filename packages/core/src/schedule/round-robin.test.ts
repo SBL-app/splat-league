@@ -41,6 +41,21 @@ test("aucune équipe deux fois dans une même ronde", () => {
   }
 });
 
+test("chaque paire exactement une fois et domicile/extérieur équilibré (|écart| ≤ 1) pour n = 2..12", () => {
+  for (let n = 2; n <= 12; n++) {
+    const rounds = generateRoundRobin(teams(n));
+    const pairs = rounds.flatMap((r) => r.pairings.map((p) => key(p.home, p.away)));
+    expect(pairs).toHaveLength((n * (n - 1)) / 2);
+    expect(new Set(pairs).size).toBe(pairs.length);
+    const diff = new Map(teams(n).map((t) => [t, 0]));
+    for (const p of rounds.flatMap((r) => r.pairings)) {
+      diff.set(p.home, diff.get(p.home)! + 1);
+      diff.set(p.away, diff.get(p.away)! - 1);
+    }
+    for (const d of diff.values()) expect(Math.abs(d)).toBeLessThanOrEqual(1);
+  }
+});
+
 test("< 2 équipes ou doublons → throw", () => {
   expect(() => generateRoundRobin(["a"])).toThrow();
   expect(() => generateRoundRobin(["a", "a"])).toThrow();

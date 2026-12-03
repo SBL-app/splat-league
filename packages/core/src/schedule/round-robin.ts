@@ -1,28 +1,34 @@
 export type Pairing = { home: string; away: string };
 export type Round = { pairings: Pairing[]; bye: string | null };
 
-/** Méthode du cercle. Lance si < 2 équipes ou identifiants dupliqués. */
+/**
+ * Méthode du cercle (polygone) : n pair → pivot = dernière équipe ; n impair → le pivot est un fantôme
+ * (son adversaire est exempt). Ronde r : les équipes i, j < m (m = N-1) se rencontrent si i + j ≡ r (mod m),
+ * i = j rencontre le pivot. Domicile = j dans les (m-1)/2 résidus qui suivent i : chaque équipe est
+ * exactement équilibrée hors pivot, le pivot alterne par ronde → |domicile − extérieur| ≤ 1 (0 si n impair).
+ * Lance si < 2 équipes ou identifiants dupliqués.
+ */
 export function generateRoundRobin(teamIds: readonly string[]): Round[] {
   if (teamIds.length < 2) throw new Error("At least 2 teams required");
   if (new Set(teamIds).size !== teamIds.length) throw new Error("Duplicate team ids");
 
-  const slots: (string | null)[] = [...teamIds];
-  if (slots.length % 2) slots.push(null); // fantôme : son adversaire est exempt
-  const n = slots.length;
+  const size = teamIds.length + (teamIds.length % 2); // N pair
+  const m = size - 1;
+  const id = (k: number): string | null => teamIds[k] ?? null; // k >= n → fantôme
 
-  return Array.from({ length: n - 1 }, (_, r) => {
+  return Array.from({ length: m }, (_, r) => {
     const pairings: Pairing[] = [];
     let bye: string | null = null;
-    for (let i = 0; i < n / 2; i++) {
-      const a = slots[i]!;
-      const b = slots[n - 1 - i]!;
-      const flip = (r + i) % 2 === 1; // alterne domicile/extérieur
-      const [home, away] = flip ? [b, a] : [a, b];
-      if (home === null) bye = away;
-      else if (away === null) bye = home;
+    for (let i = 0; i < m; i++) {
+      const j = (((r - i) % m) + m) % m;
+      let home: string | null;
+      let away: string | null;
+      if (i === j) [home, away] = r % 2 === 0 ? [id(i), id(m)] : [id(m), id(i)];
+      else if (i < j) [home, away] = (j - i + m) % m <= (m - 1) / 2 ? [id(i), id(j)] : [id(j), id(i)];
+      else continue;
+      if (home === null || away === null) bye = home ?? away;
       else pairings.push({ home, away });
     }
-    slots.splice(1, 0, slots.pop()!); // rotation, slots[0] fixe
     return { pairings, bye };
   });
 }
