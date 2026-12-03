@@ -1,0 +1,13 @@
+services:
+  postgres:
+    image: postgres:17
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: splat
+      POSTGRES_PASSWORD: splat
+      POSTGRES_DB: splat_league
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
