@@ -1,7 +1,7 @@
 import type { ModeId, Side, StageId } from "@splat-league/core";
 import { sql } from "drizzle-orm";
 import {
-  boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, unique,
+  boolean, check, date, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, unique,
   uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
@@ -284,6 +284,25 @@ export const games = pgTable(
     primaryKey({ columns: [t.matchId, t.number] }),
     check("games_number", sql`${t.number} BETWEEN 0 AND 7`),
     sideCheck("games_winner", { name: "winner" }),
+  ],
+);
+
+/** Composition d'une manche (qui a joué de chaque côté), alimentée par l'import SplatNet 3 (ADR 0001). */
+export const gamePlayers = pgTable(
+  "game_players",
+  {
+    organizationId: orgId(),
+    matchId: uuid("match_id").notNull(),
+    gameNumber: integer("game_number").notNull(),
+    side: text("side").$type<Side>().notNull(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.matchId, t.gameNumber, t.userId] }),
+    foreignKey({ columns: [t.matchId, t.gameNumber], foreignColumns: [games.matchId, games.number] }).onDelete("cascade"),
+    sideCheck("game_players_side", { name: "side" }),
+    index().on(t.userId),
   ],
 );
 
