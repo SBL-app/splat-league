@@ -96,6 +96,7 @@ export const divisions = pgTable(
 export const divisionStaff = pgTable(
   "division_staff",
   {
+    organizationId: orgId(),
     divisionId: uuid("division_id").notNull().references(() => divisions.id, { onDelete: "cascade" }),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
@@ -184,6 +185,7 @@ export const weeks = pgTable(
 export const weekGames = pgTable(
   "week_games",
   {
+    organizationId: orgId(),
     weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
     number: integer("number").notNull(),
     mode: text("mode").notNull(),
@@ -196,6 +198,7 @@ export const weekGames = pgTable(
 export const weekPools = pgTable(
   "week_pools",
   {
+    organizationId: orgId(),
     weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
     mode: text("mode").notNull(),
     allStages: boolean("all_stages").notNull().default(true),
@@ -231,6 +234,7 @@ export const matches = pgTable(
 );
 
 export const slotProposals = pgTable("slot_proposals", {
+  organizationId: orgId(),
   id: id(),
   matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
   proposedBy: uuid("proposed_by").notNull().references(() => users.id),
@@ -252,6 +256,7 @@ export const postponements = pgTable("postponements", {
 export const games = pgTable(
   "games",
   {
+    organizationId: orgId(),
     matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
     number: integer("number").notNull(),
     mode: text("mode").notNull(),
@@ -269,6 +274,7 @@ export const games = pgTable(
 export const pickbanActions = pgTable(
   "pickban_actions",
   {
+    organizationId: orgId(),
     id: id(),
     matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
     gameNumber: integer("game_number").notNull(),

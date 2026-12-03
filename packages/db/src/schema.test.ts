@@ -1,7 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { createTestDb } from "./test-db";
 import {
-  divisions, leagues, matches, organizations, rosterEntries, seasonTeams, seasons, teams, users,
+  divisions, leagues, matches, organizations, weeks, rosterEntries, seasonTeams, seasons, teams, users,
 } from "./schema";
 
 async function seed() {
@@ -30,7 +31,7 @@ async function seed() {
 
 describe("schéma", () => {
   test("migrations appliquées et chaîne org→league→season→division→season_team insérable", async () => {
-    const { db, org, mkTeam } = await seed();
+    const { org, mkTeam } = await seed();
     const st = await mkTeam("A");
     expect(st.organizationId).toBe(org.id);
     expect(org.timezone).toBe("Europe/Paris");
@@ -44,7 +45,9 @@ describe("schéma", () => {
       organizationId: org.id, seasonId: season.id, seasonTeamId: st.id, userId: user.id,
     });
     await db.insert(rosterEntries).values(row(a));
-    await expect(db.insert(rosterEntries).values(row(b))).rejects.toThrow();
+    await expect(db.insert(rosterEntries).values(row(b))).rejects.toSatisfy(
+      (e: any) => e.cause?.code === "23505" && e.cause?.constraint === "roster_entries_active_player",
+    );
   });
 
   test("après left_at renseigné, le joueur peut rejoindre une autre équipe de la saison", async () => {
@@ -55,12 +58,18 @@ describe("schéma", () => {
     });
     await db.insert(rosterEntries).values({ ...row(a), leftAt: new Date() });
     await db.insert(rosterEntries).values(row(b));
+    const rows = await db
+      .select()
+      .from(rosterEntries)
+      .where(and(eq(rosterEntries.seasonId, season.id), eq(rosterEntries.userId, user.id)));
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((r) => r.leftAt !== null)).toHaveLength(1);
+    expect(rows.filter((r) => r.leftAt === null)).toHaveLength(1);
   });
 
   test("match avec team_a = team_b → violation de check", async () => {
     const { db, org, div, mkTeam } = await seed();
     const a = await mkTeam("A");
-    const { weeks } = await import("./schema");
     const [w] = await db
       .insert(weeks)
       .values({ organizationId: org.id, divisionId: div.id, index: 1, startsAt: new Date(), endsAt: new Date() })
@@ -70,6 +79,6 @@ describe("schéma", () => {
         organizationId: org.id, divisionId: div.id, weekId: w!.id, originalWeekId: w!.id,
         teamAId: a.id, teamBId: a.id,
       }),
-    ).rejects.toThrow();
+    ).rejects.toSatisfy((e: any) => e.cause?.code === "23514" && e.cause?.constraint === "matches_distinct_teams");
   });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "7205842c-c2bb-4eb5-986a-ebb055827749",
+  "id": "a9cd3b14-bcd4-4f78-9d4f-98ff8a6f60e4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -132,6 +132,12 @@
       "name": "division_staff",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "division_id": {
           "name": "division_id",
           "type": "uuid",
@@ -154,6 +160,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "division_staff_organization_id_organizations_id_fk": {
+          "name": "division_staff_organization_id_organizations_id_fk",
+          "tableFrom": "division_staff",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "division_staff_division_id_divisions_id_fk": {
           "name": "division_staff_division_id_divisions_id_fk",
           "tableFrom": "division_staff",
@@ -315,6 +334,12 @@
       "name": "games",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "match_id": {
           "name": "match_id",
           "type": "uuid",
@@ -355,6 +380,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "games_organization_id_organizations_id_fk": {
+          "name": "games_organization_id_organizations_id_fk",
+          "tableFrom": "games",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "games_match_id_matches_id_fk": {
           "name": "games_match_id_matches_id_fk",
           "tableFrom": "games",
@@ -798,6 +836,12 @@
       "name": "pickban_actions",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "id": {
           "name": "id",
           "type": "uuid",
@@ -876,6 +920,19 @@
         }
       },
       "foreignKeys": {
+        "pickban_actions_organization_id_organizations_id_fk": {
+          "name": "pickban_actions_organization_id_organizations_id_fk",
+          "tableFrom": "pickban_actions",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "pickban_actions_match_id_matches_id_fk": {
           "name": "pickban_actions_match_id_matches_id_fk",
           "tableFrom": "pickban_actions",
@@ -1533,6 +1590,12 @@
       "name": "slot_proposals",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "id": {
           "name": "id",
           "type": "uuid",
@@ -1576,6 +1639,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "slot_proposals_organization_id_organizations_id_fk": {
+          "name": "slot_proposals_organization_id_organizations_id_fk",
+          "tableFrom": "slot_proposals",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "slot_proposals_match_id_matches_id_fk": {
           "name": "slot_proposals_match_id_matches_id_fk",
           "tableFrom": "slot_proposals",
@@ -1808,6 +1884,12 @@
       "name": "week_games",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "week_id": {
           "name": "week_id",
           "type": "uuid",
@@ -1842,6 +1924,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "week_games_organization_id_organizations_id_fk": {
+          "name": "week_games_organization_id_organizations_id_fk",
+          "tableFrom": "week_games",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "week_games_week_id_weeks_id_fk": {
           "name": "week_games_week_id_weeks_id_fk",
           "tableFrom": "week_games",
@@ -1879,6 +1974,12 @@
       "name": "week_pools",
       "schema": "",
       "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "week_id": {
           "name": "week_id",
           "type": "uuid",
@@ -1915,6 +2016,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "week_pools_organization_id_organizations_id_fk": {
+          "name": "week_pools_organization_id_organizations_id_fk",
+          "tableFrom": "week_pools",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "week_pools_week_id_weeks_id_fk": {
           "name": "week_pools_week_id_weeks_id_fk",
           "tableFrom": "week_pools",
