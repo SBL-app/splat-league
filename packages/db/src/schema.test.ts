@@ -81,4 +81,26 @@ describe("schéma", () => {
       }),
     ).rejects.toSatisfy((e: any) => e.cause?.code === "23514" && e.cause?.constraint === "matches_distinct_teams");
   });
+
+  test("forfeit_loser cohérent avec status=forfeit → violation de check sinon", async () => {
+    const { db, org, div, mkTeam } = await seed();
+    const [a, b] = [await mkTeam("A"), await mkTeam("B")];
+    const [w] = await db
+      .insert(weeks)
+      .values({ organizationId: org.id, divisionId: div.id, index: 1, startsAt: new Date(), endsAt: new Date() })
+      .returning();
+    const base = { organizationId: org.id, divisionId: div.id, weekId: w!.id, originalWeekId: w!.id, teamAId: a.id, teamBId: b.id };
+    const violates = (e: any) => e.cause?.code === "23514" && e.cause?.constraint === "matches_forfeit_consistency";
+    await expect(db.insert(matches).values({ ...base, status: "forfeit" })).rejects.toSatisfy(violates);
+    await expect(db.insert(matches).values({ ...base, forfeitLoser: "A" })).rejects.toSatisfy(violates);
+    await db.insert(matches).values({ ...base, status: "forfeit", forfeitLoser: "A" });
+  });
+
+  test("suppression d'une division → season_teams.division_id passe à NULL", async () => {
+    const { db, div, mkTeam } = await seed();
+    const st = await mkTeam("A");
+    await db.delete(divisions).where(eq(divisions.id, div.id));
+    const [row] = await db.select().from(seasonTeams).where(eq(seasonTeams.id, st.id));
+    expect(row!.divisionId).toBeNull();
+  });
 });

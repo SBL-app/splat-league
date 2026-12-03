@@ -17,6 +17,20 @@ export class SeasonNotEditableError extends Error {
   }
 }
 
+export class DivisionNotFoundError extends Error {
+  constructor(divisionId: string) {
+    super(`Division ${divisionId} not found`);
+    this.name = "DivisionNotFoundError";
+  }
+}
+
+export class NotEnoughTeamsError extends Error {
+  constructor(divisionId: string, count: number) {
+    super(`Division ${divisionId} has ${count} team(s), at least 2 required`);
+    this.name = "NotEnoughTeamsError";
+  }
+}
+
 /** Crée semaines (rondes + rattrapage) et matchs d'une division, en une transaction. */
 export async function generateDivisionSchedule(
   db: Db,
@@ -29,7 +43,7 @@ export async function generateDivisionSchedule(
       .innerJoin(seasons, eq(seasons.id, divisions.seasonId))
       .innerJoin(organizations, eq(organizations.id, seasons.organizationId))
       .where(eq(divisions.id, divisionId));
-    if (!row) throw new Error(`Division ${divisionId} not found`);
+    if (!row) throw new DivisionNotFoundError(divisionId);
     const { season, timezone } = row;
 
     if (season.status !== "draft" && season.status !== "registration") {
@@ -42,7 +56,8 @@ export async function generateDivisionSchedule(
       .select({ id: seasonTeams.id })
       .from(seasonTeams)
       .where(eq(seasonTeams.divisionId, divisionId));
-    const rounds = generateRoundRobin(teamRows.map((t) => t.id)); // throws if < 2 teams
+    if (teamRows.length < 2) throw new NotEnoughTeamsError(divisionId, teamRows.length);
+    const rounds = generateRoundRobin(teamRows.map((t) => t.id));
 
     const bounds = buildSeasonWeeks(season.firstMonday, rounds.length, season.catchupWeeks as 1 | 2, timezone);
     const organizationId = season.organizationId;

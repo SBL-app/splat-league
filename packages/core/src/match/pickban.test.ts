@@ -68,13 +68,44 @@ describe("pickban", () => {
     expect(applyPickBan(s, { type: "ban", by: "B", stage: "s2" })).toEqual({ ok: false, error: "STAGE_UNAVAILABLE" });
   });
 
-  test("ban qui viderait la liste → BAN_WOULD_EMPTY_POOL", () => {
+  test("une seule carte disponible à l'entrée en ban → pas de ban, direct au pick", () => {
     const c = cfg({ pools: { TW: ["t1"], SZ: ["s1", "s2"], TC: [], RM: [], CB: [] } });
     let s = run(startPickBan(c), { type: "result", winner: "A" }, { type: "ban", by: "A", stage: "s1" });
     s = run(s, { type: "pick", by: "B", stage: "s2" }, { type: "result", winner: "A" });
-    // manche 2 : pool de 2, 1 jouée (s2), s1 dispo seul
+    // manche 2 : s2 jouée, s1 seule dispo → rien à bannir
     expect(availableStages(s)).toEqual(["s1"]);
-    expect(applyPickBan(s, { type: "ban", by: "A", stage: "s1" })).toEqual({ ok: false, error: "BAN_WOULD_EMPTY_POOL" });
+    expect(s.phase).toEqual({ kind: "pick", game: 2, by: "B" });
+  });
+
+  test("bansPerTurn=2 : après un ban il ne reste qu'une carte → bans restants sautés, pick", () => {
+    const c = cfg({ bansPerTurn: 2, pools: { TW: ["t1"], SZ: ["s1", "s2"], TC: [], RM: [], CB: [] } });
+    const s = run(startPickBan(c), { type: "result", winner: "A" }, { type: "ban", by: "A", stage: "s1" });
+    expect(s.phase).toEqual({ kind: "pick", game: 1, by: "B" });
+    expect(availableStages(s)).toEqual(["s2"]);
+  });
+
+  test("config invalide → startPickBan lève", () => {
+    expect(() => startPickBan(cfg({ modes: ["SZ", "SZ", "SZ", "SZ", "SZ", "SZ"] }))).toThrow(/7/);
+    expect(() => startPickBan(cfg({ modes: ["SZ", "SZ", "SZ", "SZ", "SZ", "SZ", "SZ", "SZ"] }))).toThrow(/7/);
+    expect(() => startPickBan(cfg({ modes: ["SZ", "SZ", "SZ", "TC", "SZ", "SZ", "SZ"] }))).toThrow(/TC/);
+  });
+
+  test("modes multiples : pool du mode modes[k-1] utilisé et mode enregistré par manche", () => {
+    const c = cfg({
+      modes: ["SZ", "TC", "RM", "CB", "SZ", "TC", "RM"],
+      pools: { TW: ["t1"], SZ: ["s1", "s2"], TC: ["c1", "c2"], RM: ["r1", "r2"], CB: ["b1", "b2"] },
+      bansPerTurn: 0,
+    });
+    let s = run(startPickBan(c), { type: "result", winner: "A" });
+    const expected = [["SZ", ["s1", "s2"]], ["TC", ["c1", "c2"]], ["RM", ["r1", "r2"]], ["CB", ["b1", "b2"]]] as const;
+    expected.forEach(([mode, pool], k) => {
+      expect(s.phase.kind).toBe("pick");
+      expect(availableStages(s)).toEqual(pool);
+      const by = (s.phase as { by: "A" | "B" }).by;
+      s = run(s, { type: "pick", by, stage: pool[0] }, { type: "result", winner: k % 2 === 0 ? "A" : "B" });
+      expect(s.games.at(-1)).toMatchObject({ number: k + 1, mode, stage: pool[0] });
+    });
+    expect(s.games.map((g) => g.mode)).toEqual(["TW", "SZ", "TC", "RM", "CB"]);
   });
 
   test("toutes les cartes du mode jouées → les jouées redeviennent disponibles", () => {

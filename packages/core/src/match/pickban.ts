@@ -27,6 +27,10 @@ const other = (s: Side): Side => (s === "A" ? "B" : "A");
 const err = (error: PickBanError) => ({ ok: false, error }) as const;
 
 export function startPickBan(config: PickBanConfig): PickBanState {
+  if (config.modes.length !== 7) throw new Error(`PickBanConfig.modes must have 7 entries, got ${config.modes.length}`);
+  for (const m of new Set(config.modes)) {
+    if (!(config.pools[m]?.length > 0)) throw new Error(`PickBanConfig: empty stage pool for mode ${m}`);
+  }
   return { config, games: [], bans: [], phase: { kind: "awaiting_result", game: 0, stage: config.game0Stage } };
 }
 
@@ -48,6 +52,11 @@ function toPick(state: PickBanState): PickBanState {
   return { ...state, phase: { kind: "pick", game: phase.game, by: other(phase.by) } };
 }
 
+/** Phase de ban avec <= 1 carte disponible : plus rien à bannir, on passe directement au pick. */
+function skipBansIfDeadEnd(state: PickBanState): PickBanState {
+  return state.phase.kind === "ban" && availableStages(state).length <= 1 ? toPick(state) : state;
+}
+
 export function applyPickBan(
   state: PickBanState,
   action: PickBanAction,
@@ -64,13 +73,8 @@ export function applyPickBan(
     const base = { ...state, games, bans: [] };
     if (wins >= WINS_NEEDED) return ok({ ...base, phase: { kind: "done", winner: action.winner } });
     const game = phase.game + 1;
-    return ok({
-      ...base,
-      phase:
-        config.bansPerTurn > 0
-          ? { kind: "ban", game, by: action.winner, remaining: config.bansPerTurn }
-          : { kind: "pick", game, by: other(action.winner) },
-    });
+    if (config.bansPerTurn === 0) return ok({ ...base, phase: { kind: "pick", game, by: other(action.winner) } });
+    return ok(skipBansIfDeadEnd({ ...base, phase: { kind: "ban", game, by: action.winner, remaining: config.bansPerTurn } }));
   }
 
   if (phase.kind === "awaiting_result" || phase.kind === "done") return err("WRONG_PHASE");
@@ -89,10 +93,9 @@ export function applyPickBan(
   if (action.type === "pick") return ok(afterPick(state, action.stage));
   if (avail.length === 1) return err("BAN_WOULD_EMPTY_POOL");
   const bans = [...state.bans, action.stage];
-  if (phase.kind !== "ban") return err("WRONG_PHASE");
   return ok(
-    phase.remaining > 1
-      ? { ...state, bans, phase: { ...phase, remaining: phase.remaining - 1 } }
+    phase.kind === "ban" && phase.remaining > 1
+      ? skipBansIfDeadEnd({ ...state, bans, phase: { ...phase, remaining: phase.remaining - 1 } })
       : toPick({ ...state, bans }),
   );
 }

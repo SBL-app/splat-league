@@ -1,7 +1,9 @@
 export type PlayedMatch = { kind: "regular" | "tiebreak"; teamA: string; teamB: string; scoreA: number; scoreB: number };
 export type StandingRow = {
   teamId: string; played: number; wins: number; losses: number; points: number;
-  gamesWon: number; gamesLost: number; gameDiff: number; rank: number; tiedNeedsStaff: boolean;
+  gamesWon: number; gamesLost: number; gameDiff: number; rank: number;
+  /** égalité non résolue ; ne déclencher une alerte staff qu'à la clôture de la saison */
+  tiedNeedsStaff: boolean;
 };
 export const POINTS_WIN = 3;
 export const POINTS_LOSS = 0;
@@ -48,8 +50,15 @@ export function computeStandings(teamIds: readonly string[], matches: readonly P
   let groups = [[...teamIds].sort()];
   groups = refine(groups, (id) => stats.get(id)!.points);
   groups = refine(groups, (id) => stats.get(id)!.gameDiff);
-  groups = refine(groups, (id, g) => within("regular", g, (o, p) => (o > p ? POINTS_WIN : POINTS_LOSS))(id));
-  groups = refine(groups, (id, g) => within("tiebreak", g, (o, p) => (o > p ? 1 : 0))(id));
+  // Chaque scission change les groupes : on réapplique le critère jusqu'à stabilité.
+  const untilStable = (key: (id: string, group: string[]) => number) => {
+    for (let n = groups.length; ; n = groups.length) {
+      groups = refine(groups, key);
+      if (groups.length === n) return;
+    }
+  };
+  untilStable((id, g) => within("regular", g, (o, p) => (o > p ? POINTS_WIN : POINTS_LOSS))(id));
+  untilStable((id, g) => within("tiebreak", g, (o, p) => (o > p ? 1 : 0))(id));
 
   const rows: StandingRow[] = [];
   for (const g of groups) {

@@ -42,6 +42,10 @@ describe("time", () => {
     expect(() => buildSeasonWeeks("2027-01-04", 3, 1, "Mars/Olympus")).toThrow();
   });
 
+  test("mois invalide (2027-13-03, lundi en 2028 après débordement) → throw", () => {
+    expect(() => buildSeasonWeeks("2027-13-03", 3, 1, "Europe/Paris")).toThrow();
+  });
+
   test("weekContaining: bornes incluses, hors saison → null", () => {
     const weeks = buildSeasonWeeks("2027-01-04", 2, 1, "Europe/Paris");
     expect(weekContaining(weeks, weeks[1]!.startsAt)?.index).toBe(2);

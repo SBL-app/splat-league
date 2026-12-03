@@ -19,7 +19,7 @@ export function buildSeasonWeeks(
   if (!m) throw new Error(`invalid date: ${firstMonday}`);
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const first = new TZDate(y, mo - 1, d, tz);
-  if (first.getDay() !== 1 || first.getDate() !== d) throw new Error(`not a Monday: ${firstMonday}`);
+  if (first.getDay() !== 1 || first.getDate() !== d || first.getMonth() !== mo - 1) throw new Error(`not a Monday: ${firstMonday}`);
 
   return Array.from({ length: regularWeeks + catchupWeeks }, (_, i) => {
     const start = addWeeks(first, i);

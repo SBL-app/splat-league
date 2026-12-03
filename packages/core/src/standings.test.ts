@@ -57,6 +57,29 @@ describe("computeStandings", () => {
     for (const r of rows) expect(r).toMatchObject({ played: 0, wins: 0, losses: 0, points: 0, gamesWon: 0, gamesLost: 0, gameDiff: 0 });
   });
 
+  test("h2h réappliqué après scission partielle : 4 équipes à égalité → A,B,C,D rangs 1..4", () => {
+    // h2h interne A=6,B=6,C=3,D=3 (A>B, C>D) ; points et diff globaux égaux
+    const rows = computeStandings(["A", "B", "C", "D", "E", "F"], [
+      reg("A", "B", 4, 2), reg("A", "C", 4, 2), reg("D", "A", 4, 2), reg("B", "C", 4, 2), reg("B", "D", 4, 2),
+      reg("C", "D", 4, 2), reg("C", "E", 4, 2), reg("D", "F", 4, 2), reg("E", "A", 4, 2), reg("F", "B", 4, 2),
+    ]);
+    const top = rows.filter((r) => ["A", "B", "C", "D"].includes(r.teamId));
+    expect(new Set(top.map((r) => r.points)).size).toBe(1);
+    expect(new Set(top.map((r) => r.gameDiff)).size).toBe(1);
+    expect(ids(top)).toEqual(["A", "B", "C", "D"]);
+    expect(top.map((r) => r.rank)).toEqual([rows[0]!.rank, rows[0]!.rank + 1, rows[0]!.rank + 2, rows[0]!.rank + 3]);
+    expect(top.every((r) => !r.tiedNeedsStaff)).toBe(true);
+  });
+
+  test("égalité partielle : h2h sépare C de A/B → rangs 2,2,4, tiedNeedsStaff seulement sur A et B", () => {
+    const rows = computeStandings(["A", "B", "C", "E", "F"], [
+      reg("A", "C", 4, 2), reg("B", "C", 4, 2), reg("C", "E", 4, 0), reg("E", "A", 4, 2), reg("F", "B", 4, 2),
+    ]);
+    expect(ids(rows)).toEqual(["F", "A", "B", "C", "E"]);
+    expect(rows.map((r) => r.rank)).toEqual([1, 2, 2, 4, 5]);
+    expect(rows.map((r) => r.tiedNeedsStaff)).toEqual([false, true, true, false, false]);
+  });
+
   test("équipe inconnue → erreur", () => {
     expect(() => computeStandings(["A"], [reg("A", "X", 4, 0)])).toThrow();
   });

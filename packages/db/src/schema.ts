@@ -1,3 +1,4 @@
+import type { ModeId, Side, StageId } from "@splat-league/core";
 import { sql } from "drizzle-orm";
 import {
   boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, unique,
@@ -117,7 +118,7 @@ export const seasonTeams = pgTable(
     organizationId: orgId(),
     seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
     teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
-    divisionId: uuid("division_id").references(() => divisions.id),
+    divisionId: uuid("division_id").references(() => divisions.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [unique().on(t.seasonId, t.teamId)],
@@ -174,8 +175,8 @@ export const weeks = pgTable(
     endsAt: ts("ends_at").notNull(),
     kind: weekKind("kind").notNull().default("regular"),
     mapMode: mapMode("map_mode").notNull().default("imposed"),
-    game0Mode: text("game0_mode"),
-    game0Stage: text("game0_stage"),
+    game0Mode: text("game0_mode").$type<ModeId>(),
+    game0Stage: text("game0_stage").$type<StageId>(),
     bansPerTurn: integer("bans_per_turn").notNull().default(1),
     createdAt: createdAt(),
   },
@@ -188,8 +189,8 @@ export const weekGames = pgTable(
     organizationId: orgId(),
     weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
     number: integer("number").notNull(),
-    mode: text("mode").notNull(),
-    stage: text("stage"),
+    mode: text("mode").$type<ModeId>().notNull(),
+    stage: text("stage").$type<StageId>(),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.weekId, t.number] }), check("week_games_number", sql`${t.number} BETWEEN 1 AND 7`)],
@@ -200,7 +201,7 @@ export const weekPools = pgTable(
   {
     organizationId: orgId(),
     weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
-    mode: text("mode").notNull(),
+    mode: text("mode").$type<ModeId>().notNull(),
     allStages: boolean("all_stages").notNull().default(true),
     stages: text("stages").array().notNull().default(sql`'{}'::text[]`),
     createdAt: createdAt(),
@@ -224,12 +225,13 @@ export const matches = pgTable(
     discordThreadId: text("discord_thread_id"),
     reportedBy: uuid("reported_by").references(() => users.id),
     validationDeadline: ts("validation_deadline"),
-    forfeitLoser: text("forfeit_loser"),
+    forfeitLoser: text("forfeit_loser").$type<Side>(),
     createdAt: createdAt(),
   },
   (t) => [
     check("matches_distinct_teams", sql`${t.teamAId} <> ${t.teamBId}`),
     sideCheck("matches_forfeit_loser", { name: "forfeit_loser" }),
+    check("matches_forfeit_consistency", sql`(${t.status} = 'forfeit') = (${t.forfeitLoser} IS NOT NULL)`),
   ],
 );
 
@@ -259,9 +261,9 @@ export const games = pgTable(
     organizationId: orgId(),
     matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
     number: integer("number").notNull(),
-    mode: text("mode").notNull(),
-    stage: text("stage").notNull(),
-    winner: text("winner").notNull(),
+    mode: text("mode").$type<ModeId>().notNull(),
+    stage: text("stage").$type<StageId>().notNull(),
+    winner: text("winner").$type<Side>().notNull(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -279,8 +281,8 @@ export const pickbanActions = pgTable(
     matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
     gameNumber: integer("game_number").notNull(),
     kind: pickbanKind("kind").notNull(),
-    side: text("side").notNull(),
-    stage: text("stage"),
+    side: text("side").$type<Side>().notNull(),
+    stage: text("stage").$type<StageId>(),
     timedOut: boolean("timed_out").notNull().default(false),
     at: ts("at").notNull().defaultNow(),
     createdAt: createdAt(),

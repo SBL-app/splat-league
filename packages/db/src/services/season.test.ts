@@ -2,7 +2,9 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { createTestDb } from "@splat-league/db/test";
 import { divisions, leagues, matches, organizations, seasonTeams, seasons, teams, weeks } from "../schema";
-import { ScheduleExistsError, SeasonNotEditableError, generateDivisionSchedule } from "./season";
+import {
+  DivisionNotFoundError, NotEnoughTeamsError, ScheduleExistsError, SeasonNotEditableError, generateDivisionSchedule,
+} from "./season";
 
 async function seed(nTeams: number, status: "draft" | "registration" | "running" = "registration") {
   const db = await createTestDb();
@@ -51,8 +53,18 @@ describe("generateDivisionSchedule", () => {
     expect(await db.select().from(weeks)).toHaveLength(0);
   });
 
-  test("moins de 2 équipes → erreur", async () => {
-    const { db, div } = await seed(1);
-    await expect(generateDivisionSchedule(db, div.id)).rejects.toThrow();
+  test("moins de 2 équipes → NotEnoughTeamsError, aucune semaine écrite", async () => {
+    for (const n of [0, 1]) {
+      const { db, div } = await seed(n);
+      await expect(generateDivisionSchedule(db, div.id)).rejects.toBeInstanceOf(NotEnoughTeamsError);
+      expect(await db.select().from(weeks)).toHaveLength(0);
+      expect(await db.select().from(matches)).toHaveLength(0);
+    }
+  });
+
+  test("division inconnue → DivisionNotFoundError, aucune semaine écrite", async () => {
+    const { db } = await seed(2);
+    await expect(generateDivisionSchedule(db, "00000000-0000-0000-0000-000000000000")).rejects.toBeInstanceOf(DivisionNotFoundError);
+    expect(await db.select().from(weeks)).toHaveLength(0);
   });
 });

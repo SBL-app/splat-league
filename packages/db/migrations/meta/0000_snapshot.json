@@ -1,5 +1,5 @@
 {
-  "id": "a9cd3b14-bcd4-4f78-9d4f-98ff8a6f60e4",
+  "id": "a59e20ed-db3f-49f5-a2e5-81bec0f6c49b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -749,6 +749,10 @@
         "matches_forfeit_loser": {
           "name": "matches_forfeit_loser",
           "value": "\"forfeit_loser\" IN ('A','B')"
+        },
+        "matches_forfeit_consistency": {
+          "name": "matches_forfeit_consistency",
+          "value": "(\"matches\".\"status\" = 'forfeit') = (\"matches\".\"forfeit_loser\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1469,7 +1473,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
