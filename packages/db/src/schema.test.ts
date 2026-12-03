@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { createTestDb } from "./test-db";
+import { createTestDb } from "@splat-league/db/test";
 import {
   divisions, leagues, matches, organizations, weeks, rosterEntries, seasonTeams, seasons, teams, users,
 } from "./schema";
