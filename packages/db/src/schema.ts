@@ -1,7 +1,7 @@
-import type { ModeId, Side, StageId } from "@splat-league/core";
+import type { ImportedBattle, ModeId, Side, StageId } from "@splat-league/core";
 import { sql } from "drizzle-orm";
 import {
-  boolean, check, date, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, unique,
+  boolean, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique,
   uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
@@ -37,6 +37,8 @@ export const organizations = pgTable("organizations", {
   adminRoleId: text("admin_role_id"),
   staffRoleId: text("staff_role_id"),
   staffChannelId: text("staff_channel_id"),
+  /** Import obligatoire : au moins un joueur lié par équipe pour s'inscrire à une saison. */
+  importRequired: boolean("import_required").notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -44,6 +46,15 @@ export const users = pgTable("users", {
   id: id(),
   discordId: text("discord_id").notNull().unique(),
   discordUsername: text("discord_username").notNull(),
+  /** Id npln : rattaché au premier import sans ambiguïté, fait foi ensuite sur le pseudo. */
+  nplnId: text("npln_id").unique(),
+  createdAt: createdAt(),
+});
+
+/** Liaison Nintendo : `session_token` chiffré (AES-256-GCM, clé hors base). Déliage = suppression de la ligne. */
+export const nintendoLinks = pgTable("nintendo_links", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  sessionToken: text("session_token").notNull(),
   createdAt: createdAt(),
 });
 
@@ -327,10 +338,37 @@ export const disputes = pgTable("disputes", {
   id: id(),
   organizationId: orgId(),
   matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
-  openedBy: uuid("opened_by").notNull().references(() => users.id),
+  /** null : litige ouvert par l'import SplatNet 3. */
+  openedBy: uuid("opened_by").references(() => users.id),
   reason: text("reason").notNull(),
+  /** Mise en évidence (ex. manche et joueur non inscrit). */
+  details: jsonb("details"),
   status: disputeStatus("status").notNull().default("open"),
   resolvedBy: uuid("resolved_by").references(() => users.id),
   resolution: text("resolution"),
   createdAt: createdAt(),
 });
+
+/**
+ * Partie importée depuis SplatNet 3 pendant la fenêtre d'un match. `gameNumber` non null = associée à cette manche.
+ * Les parties non associées sont purgées à la validation du match.
+ */
+export const importedBattles = pgTable(
+  "imported_battles",
+  {
+    organizationId: orgId(),
+    matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+    battleId: text("battle_id").notNull(),
+    sourceUserId: uuid("source_user_id").references(() => users.id, { onDelete: "set null" }),
+    playedAt: ts("played_at").notNull(),
+    gameNumber: integer("game_number"),
+    /** Partie normalisée (`ImportedBattle` de core, dates en ISO). */
+    battle: jsonb("battle").$type<ImportedBattleJson>().notNull(),
+    /** JSON brut SplatNet, conservé pour exploitation future (v3). */
+    raw: jsonb("raw").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.matchId, t.battleId] })],
+);
+
+export type ImportedBattleJson = Omit<ImportedBattle, "playedAt"> & { playedAt: string };
