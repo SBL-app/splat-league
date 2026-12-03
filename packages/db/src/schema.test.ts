@@ -1,0 +1,75 @@
+import { describe, expect, test } from "vitest";
+import { createTestDb } from "./test-db";
+import {
+  divisions, leagues, matches, organizations, rosterEntries, seasonTeams, seasons, teams, users,
+} from "./schema";
+
+async function seed() {
+  const db = await createTestDb();
+  const [org] = await db.insert(organizations).values({ discordGuildId: "g1", name: "Org" }).returning();
+  const [league] = await db.insert(leagues).values({ organizationId: org!.id, name: "L" }).returning();
+  const [season] = await db
+    .insert(seasons)
+    .values({ organizationId: org!.id, leagueId: league!.id, name: "S1", firstMonday: "2026-01-05" })
+    .returning();
+  const [div] = await db
+    .insert(divisions)
+    .values({ organizationId: org!.id, seasonId: season!.id, rank: 1, name: "D1" })
+    .returning();
+  const mkTeam = async (name: string) => {
+    const [t] = await db.insert(teams).values({ organizationId: org!.id, name }).returning();
+    const [st] = await db
+      .insert(seasonTeams)
+      .values({ organizationId: org!.id, seasonId: season!.id, teamId: t!.id, divisionId: div!.id })
+      .returning();
+    return st!;
+  };
+  const [user] = await db.insert(users).values({ discordId: "u1", discordUsername: "u" }).returning();
+  return { db, org: org!, season: season!, div: div!, user: user!, mkTeam };
+}
+
+describe("schéma", () => {
+  test("migrations appliquées et chaîne org→league→season→division→season_team insérable", async () => {
+    const { db, org, mkTeam } = await seed();
+    const st = await mkTeam("A");
+    expect(st.organizationId).toBe(org.id);
+    expect(org.timezone).toBe("Europe/Paris");
+    expect(org.pickbanTimeoutSec).toBe(120);
+  });
+
+  test("un joueur actif dans deux équipes de la même saison → violation d'unicité", async () => {
+    const { db, org, season, user, mkTeam } = await seed();
+    const [a, b] = [await mkTeam("A"), await mkTeam("B")];
+    const row = (st: typeof a) => ({
+      organizationId: org.id, seasonId: season.id, seasonTeamId: st.id, userId: user.id,
+    });
+    await db.insert(rosterEntries).values(row(a));
+    await expect(db.insert(rosterEntries).values(row(b))).rejects.toThrow();
+  });
+
+  test("après left_at renseigné, le joueur peut rejoindre une autre équipe de la saison", async () => {
+    const { db, org, season, user, mkTeam } = await seed();
+    const [a, b] = [await mkTeam("A"), await mkTeam("B")];
+    const row = (st: typeof a) => ({
+      organizationId: org.id, seasonId: season.id, seasonTeamId: st.id, userId: user.id,
+    });
+    await db.insert(rosterEntries).values({ ...row(a), leftAt: new Date() });
+    await db.insert(rosterEntries).values(row(b));
+  });
+
+  test("match avec team_a = team_b → violation de check", async () => {
+    const { db, org, div, mkTeam } = await seed();
+    const a = await mkTeam("A");
+    const { weeks } = await import("./schema");
+    const [w] = await db
+      .insert(weeks)
+      .values({ organizationId: org.id, divisionId: div.id, index: 1, startsAt: new Date(), endsAt: new Date() })
+      .returning();
+    await expect(
+      db.insert(matches).values({
+        organizationId: org.id, divisionId: div.id, weekId: w!.id, originalWeekId: w!.id,
+        teamAId: a.id, teamBId: a.id,
+      }),
+    ).rejects.toThrow();
+  });
+});

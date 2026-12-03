@@ -1,0 +1,295 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, unique,
+  uniqueIndex, uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+const orgId = () =>
+  uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" });
+const sideCheck = (name: string, col: { name: string }) =>
+  check(name, sql.raw(`"${col.name}" IN ('A','B')`));
+
+export const seasonStatus = pgEnum("season_status", ["draft", "registration", "running", "finished"]);
+export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "transfer", "leave"]);
+export const rosterMoveStatus = pgEnum("roster_move_status", ["pending_player", "pending_staff", "approved", "rejected"]);
+export const weekKind = pgEnum("week_kind", ["regular", "catchup", "tiebreak"]);
+export const mapMode = pgEnum("map_mode", ["imposed", "pickban"]);
+export const matchKind = pgEnum("match_kind", ["regular", "tiebreak"]);
+export const matchStatus = pgEnum("match_status", [
+  "unscheduled", "scheduled", "in_progress", "awaiting_validation", "validated", "disputed",
+  "staff_decision", "forfeit",
+]);
+export const slotStatus = pgEnum("slot_status", ["open", "accepted", "withdrawn"]);
+export const postponementStatus = pgEnum("postponement_status", ["pending_team", "pending_staff", "approved", "rejected"]);
+export const pickbanKind = pgEnum("pickban_kind", ["ban", "pick"]);
+export const disputeStatus = pgEnum("dispute_status", ["open", "resolved"]);
+
+export const organizations = pgTable("organizations", {
+  id: id(),
+  discordGuildId: text("discord_guild_id").notNull().unique(),
+  name: text("name").notNull(),
+  timezone: text("timezone").notNull().default("Europe/Paris"),
+  pickbanTimeoutSec: integer("pickban_timeout_sec").notNull().default(120),
+  adminRoleId: text("admin_role_id"),
+  staffRoleId: text("staff_role_id"),
+  staffChannelId: text("staff_channel_id"),
+  createdAt: createdAt(),
+});
+
+export const users = pgTable("users", {
+  id: id(),
+  discordId: text("discord_id").notNull().unique(),
+  discordUsername: text("discord_username").notNull(),
+  createdAt: createdAt(),
+});
+
+export const inGameNames = pgTable("in_game_names", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  validFrom: ts("valid_from").notNull().defaultNow(),
+  createdAt: createdAt(),
+});
+
+export const leagues = pgTable("leagues", {
+  id: id(),
+  organizationId: orgId(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const seasons = pgTable(
+  "seasons",
+  {
+    id: id(),
+    organizationId: orgId(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    status: seasonStatus("status").notNull().default("draft"),
+    firstMonday: date("first_monday").notNull(),
+    catchupWeeks: integer("catchup_weeks").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [check("seasons_catchup_weeks", sql`${t.catchupWeeks} BETWEEN 1 AND 2`)],
+);
+
+export const divisions = pgTable(
+  "divisions",
+  {
+    id: id(),
+    organizationId: orgId(),
+    seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+    rank: integer("rank").notNull(),
+    name: text("name").notNull(),
+    discordCategoryId: text("discord_category_id"),
+    resultsChannelId: text("results_channel_id"),
+    weeklyChannelId: text("weekly_channel_id"),
+    chatChannelId: text("chat_channel_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.seasonId, t.rank), check("divisions_rank", sql`${t.rank} >= 1`)],
+);
+
+export const divisionStaff = pgTable(
+  "division_staff",
+  {
+    divisionId: uuid("division_id").notNull().references(() => divisions.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.divisionId, t.userId] })],
+);
+
+export const teams = pgTable(
+  "teams",
+  { id: id(), organizationId: orgId(), name: text("name").notNull(), createdAt: createdAt() },
+  (t) => [unique().on(t.organizationId, t.name)],
+);
+
+export const seasonTeams = pgTable(
+  "season_teams",
+  {
+    id: id(),
+    organizationId: orgId(),
+    seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    divisionId: uuid("division_id").references(() => divisions.id),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.seasonId, t.teamId)],
+);
+
+export const rosterEntries = pgTable(
+  "roster_entries",
+  {
+    id: id(),
+    organizationId: orgId(),
+    seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+    seasonTeamId: uuid("season_team_id").notNull().references(() => seasonTeams.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    isCaptain: boolean("is_captain").notNull().default(false),
+    joinedAt: ts("joined_at").notNull().defaultNow(),
+    leftAt: ts("left_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("roster_entries_active_player").on(t.seasonId, t.userId).where(sql`${t.leftAt} IS NULL`)],
+);
+
+export const rosterMoves = pgTable("roster_moves", {
+  id: id(),
+  organizationId: orgId(),
+  seasonId: uuid("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+  kind: rosterMoveKind("kind").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  fromSeasonTeamId: uuid("from_season_team_id").references(() => seasonTeams.id),
+  toSeasonTeamId: uuid("to_season_team_id").references(() => seasonTeams.id),
+  consumesQuota: boolean("consumes_quota").notNull().default(false),
+  status: rosterMoveStatus("status").notNull().default("pending_player"),
+  decidedBy: uuid("decided_by").references(() => users.id),
+  decidedAt: ts("decided_at"),
+  createdAt: createdAt(),
+});
+
+export const teamInvites = pgTable("team_invites", {
+  id: id(),
+  organizationId: orgId(),
+  seasonTeamId: uuid("season_team_id").notNull().references(() => seasonTeams.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: createdAt(),
+});
+
+export const weeks = pgTable(
+  "weeks",
+  {
+    id: id(),
+    organizationId: orgId(),
+    divisionId: uuid("division_id").notNull().references(() => divisions.id, { onDelete: "cascade" }),
+    index: integer("index").notNull(),
+    startsAt: ts("starts_at").notNull(),
+    endsAt: ts("ends_at").notNull(),
+    kind: weekKind("kind").notNull().default("regular"),
+    mapMode: mapMode("map_mode").notNull().default("imposed"),
+    game0Mode: text("game0_mode"),
+    game0Stage: text("game0_stage"),
+    bansPerTurn: integer("bans_per_turn").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.divisionId, t.index)],
+);
+
+export const weekGames = pgTable(
+  "week_games",
+  {
+    weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    mode: text("mode").notNull(),
+    stage: text("stage"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.weekId, t.number] }), check("week_games_number", sql`${t.number} BETWEEN 1 AND 7`)],
+);
+
+export const weekPools = pgTable(
+  "week_pools",
+  {
+    weekId: uuid("week_id").notNull().references(() => weeks.id, { onDelete: "cascade" }),
+    mode: text("mode").notNull(),
+    allStages: boolean("all_stages").notNull().default(true),
+    stages: text("stages").array().notNull().default(sql`'{}'::text[]`),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.weekId, t.mode] })],
+);
+
+export const matches = pgTable(
+  "matches",
+  {
+    id: id(),
+    organizationId: orgId(),
+    divisionId: uuid("division_id").notNull().references(() => divisions.id, { onDelete: "cascade" }),
+    weekId: uuid("week_id").notNull().references(() => weeks.id),
+    originalWeekId: uuid("original_week_id").notNull().references(() => weeks.id),
+    teamAId: uuid("team_a_id").notNull().references(() => seasonTeams.id),
+    teamBId: uuid("team_b_id").notNull().references(() => seasonTeams.id),
+    kind: matchKind("kind").notNull().default("regular"),
+    status: matchStatus("status").notNull().default("unscheduled"),
+    scheduledAt: ts("scheduled_at"),
+    discordThreadId: text("discord_thread_id"),
+    reportedBy: uuid("reported_by").references(() => users.id),
+    validationDeadline: ts("validation_deadline"),
+    forfeitLoser: text("forfeit_loser"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("matches_distinct_teams", sql`${t.teamAId} <> ${t.teamBId}`),
+    sideCheck("matches_forfeit_loser", { name: "forfeit_loser" }),
+  ],
+);
+
+export const slotProposals = pgTable("slot_proposals", {
+  id: id(),
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  proposedBy: uuid("proposed_by").notNull().references(() => users.id),
+  startsAt: ts("starts_at").notNull(),
+  status: slotStatus("status").notNull().default("open"),
+  createdAt: createdAt(),
+});
+
+export const postponements = pgTable("postponements", {
+  id: id(),
+  organizationId: orgId(),
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  seasonTeamId: uuid("season_team_id").notNull().references(() => seasonTeams.id),
+  automatic: boolean("automatic").notNull().default(false),
+  status: postponementStatus("status").notNull().default("pending_team"),
+  createdAt: createdAt(),
+});
+
+export const games = pgTable(
+  "games",
+  {
+    matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    mode: text("mode").notNull(),
+    stage: text("stage").notNull(),
+    winner: text("winner").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.matchId, t.number] }),
+    check("games_number", sql`${t.number} BETWEEN 0 AND 7`),
+    sideCheck("games_winner", { name: "winner" }),
+  ],
+);
+
+export const pickbanActions = pgTable(
+  "pickban_actions",
+  {
+    id: id(),
+    matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+    gameNumber: integer("game_number").notNull(),
+    kind: pickbanKind("kind").notNull(),
+    side: text("side").notNull(),
+    stage: text("stage"),
+    timedOut: boolean("timed_out").notNull().default(false),
+    at: ts("at").notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [sideCheck("pickban_actions_side", { name: "side" }), index().on(t.matchId)],
+);
+
+export const disputes = pgTable("disputes", {
+  id: id(),
+  organizationId: orgId(),
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  openedBy: uuid("opened_by").notNull().references(() => users.id),
+  reason: text("reason").notNull(),
+  status: disputeStatus("status").notNull().default("open"),
+  resolvedBy: uuid("resolved_by").references(() => users.id),
+  resolution: text("resolution"),
+  createdAt: createdAt(),
+});
