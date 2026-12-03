@@ -16,9 +16,9 @@ const sideCheck = (name: string, col: { name: string }) =>
 export const seasonStatus = pgEnum("season_status", ["draft", "registration", "running", "finished"]);
 export const rosterMoveKind = pgEnum("roster_move_kind", ["add", "transfer", "leave"]);
 export const rosterMoveStatus = pgEnum("roster_move_status", ["pending_player", "pending_staff", "approved", "rejected"]);
-export const weekKind = pgEnum("week_kind", ["regular", "catchup", "tiebreak"]);
+export const weekKind = pgEnum("week_kind", ["regular", "catchup", "tiebreak", "playoff"]);
 export const mapMode = pgEnum("map_mode", ["imposed", "pickban"]);
-export const matchKind = pgEnum("match_kind", ["regular", "tiebreak"]);
+export const matchKind = pgEnum("match_kind", ["regular", "tiebreak", "playoff"]);
 export const matchStatus = pgEnum("match_status", [
   "unscheduled", "scheduled", "in_progress", "awaiting_validation", "validated", "disputed",
   "staff_decision", "forfeit",
@@ -89,9 +89,15 @@ export const divisions = pgTable(
     resultsChannelId: text("results_channel_id"),
     weeklyChannelId: text("weekly_channel_id"),
     chatChannelId: text("chat_channel_id"),
+    /** Top N qualifié en playoffs ; null = playoffs désactivés. */
+    playoffTeams: integer("playoff_teams"),
     createdAt: createdAt(),
   },
-  (t) => [unique().on(t.seasonId, t.rank), check("divisions_rank", sql`${t.rank} >= 1`)],
+  (t) => [
+    unique().on(t.seasonId, t.rank),
+    check("divisions_rank", sql`${t.rank} >= 1`),
+    check("divisions_playoff_teams", sql`${t.playoffTeams} IN (2, 4, 8)`),
+  ],
 );
 
 export const divisionStaff = pgTable(
@@ -226,9 +232,17 @@ export const matches = pgTable(
     reportedBy: uuid("reported_by").references(() => users.id),
     validationDeadline: ts("validation_deadline"),
     forfeitLoser: text("forfeit_loser").$type<Side>(),
+    /** Playoffs : tour (1 = premier) et position dans le tableau (0-based, ordre du tableau). */
+    playoffRound: integer("playoff_round"),
+    playoffPosition: integer("playoff_position"),
     createdAt: createdAt(),
   },
   (t) => [
+    unique().on(t.divisionId, t.playoffRound, t.playoffPosition),
+    check(
+      "matches_playoff_slot",
+      sql`(${t.kind}::text = 'playoff') = (${t.playoffRound} IS NOT NULL AND ${t.playoffPosition} IS NOT NULL)`,
+    ),
     check("matches_distinct_teams", sql`${t.teamAId} <> ${t.teamBId}`),
     sideCheck("matches_forfeit_loser", { name: "forfeit_loser" }),
     check("matches_forfeit_consistency", sql`(${t.status} = 'forfeit') = (${t.forfeitLoser} IS NOT NULL)`),

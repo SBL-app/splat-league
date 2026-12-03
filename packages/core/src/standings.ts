@@ -1,4 +1,5 @@
-export type PlayedMatch = { kind: "regular" | "tiebreak"; teamA: string; teamB: string; scoreA: number; scoreB: number };
+export type MatchKind = "regular" | "tiebreak" | "playoff";
+export type PlayedMatch = { kind: MatchKind; teamA: string; teamB: string; scoreA: number; scoreB: number };
 export type StandingRow = {
   teamId: string; played: number; wins: number; losses: number; points: number;
   gamesWon: number; gamesLost: number; gameDiff: number; rank: number;
@@ -28,7 +29,7 @@ export function computeStandings(teamIds: readonly string[], matches: readonly P
   for (const m of matches) {
     const a = stats.get(m.teamA), b = stats.get(m.teamB);
     if (!a || !b) throw new Error(`Match avec équipe inconnue: ${m.teamA} / ${m.teamB}`);
-    if (m.kind === "tiebreak") continue;
+    if (m.kind !== "regular") continue; // départage et playoffs : hors points et manches
     for (const [t, won, lost] of [[a, m.scoreA, m.scoreB], [b, m.scoreB, m.scoreA]] as const) {
       t.played++;
       t.gamesWon += won;

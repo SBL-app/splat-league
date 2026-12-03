@@ -80,6 +80,12 @@ describe("computeStandings", () => {
     expect(rows.map((r) => r.tiedNeedsStaff)).toEqual([false, true, true, false, false]);
   });
 
+  test("match de playoffs n'affecte pas le classement de la saison régulière", () => {
+    const rows = computeStandings(["A", "B"], [reg("A", "B", 4, 3), { kind: "playoff", teamA: "B", teamB: "A", scoreA: 4, scoreB: 0 }]);
+    expect(rows[0]).toMatchObject({ teamId: "A", played: 1, wins: 1, points: 3, gamesWon: 4, gamesLost: 3, rank: 1 });
+    expect(rows[1]).toMatchObject({ teamId: "B", played: 1, wins: 0, points: 0, gamesWon: 3, gamesLost: 4, rank: 2 });
+  });
+
   test("équipe inconnue → erreur", () => {
     expect(() => computeStandings(["A"], [reg("A", "X", 4, 0)])).toThrow();
   });

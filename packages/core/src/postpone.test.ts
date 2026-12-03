@@ -6,18 +6,24 @@ const over = { used: 2, pending: 0 };
 
 describe("canRequestPostpone", () => {
   it("refuse si un report est déjà en attente", () => {
-    expect(canRequestPostpone({ used: 1, pending: 1 })).toBe(false);
+    expect(canRequestPostpone({ used: 1, pending: 1 }, "regular")).toBe(false);
   });
   it("refuse si le quota est atteint", () => {
-    expect(canRequestPostpone({ used: 2, pending: 0 })).toBe(false);
+    expect(canRequestPostpone({ used: 2, pending: 0 }, "regular")).toBe(false);
   });
   it("accepte sous le quota sans pending", () => {
-    expect(canRequestPostpone({ used: 1, pending: 0 })).toBe(true);
+    expect(canRequestPostpone({ used: 1, pending: 0 }, "regular")).toBe(true);
+  });
+  it("refuse toute demande sur un match de playoffs", () => {
+    expect(canRequestPostpone(ok, "playoff")).toBe(false);
   });
 });
 
 describe("resolveDeadline", () => {
-  const base = { scheduled: false, inCatchup: false, a: ok, b: ok };
+  const base = { kind: "regular" as const, scheduled: false, inCatchup: false, a: ok, b: ok };
+  it("match de playoffs non joué -> staff (forfait d'une équipe), jamais de report", () => {
+    expect(resolveDeadline({ ...base, kind: "playoff" })).toEqual({ kind: "staff_decision", reason: "PLAYOFF_NOT_PLAYED" });
+  });
   it("rattrapage non joué -> staff", () => {
     expect(resolveDeadline({ ...base, inCatchup: true, scheduled: true, a: over })).toEqual({
       kind: "staff_decision",
