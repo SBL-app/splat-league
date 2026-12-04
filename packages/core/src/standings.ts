@@ -1,3 +1,5 @@
+import { refine, untilStable } from "./tiebreak";
+
 export type MatchKind = "regular" | "tiebreak" | "playoff";
 export type PlayedMatch = { kind: MatchKind; teamA: string; teamB: string; scoreA: number; scoreB: number };
 export type StandingRow = {
@@ -8,19 +10,6 @@ export type StandingRow = {
 };
 export const POINTS_WIN = 3;
 export const POINTS_LOSS = 0;
-
-/** Scinde chaque groupe (>= 2 équipes) en sous-groupes par clé décroissante ; ordre des groupes conservé. */
-function refine(groups: string[][], key: (id: string, group: string[]) => number): string[][] {
-  return groups.flatMap((g) => {
-    if (g.length < 2) return [g];
-    const byKey = new Map<number, string[]>();
-    for (const id of g) {
-      const k = key(id, g);
-      byKey.set(k, [...(byKey.get(k) ?? []), id]);
-    }
-    return [...byKey].sort((x, y) => y[0] - x[0]).map(([, ids]) => ids);
-  });
-}
 
 export function computeStandings(teamIds: readonly string[], matches: readonly PlayedMatch[]): StandingRow[] {
   const stats = new Map<string, StandingRow>(
@@ -51,15 +40,8 @@ export function computeStandings(teamIds: readonly string[], matches: readonly P
   let groups = [[...teamIds].sort()];
   groups = refine(groups, (id) => stats.get(id)!.points);
   groups = refine(groups, (id) => stats.get(id)!.gameDiff);
-  // Chaque scission change les groupes : on réapplique le critère jusqu'à stabilité.
-  const untilStable = (key: (id: string, group: string[]) => number) => {
-    for (let n = groups.length; ; n = groups.length) {
-      groups = refine(groups, key);
-      if (groups.length === n) return;
-    }
-  };
-  untilStable((id, g) => within("regular", g, (o, p) => (o > p ? POINTS_WIN : POINTS_LOSS))(id));
-  untilStable((id, g) => within("tiebreak", g, (o, p) => (o > p ? 1 : 0))(id));
+  groups = untilStable(groups, (id, g) => within("regular", g, (o, p) => (o > p ? POINTS_WIN : POINTS_LOSS))(id));
+  groups = untilStable(groups, (id, g) => within("tiebreak", g, (o, p) => (o > p ? 1 : 0))(id));
 
   const rows: StandingRow[] = [];
   for (const g of groups) {
