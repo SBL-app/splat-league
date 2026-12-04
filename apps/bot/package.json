@@ -1,0 +1,24 @@
+{
+  "name": "@splat-league/bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/main.js",
+    "register-commands": "node dist/register-commands.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "discord.js": "^14.0.0",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@splat-league/core": "workspace:*",
+    "@splat-league/db": "workspace:*",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0"
+  }
+}
