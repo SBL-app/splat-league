@@ -45,3 +45,15 @@ jobs:
             git diff -- packages/db/migrations
             exit 1
           fi
+
+  # Construit l'image `migrate` et la valide contre un Postgres jetable.
+  # Aucun secret, aucune image poussée.
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Smoke test de l'image migrate
+        run: scripts/docker-smoke-migrate.sh

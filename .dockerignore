@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+.git
+.github
+.paperclip
+.claude
+**/dist
+**/build
+**/.env*
+!**/.env.example
+docs
