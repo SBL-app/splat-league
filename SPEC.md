@@ -156,4 +156,17 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
   - `packages/db` : Drizzle + PostgreSQL, règles métier partagées
   - `apps/worker` : import SplatNet (v2)
 - Hébergement : VPS IONOS 4 vCore / 4 Go RAM / 120 Go NVMe, **docker-compose** + **Caddy** (HTTPS), sauvegarde Postgres quotidienne.
-- Nom et domaine : à définir (placeholder `splat-league`).
+- **Domaine** : `baguette-league.eu`. Le nom de code du dépôt reste un placeholder.
+- **Remplacement** : l'application remplace la plateforme existante de la ligue (API Symfony, front Vue, bot Discord historique), sur le même VPS. Pas de coexistence durable : la bascule se fait dans une fenêtre de maintenance (voir §15). Seuil de bascule : **parité fonctionnelle complète** — l'ancienne plateforme n'est éteinte que lorsque la nouvelle couvre une saison complète (inscription, planification, scores, reports, pick/ban et bot). Les données de l'ancienne base sont reprises intégralement (à venir, #46).
+- **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
+- **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
+- **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
+- `apps/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8).
+
+## 15. Exploitation
+
+- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md` (à venir, #36).
+- **Sauvegarde** : dump PostgreSQL quotidien, rétention 7 quotidiens + 4 hebdomadaires, restauration testée automatiquement. Détail : `docs/production/sauvegarde.md` (à venir, #37).
+- **Déploiement** : sur push de `main` et déclenchement manuel uniquement ; un workflow qui lit une clé de déploiement n'est jamais déclenchable par une pull request (le dépôt est public).
+- **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` (à venir, #39) ; aucune valeur dans le dépôt.
+- **Supervision** : chaque service expose ou pousse un signal de santé ; la version déployée est lisible publiquement.
