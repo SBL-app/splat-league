@@ -1,0 +1,33 @@
+{
+  "name": "@splat-league/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "react-router dev",
+    "build": "react-router build",
+    "start": "react-router-serve ./build/server/index.js",
+    "typecheck": "react-router typegen && tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@react-router/node": "^7.18.7",
+    "@react-router/serve": "^7.18.7",
+    "@splat-league/core": "workspace:*",
+    "@splat-league/db": "workspace:*",
+    "arctic": "^3.7.0",
+    "isbot": "^5.2.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^7.18.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@react-router/dev": "^7.18.7",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1"
+  }
+}
