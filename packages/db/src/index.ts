@@ -6,3 +6,5 @@ export * from "./services/stats";
 export * from "./crypto";
 export * from "./services/import";
 export * from "./services/nintendo";
+export * from "./services/captain";
+export * from "./services/teams";
