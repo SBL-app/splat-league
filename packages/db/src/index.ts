@@ -8,3 +8,4 @@ export * from "./crypto";
 export * from "./services/import";
 export * from "./services/nintendo";
 export * from "./services/placement";
+export * from "./services/week-config";
