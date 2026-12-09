@@ -1,4 +1,5 @@
 import { and, asc, eq, ilike, inArray, ne, sql } from "drizzle-orm";
+import { SeasonNotFoundError } from "./placement";
 import type { Db } from "../client";
 import {
   divisionStaff, divisions, leagues, matches, organizations, seasonTeams, seasons, users, weeks,
@@ -19,7 +20,6 @@ function err(name: string, message: string) {
 
 export class OrganizationNotFoundError extends err("OrganizationNotFoundError", "Organization not found") {}
 export class LeagueNotFoundError extends err("LeagueNotFoundError", "League not found") {}
-export class SeasonNotFoundError extends err("SeasonNotFoundError", "Season not found") {}
 export class InvalidTimezoneError extends err("InvalidTimezoneError", "Unknown timezone") {}
 export class TimezoneLockedError extends err("TimezoneLockedError", "Timezone locked by a running/registration season") {}
 export class InvalidSettingError extends err("InvalidSettingError", "Invalid setting") {}
@@ -368,7 +368,7 @@ export async function listDivisionStaff(db: Db, divisionId: string) {
     .from(divisionStaff)
     .innerJoin(users, eq(users.id, divisionStaff.userId))
     .where(eq(divisionStaff.divisionId, divisionId))
-    .orderBy(asc(users.discordUsername));
+    .orderBy(sql`lower(${users.discordUsername})`);
 }
 
 /**
