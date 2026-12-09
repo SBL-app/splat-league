@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["app", ".react-router/types/**/*", "*.ts"],
+  "compilerOptions": {
+    "types": ["node", "vite/client"],
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "rootDirs": [".", "./.react-router/types"],
+    "verbatimModuleSyntax": true
+  }
+}
