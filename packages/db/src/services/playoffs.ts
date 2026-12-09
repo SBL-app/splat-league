@@ -1,10 +1,11 @@
 import {
-  buildSeasonWeeks, computeScore, computeStandings, firstPlayoffRound, forfeitScore, isPlayoffSize, nextPlayoffRound,
+  buildSeasonWeeks, computeStandings, firstPlayoffRound, isPlayoffSize, nextPlayoffRound,
   playoffRounds, type Pairing, type PlayoffError,
 } from "@splat-league/core";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../client";
-import { divisions, games, matches, organizations, seasonTeams, seasons, weeks } from "../schema";
+import { isConcluded, scores } from "./match-scores";
+import { divisions, matches, organizations, seasonTeams, seasons, weeks } from "../schema";
 
 export type PlayoffsErrorCode =
   | PlayoffError | "DIVISION_NOT_FOUND" | "SEASON_NOT_RUNNING" | "DISABLED" | "ALREADY_STARTED" | "REGULAR_SEASON_NOT_OVER";
@@ -15,8 +16,6 @@ export class PlayoffsError extends Error {
     this.name = "PlayoffsError";
   }
 }
-
-type Match = typeof matches.$inferSelect;
 
 /** Insère les matchs d'un tour de playoffs dans sa semaine, dans l'ordre du tableau. */
 function insertPlayoffRound(db: Db, week: { id: string; organizationId: string; divisionId: string }, round: number, pairings: Pairing[]) {
@@ -41,22 +40,6 @@ async function loadDivision(db: Db, divisionId: string) {
 
 const divisionWeeks = (db: Db, divisionId: string) =>
   db.select().from(weeks).where(eq(weeks.divisionId, divisionId)).orderBy(asc(weeks.index));
-
-const isConcluded = (m: Match) => m.status === "validated" || m.status === "forfeit";
-
-/** Score des matchs terminés (validés ou forfait), par id de match. */
-async function scores(db: Db, ms: readonly Match[]) {
-  const done = ms.filter(isConcluded);
-  const gs = done.length ? await db.select().from(games).where(inArray(games.matchId, done.map((m) => m.id))) : [];
-  return new Map(
-    done.map((m) => {
-      if (m.status === "forfeit") return [m.id, forfeitScore(m.forfeitLoser!)];
-      const s = computeScore(gs.filter((g) => g.matchId === m.id));
-      if (!s.ok) throw new Error(`Match ${m.id} validé avec un score invalide: ${s.error}`);
-      return [m.id, s.value];
-    }),
-  );
-}
 
 /** Configure les playoffs d'une division (top N, null = désactivés), jusqu'au démarrage des playoffs. */
 export async function setDivisionPlayoffs(db: Db, divisionId: string, teams: number | null): Promise<void> {
