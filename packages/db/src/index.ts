@@ -10,3 +10,5 @@ export * from "./services/nintendo";
 export * from "./services/placement";
 export * from "./services/week-config";
 export * from "./services/admin";
+export * from "./services/captain";
+export * from "./services/teams";
