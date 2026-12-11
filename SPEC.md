@@ -1,7 +1,7 @@
 # splat-league — Spécification
 
 > Nom provisoire. Plateforme de gestion de ligues Splatoon 3 : site web + bot Discord + (v2) import automatique des résultats SplatNet 3.
-> Inspiration fonctionnelle : sendou.ink (UX, fonctionnalités) et Splatelo (import SplatNet). Aucun code repris.
+> Inspiration : sendou.ink (UX, fonctionnalités), Splatelo (import SplatNet, présentation des matchs) et l'ancien site de la ligue (identité visuelle). Aucun code repris.
 
 ## 1. Périmètre par version
 
@@ -137,6 +137,18 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - Connexion requise pour agir.
 - Back-office admin/staff : configuration des saisons/divisions/semaines (modes, cartes, format), placement des équipes, file « à traiter », validation des mouvements et reports, litiges, corrections.
 - Français uniquement, textes en dur.
+
+### Interface
+
+- **Identité** : nom affiché « Splatoon Baguette League » (« SBL » sur petit écran), logo SBL de l'ancien site, inchangé. Pied de page : « site non officiel, non affilié à Nintendo ».
+- **Direction visuelle** : identité de l'ancien site (fond très sombre, dégradé violet → cyan, police Outfit, podium or / argent / bronze) avec la sobriété de sendou.ink (tableaux denses, effets limités).
+- **Thèmes** : clair et sombre, bascule dans la barre du haut ; sans choix, le thème suit la préférence du système. Le choix est mémorisé dans un cookie.
+- **Navigation** : barre en haut ; menu repliable sur mobile. Un lien n'apparaît que si sa page existe.
+- **Technique** : CSS natif — jetons en variables CSS (`apps/web/app/styles/tokens.css`) et CSS Modules par composant. Aucune bibliothèque de composants ni framework CSS. Police Outfit hébergée par le site, aucun service tiers de polices.
+- **Composants partagés** (`apps/web/app/components/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
+- **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut colorés, fil d'Ariane (Saisons › Saison › Division), podium dans les classements.
+- **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
+- **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
 
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 
