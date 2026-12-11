@@ -1,0 +1,120 @@
+/* Polices Outfit auto-hébergées (SIL OFL 1.1, voir public/fonts/outfit/OFL.txt). */
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/outfit/outfit-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/outfit/outfit-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Jetons communs */
+:root {
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --content-max: 1200px;
+  --topbar-height: 64px;
+  --transition: 0.2s ease;
+}
+
+/* Sombre (défaut) */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #08080f;
+  --color-bg-elevated: #0f0a1e;
+  --bg-page: radial-gradient(ellipse at 50% -20%, rgba(124, 58, 237, 0.15) 0%, #08080f 60%);
+  --color-surface: rgba(255, 255, 255, 0.04);
+  --color-surface-hover: rgba(255, 255, 255, 0.07);
+  --color-border: rgba(124, 58, 237, 0.3);
+  --color-border-strong: rgba(14, 165, 233, 0.5);
+  --color-text: #f1f5f9;
+  --color-text-muted: #94a3b8;
+  --color-accent: #7c3aed;
+  --color-link: #38bdf8;
+  --gradient-brand: linear-gradient(90deg, #7c3aed, #0ea5e9);
+  --gradient-text: linear-gradient(90deg, #a78bfa, #38bdf8);
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+  --color-info: #38bdf8;
+  --color-neutral: #94a3b8;
+  --color-gold: #f59e0b;
+  --color-silver: #cbd5e1;
+  --color-bronze: #cd7c2f;
+  --color-on-medal: #08080f;
+}
+
+/* Clair explicite */
+[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #f8fafc;
+  --color-bg-elevated: #ffffff;
+  --bg-page: radial-gradient(ellipse at 50% -20%, rgba(109, 40, 217, 0.06) 0%, #f8fafc 60%);
+  --color-surface: #ffffff;
+  --color-surface-hover: #f1f5f9;
+  --color-border: #e2e8f0;
+  --color-border-strong: #0284c7;
+  --color-text: #0f172a;
+  --color-text-muted: #475569;
+  --color-accent: #6d28d9;
+  --color-link: #0369a1;
+  --gradient-brand: linear-gradient(90deg, #7c3aed, #0ea5e9);
+  --gradient-text: linear-gradient(90deg, #6d28d9, #0369a1);
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
+  --color-info: #0369a1;
+  --color-neutral: #475569;
+  --color-gold: #f59e0b;
+  --color-silver: #94a3b8;
+  --color-bronze: #cd7c2f;
+  --color-on-medal: #08080f;
+}
+
+/* Sans attribut : préférence du système */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --color-bg: #f8fafc;
+    --color-bg-elevated: #ffffff;
+    --bg-page: radial-gradient(ellipse at 50% -20%, rgba(109, 40, 217, 0.06) 0%, #f8fafc 60%);
+    --color-surface: #ffffff;
+    --color-surface-hover: #f1f5f9;
+    --color-border: #e2e8f0;
+    --color-border-strong: #0284c7;
+    --color-text: #0f172a;
+    --color-text-muted: #475569;
+    --color-accent: #6d28d9;
+    --color-link: #0369a1;
+    --gradient-brand: linear-gradient(90deg, #7c3aed, #0ea5e9);
+    --gradient-text: linear-gradient(90deg, #6d28d9, #0369a1);
+    --color-success: #15803d;
+    --color-warning: #b45309;
+    --color-danger: #b91c1c;
+    --color-info: #0369a1;
+    --color-neutral: #475569;
+    --color-gold: #f59e0b;
+    --color-silver: #94a3b8;
+    --color-bronze: #cd7c2f;
+    --color-on-medal: #08080f;
+  }
+}
