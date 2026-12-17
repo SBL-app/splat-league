@@ -1171,6 +1171,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-worker"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "splat-core",
+ "splat-db",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sqlx"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

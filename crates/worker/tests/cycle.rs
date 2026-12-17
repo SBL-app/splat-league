@@ -1,0 +1,355 @@
+//! Port de `apps/worker/src/cycle.test.ts` : base réelle, client SplatNet factice.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use jiff::{SignedDuration, Timestamp};
+use splat_core::import::{ImportedBattle, ImportedPlayer};
+use splat_core::{Mode, Side};
+use splat_db::crypto::encrypt_token;
+use splat_db::import::{FetchedBattle, ImportOutcome, select_battles_by_staff};
+use splat_worker::{CycleOutcome, SplatNetClient, run_import_cycle};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use CycleOutcome::{Import, NoLinkedPlayer};
+use ImportOutcome::{Decided, Pending};
+use splat_core::import::ImportDecision::*;
+
+const KEY: [u8; 32] = [7; 32];
+const STAGES: [&str; 7] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+
+fn min(m: i64) -> Timestamp {
+    "2027-01-06T20:00:00Z".parse::<Timestamp>().unwrap() + SignedDuration::from_mins(m)
+}
+
+struct Seeded {
+    match_id: Uuid,
+    org: Uuid,
+    users: HashMap<String, Uuid>,
+}
+
+/// Match Alpha (A) vs Beta (B) prévu à T, manches 1..7 en zones sur s1..s7 ; a1 et b1 liés.
+async fn seed(db: &PgPool) -> Seeded {
+    let q = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql);
+    let org = q("insert into organizations (discord_guild_id, name) values ('g', 'g') returning id").fetch_one(db).await.unwrap();
+    let league = q("insert into leagues (organization_id, name) values ($1, 'L') returning id").bind(org).fetch_one(db).await.unwrap();
+    let season = q("insert into seasons (organization_id, league_id, name, first_monday, status)
+                    values ($1, $2, 'S1', '2027-01-04', 'running') returning id")
+    .bind(org)
+    .bind(league)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let div = q("insert into divisions (organization_id, season_id, rank, name) values ($1, $2, 1, 'D1') returning id")
+        .bind(org)
+        .bind(season)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let week = q("insert into weeks (organization_id, division_id, index, starts_at, ends_at) values ($1, $2, 1, $3, $4) returning id")
+        .bind(org)
+        .bind(div)
+        .bind(jiff_sqlx(min(-3000)))
+        .bind(jiff_sqlx(min(3000)))
+        .fetch_one(db)
+        .await
+        .unwrap();
+    for (i, stage) in STAGES.iter().enumerate() {
+        sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) values ($1, $2, $3, 'SZ', $4)")
+            .bind(org)
+            .bind(week)
+            .bind(i as i32 + 1)
+            .bind(stage)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    let mut users = HashMap::new();
+    let mut team_ids = Vec::new();
+    for (name, prefix) in [("Alpha", "a"), ("Beta", "b")] {
+        let t = q("insert into teams (organization_id, name) values ($1, $2) returning id").bind(org).bind(name).fetch_one(db).await.unwrap();
+        let st = q("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id")
+            .bind(org)
+            .bind(season)
+            .bind(t)
+            .bind(div)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        for i in 1..=4 {
+            let id = format!("{prefix}{i}");
+            let u = q("insert into users (discord_id, discord_username) values ($1, $1) returning id").bind(&id).fetch_one(db).await.unwrap();
+            sqlx::query("insert into in_game_names (user_id, name, valid_from) values ($1, $2, $3)")
+                .bind(u)
+                .bind(format!("{id}#0"))
+                .bind(jiff_sqlx(min(-10_000)))
+                .execute(db)
+                .await
+                .unwrap();
+            sqlx::query(
+                "insert into roster_entries (organization_id, season_id, season_team_id, user_id, joined_at) values ($1, $2, $3, $4, $5)",
+            )
+            .bind(org)
+            .bind(season)
+            .bind(st)
+            .bind(u)
+            .bind(jiff_sqlx(min(-10_000)))
+            .execute(db)
+            .await
+            .unwrap();
+            users.insert(id, u);
+        }
+        team_ids.push(st);
+    }
+    for u in ["a1", "b1"] {
+        sqlx::query("insert into nintendo_links (user_id, session_token) values ($1, $2)")
+            .bind(users[u])
+            .bind(encrypt_token(&KEY, &format!("token-{u}")).unwrap())
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let match_id = q("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, scheduled_at)
+                      values ($1, $2, $3, $3, $4, $5, 'scheduled', $6) returning id")
+    .bind(org)
+    .bind(div)
+    .bind(week)
+    .bind(team_ids[0])
+    .bind(team_ids[1])
+    .bind(jiff_sqlx(min(0)))
+    .fetch_one(db)
+    .await
+    .unwrap();
+    Seeded { match_id, org, users }
+}
+
+fn jiff_sqlx(t: Timestamp) -> splat_db::Ts {
+    splat_db::ts(t)
+}
+
+fn seen(ids: &[&str]) -> Vec<ImportedPlayer> {
+    ids.iter().map(|id| ImportedPlayer { npln_id: format!("n-{id}"), name: format!("{id}#0") }).collect()
+}
+
+fn a4() -> Vec<ImportedPlayer> {
+    seen(&["a1", "a2", "a3", "a4"])
+}
+
+/// Partie jouée à T + `m` minutes ; le vainqueur est donné par côté.
+fn battle_with(m: i64, stage: &str, winner: Side, a: Vec<ImportedPlayer>) -> FetchedBattle {
+    let id = format!("bt-{m}");
+    let battle = ImportedBattle {
+        id: id.clone(),
+        played_at: min(m),
+        mode: Mode::SZ,
+        stage: stage.into(),
+        teams: [a, seen(&["b1", "b2", "b3", "b4"])],
+        winner: if winner == Side::A { 0 } else { 1 },
+    };
+    FetchedBattle { battle, raw: serde_json::json!({ "id": id }) }
+}
+
+fn battle(m: i64, stage: &str, winner: Side) -> FetchedBattle {
+    battle_with(m, stage, winner, a4())
+}
+
+/// Client factice : renvoie l'historique courant, quel que soit le joueur lié ; trace les jetons utilisés.
+#[derive(Default)]
+struct Fake {
+    history: RefCell<Vec<FetchedBattle>>,
+    tokens: RefCell<Vec<String>>,
+}
+
+impl Fake {
+    fn new(history: Vec<FetchedBattle>) -> Self {
+        Fake { history: RefCell::new(history), tokens: RefCell::default() }
+    }
+}
+
+impl SplatNetClient for Fake {
+    async fn fetch_private_battles(&self, token: &str) -> Result<Vec<FetchedBattle>, String> {
+        self.tokens.borrow_mut().push(token.into());
+        Ok(self.history.borrow().clone())
+    }
+}
+
+/// Client factice par joueur lié : historique propre à chaque jeton.
+struct PerToken(HashMap<&'static str, Vec<FetchedBattle>>);
+
+impl SplatNetClient for PerToken {
+    async fn fetch_private_battles(&self, token: &str) -> Result<Vec<FetchedBattle>, String> {
+        Ok(self.0.get(token).cloned().unwrap_or_default())
+    }
+}
+
+/// Même partie vue par un autre joueur : id SplatNet différent, même horodatage, mode et carte.
+fn seen_by(who: &str, f: &FetchedBattle) -> FetchedBattle {
+    let mut f = f.clone();
+    f.battle.id = format!("{who}-{}", f.battle.id);
+    f
+}
+
+async fn status(db: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("select status::text from matches where id = $1").bind(id).fetch_one(db).await.unwrap()
+}
+
+async fn games(db: &PgPool, id: Uuid) -> Vec<(i32, String, String)> {
+    sqlx::query_as("select number, stage, winner from games where match_id = $1 order by number").bind(id).fetch_all(db).await.unwrap()
+}
+
+async fn cycle(db: &PgPool, client: &impl SplatNetClient, at: i64) -> Vec<(Uuid, CycleOutcome)> {
+    run_import_cycle(db, client, &KEY, min(at)).await.unwrap()
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn fenetre_rien_avant_l_heure_ni_apres_2h30(db: PgPool) {
+    let s = seed(&db).await;
+    let fake = Fake::new(vec![battle(5, "s1", Side::A)]);
+    cycle(&db, &fake, -1).await;
+    cycle(&db, &fake, 151).await;
+    assert!(fake.tokens.borrow().is_empty());
+    assert_eq!(status(&db, s.match_id).await, "scheduled");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn import_partiel_puis_complet(db: PgPool) {
+    let s = seed(&db).await;
+    let fake = Fake::new(vec![battle(5, "s1", Side::A), battle(12, "s9", Side::B), battle(20, "s2", Side::B)]);
+
+    assert_eq!(cycle(&db, &fake, 25).await, vec![(s.match_id, Import(Pending))]);
+    assert_eq!(fake.tokens.borrow().len(), 1);
+    assert!(["token-a1", "token-b1"].contains(&fake.tokens.borrow()[0].as_str()));
+    assert_eq!(status(&db, s.match_id).await, "in_progress");
+
+    fake.history.borrow_mut().extend([
+        battle(30, "s3", Side::A),
+        battle(40, "s4", Side::A),
+        battle(50, "s5", Side::A),
+        battle(60, "s6", Side::A),
+    ]);
+    assert_eq!(cycle(&db, &fake, 65).await, vec![(s.match_id, Import(Decided(Validate)))]);
+    assert_eq!(status(&db, s.match_id).await, "validated");
+
+    let g: Vec<_> = games(&db, s.match_id).await;
+    let expected = [(1, "s1", "A"), (2, "s2", "B"), (3, "s3", "A"), (4, "s4", "A"), (5, "s5", "A")];
+    assert_eq!(g, expected.map(|(n, st, w)| (n, st.to_string(), w.to_string())));
+    let comp: i64 = sqlx::query_scalar("select count(*) from game_players where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    assert_eq!(comp, 5 * 8);
+    let npln: Option<String> = sqlx::query_scalar("select npln_id from users where id = $1").bind(s.users["a2"]).fetch_one(&db).await.unwrap();
+    assert_eq!(npln.as_deref(), Some("n-a2"));
+
+    let kept: Vec<(String, Option<i32>)> =
+        sqlx::query_as("select battle_id, game_number from imported_battles where match_id = $1 order by battle_id")
+            .bind(s.match_id)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(kept.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["bt-20", "bt-30", "bt-40", "bt-5", "bt-50"]);
+    assert!(kept.iter().all(|k| k.1.is_some()));
+
+    // Match validé : plus interrogé.
+    cycle(&db, &fake, 70).await;
+    assert_eq!(fake.tokens.borrow().len(), 2);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
+    let s = seed(&db).await;
+    sqlx::query("update matches set status = 'awaiting_validation' where id = $1").bind(s.match_id).execute(&db).await.unwrap();
+    for n in 1..=4 {
+        sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', $4, 'B')")
+            .bind(s.org)
+            .bind(s.match_id)
+            .bind(n)
+            .bind(format!("s{n}"))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
+    assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(ValidateDivergent)))]);
+    assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "A"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn joueur_non_inscrit_litige_staff(db: PgPool) {
+    let s = seed(&db).await;
+    let mut with_ringer = seen(&["a1", "a2", "a3"]);
+    with_ringer.push(ImportedPlayer { npln_id: "n-zz".into(), name: "Ringer#9".into() });
+    let fake = Fake::new(vec![
+        battle(0, "s1", Side::A),
+        battle_with(10, "s2", Side::A, with_ringer),
+        battle(20, "s3", Side::A),
+        battle(30, "s4", Side::A),
+    ]);
+    assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(DisputeUnregistered)))]);
+    assert_eq!(status(&db, s.match_id).await, "disputed");
+    let (opened_by, st, details): (Option<Uuid>, String, serde_json::Value) =
+        sqlx::query_as("select opened_by, status::text, details from disputes where match_id = $1")
+            .bind(s.match_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!((opened_by, st.as_str()), (None, "open"));
+    assert_eq!(
+        details,
+        serde_json::json!({ "unregistered": [{ "gameNumber": 2, "side": "A", "player": { "nplnId": "n-zz", "name": "Ringer#9" } }] })
+    );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn aucun_joueur_lie_pas_d_import(db: PgPool) {
+    let s = seed(&db).await;
+    sqlx::query("delete from nintendo_links").execute(&db).await.unwrap();
+    let fake = Fake::new(vec![battle(5, "s1", Side::A)]);
+    assert_eq!(cycle(&db, &fake, 10).await, vec![(s.match_id, NoLinkedPlayer)]);
+    assert!(fake.tokens.borrow().is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_selection_puis_validation(db: PgPool) {
+    let s = seed(&db).await;
+    // Cartes non prévues : l'import n'associe rien.
+    let fake = Fake::new([5, 15, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect());
+    assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+
+    let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
+    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
+    let expected = (1..=4).map(|n| (n, "s9".to_string(), "A".to_string())).collect::<Vec<_>>();
+    assert_eq!(games(&db, s.match_id).await, expected);
+    assert_eq!(status(&db, s.match_id).await, "validated");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn sources_alternees_progression_cumulee(db: PgPool) {
+    let s = seed(&db).await;
+    let all: Vec<_> = (0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect();
+    let client = PerToken(HashMap::from([
+        ("token-a1", all[0..2].iter().map(|f| seen_by("a1", f)).collect()),
+        ("token-b1", all[1..4].iter().map(|f| seen_by("b1", f)).collect()),
+    ]));
+    let first = cycle(&db, &client, 35).await;
+    let second = cycle(&db, &client, 40).await;
+    assert_eq!([first[0].1.clone(), second[0].1.clone()], [Import(Pending), Import(Decided(Validate))]);
+    assert_eq!(games(&db, s.match_id).await.len(), 4);
+    let n: i64 = sqlx::query_scalar("select count(*) from imported_battles where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    assert_eq!(n, 4);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn imports_divergents_litige_staff(db: PgPool) {
+    let s = seed(&db).await;
+    let all: Vec<_> = (0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect();
+    let mut flipped = all[0].clone();
+    flipped.battle.winner = 1;
+    let mut b1 = vec![seen_by("b1", &flipped)];
+    b1.extend(all[1..].iter().map(|f| seen_by("b1", f)));
+    let client = PerToken(HashMap::from([("token-a1", vec![seen_by("a1", &all[0])]), ("token-b1", b1)]));
+    cycle(&db, &client, 35).await;
+    cycle(&db, &client, 40).await;
+    assert_eq!(status(&db, s.match_id).await, "disputed");
+    let reason: String = sqlx::query_scalar("select reason from disputes where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    assert_eq!(reason, "Imports divergents");
+}
