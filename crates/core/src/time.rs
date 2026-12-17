@@ -1,0 +1,126 @@
+//! Semaines de saison : lundi 00:00 → dimanche 23:59:59.999, dans le fuseau de l'organisation (SPEC §6).
+
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ToSpan};
+
+pub const DEFAULT_TIMEZONE: &str = "Europe/Paris";
+pub const SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_hours(24);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeekBounds {
+    /// 1-based ; les semaines de rattrapage suivent la numérotation des semaines régulières.
+    pub index: i32,
+    pub starts_at: Timestamp,
+    pub ends_at: Timestamp,
+    pub is_catchup: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TimeError {
+    #[error("regular_weeks doit être ≥ 1")]
+    InvalidWeekCount,
+    #[error("fuseau inconnu : {0}")]
+    InvalidTimezone(String),
+    #[error("date invalide : {0}")]
+    InvalidDate(String),
+    #[error("pas un lundi : {0}")]
+    NotAMonday(String),
+}
+
+/// Fuseau IANA valide ?
+pub fn is_valid_timezone(tz: &str) -> bool {
+    TimeZone::get(tz).is_ok()
+}
+
+/// Date `AAAA-MM-JJ` qui tombe un lundi.
+pub fn parse_monday(s: &str) -> Result<Date, TimeError> {
+    let valid = s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-';
+    let date: Date = s.parse().ok().filter(|_| valid).ok_or_else(|| TimeError::InvalidDate(s.into()))?;
+    if date.weekday() != Weekday::Monday {
+        return Err(TimeError::NotAMonday(s.into()));
+    }
+    Ok(date)
+}
+
+pub fn build_season_weeks(
+    first_monday: &str,
+    regular_weeks: i32,
+    catchup_weeks: i32,
+    tz: &str,
+) -> Result<Vec<WeekBounds>, TimeError> {
+    if regular_weeks < 1 {
+        return Err(TimeError::InvalidWeekCount);
+    }
+    let zone = TimeZone::get(tz).map_err(|_| TimeError::InvalidTimezone(tz.into()))?;
+    let first = parse_monday(first_monday)?;
+    let start_of = |i: i32| -> Timestamp {
+        // Arithmétique calendaire dans le fuseau : lundi 00:00 local même à travers un changement d'heure.
+        let day = first.checked_add(i.weeks()).expect("date hors bornes");
+        day.to_zoned_datetime(zone.clone()).expect("date hors bornes").timestamp()
+    };
+    Ok((0..regular_weeks + catchup_weeks)
+        .map(|i| WeekBounds {
+            index: i + 1,
+            starts_at: start_of(i),
+            ends_at: start_of(i + 1) - SignedDuration::from_millis(1),
+            is_catchup: i >= regular_weeks,
+        })
+        .collect())
+}
+
+pub fn week_containing(weeks: &[WeekBounds], at: Timestamp) -> Option<&WeekBounds> {
+    weeks.iter().find(|w| w.starts_at <= at && at <= w.ends_at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iso(t: Timestamp) -> String {
+        format!("{t:.3}")
+    }
+
+    #[test]
+    fn premiere_semaine_hiver() {
+        let w1 = &build_season_weeks("2027-01-04", 3, 1, "Europe/Paris").unwrap()[0];
+        assert_eq!(w1.index, 1);
+        assert_eq!(iso(w1.starts_at), "2027-01-03T23:00:00.000Z");
+        assert_eq!(iso(w1.ends_at), "2027-01-10T22:59:59.999Z");
+        assert!(!w1.is_catchup);
+    }
+
+    #[test]
+    fn passage_heure_ete() {
+        let weeks = build_season_weeks("2027-03-22", 2, 1, "Europe/Paris").unwrap();
+        assert_eq!(iso(weeks[0].starts_at), "2027-03-21T23:00:00.000Z");
+        assert_eq!(iso(weeks[0].ends_at), "2027-03-28T21:59:59.999Z");
+        assert_eq!(iso(weeks[1].starts_at), "2027-03-28T22:00:00.000Z");
+    }
+
+    #[test]
+    fn rattrapage() {
+        let weeks = build_season_weeks("2027-01-04", 5, 2, "Europe/Paris").unwrap();
+        assert_eq!(weeks.iter().map(|w| w.index).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(weeks.iter().map(|w| w.is_catchup).collect::<Vec<_>>(), [false, false, false, false, false, true, true]);
+    }
+
+    #[test]
+    fn erreurs() {
+        assert!(matches!(build_season_weeks("2027-01-05", 3, 1, "Europe/Paris"), Err(TimeError::NotAMonday(_))));
+        assert!(build_season_weeks("n'importe quoi", 3, 1, "Europe/Paris").is_err());
+        assert!(build_season_weeks("2027-01-04", 0, 1, "Europe/Paris").is_err());
+        assert!(build_season_weeks("2027-01-04", 3, 1, "Mars/Olympus").is_err());
+        assert!(build_season_weeks("2027-13-03", 3, 1, "Europe/Paris").is_err());
+        assert!(build_season_weeks("2027-1-04", 3, 1, "Europe/Paris").is_err());
+    }
+
+    #[test]
+    fn semaine_contenant() {
+        let weeks = build_season_weeks("2027-01-04", 2, 1, "Europe/Paris").unwrap();
+        assert_eq!(week_containing(&weeks, weeks[1].starts_at).unwrap().index, 2);
+        assert_eq!(week_containing(&weeks, weeks[0].ends_at).unwrap().index, 1);
+        assert!(week_containing(&weeks, "2027-01-03T22:59:59.999Z".parse().unwrap()).is_none());
+        assert!(week_containing(&weeks, weeks[2].ends_at + SignedDuration::from_millis(1)).is_none());
+    }
+}

@@ -1,0 +1,157 @@
+//! Classement, organisation et utilisateurs vus par le site et le bot.
+
+use splat_core::standings::{PlayedMatch, StandingRow, compute_standings};
+use uuid::Uuid;
+
+use crate::match_scores::{division_matches, scores};
+use crate::{Db, Organization, Result, SeasonStatus, SqlDate};
+
+#[derive(Debug, Clone)]
+pub struct DivisionHead {
+    pub id: Uuid,
+    pub name: String,
+    pub rank: i32,
+    pub season_id: Uuid,
+    pub season_name: String,
+    pub season_status: SeasonStatus,
+}
+
+#[derive(Debug, Clone)]
+pub struct StandingLine {
+    pub row: StandingRow<Uuid>,
+    pub team_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DivisionStandings {
+    pub division: DivisionHead,
+    pub rows: Vec<StandingLine>,
+}
+
+pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<DivisionHead>> {
+    Ok(sqlx::query_as!(
+        DivisionHead,
+        r#"select d.id, d.name, d.rank, s.id as season_id, s.name as season_name, s.status as "season_status: _"
+           from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
+        division_id
+    )
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Classement d'une division (saison régulière et départage ; playoffs exclus), `None` si elle n'existe pas.
+pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
+    let Some(division) = division_head(db, division_id).await? else { return Ok(None) };
+    let members = sqlx::query!(
+        "select st.id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
+        division_id
+    )
+    .fetch_all(db)
+    .await?;
+    let mut conn = db.acquire().await?;
+    let counted: Vec<_> = division_matches(&mut conn, division_id)
+        .await?
+        .into_iter()
+        .filter(|m| m.kind != crate::MatchKind::Playoff && m.is_concluded())
+        .collect();
+    let by_id = scores(&mut conn, &counted).await?;
+    let played: Vec<_> = counted
+        .iter()
+        .map(|m| PlayedMatch {
+            kind: m.kind.to_core(),
+            team_a: m.team_a_id,
+            team_b: m.team_b_id,
+            score_a: by_id[&m.id].a,
+            score_b: by_id[&m.id].b,
+        })
+        .collect();
+    let ids: Vec<Uuid> = members.iter().map(|t| t.id).collect();
+    let rows = compute_standings(&ids, &played).map_err(|e| crate::Error::Import(e.to_string()))?;
+    let name = |id: Uuid| members.iter().find(|t| t.id == id).map(|t| t.name.clone()).unwrap_or_default();
+    Ok(Some(DivisionStandings {
+        division,
+        rows: rows.into_iter().map(|row| StandingLine { team_name: name(row.team_id), row }).collect(),
+    }))
+}
+
+#[derive(Debug, Clone)]
+pub struct DivisionLink {
+    pub id: Uuid,
+    pub name: String,
+    pub rank: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeasonWithDivisions {
+    pub id: Uuid,
+    pub name: String,
+    pub status: SeasonStatus,
+    pub first_monday: SqlDate,
+    pub divisions: Vec<DivisionLink>,
+}
+
+/// Saisons de l'organisation (plus récente d'abord) avec leurs divisions triées par rang.
+pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Result<Vec<SeasonWithDivisions>> {
+    let seasons = sqlx::query!(
+        r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+           from seasons where organization_id = $1 order by first_monday desc"#,
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    let ids: Vec<Uuid> = seasons.iter().map(|s| s.id).collect();
+    let divisions = sqlx::query!(
+        "select id, season_id, name, rank from divisions where season_id = any($1) order by rank",
+        &ids
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(seasons
+        .into_iter()
+        .map(|s| SeasonWithDivisions {
+            divisions: divisions
+                .iter()
+                .filter(|d| d.season_id == s.id)
+                .map(|d| DivisionLink { id: d.id, name: d.name.clone(), rank: d.rank })
+                .collect(),
+            id: s.id,
+            name: s.name,
+            status: s.status,
+            first_monday: s.first_monday,
+        })
+        .collect())
+}
+
+/// Crée ou met à jour (pseudo Discord) l'utilisateur identifié par son id Discord. Renvoie son id.
+pub async fn upsert_discord_user(db: &Db, discord_id: &str, discord_username: &str) -> Result<Uuid> {
+    Ok(sqlx::query_scalar!(
+        "insert into users (discord_id, discord_username) values ($1, $2)
+         on conflict (discord_id) do update set discord_username = excluded.discord_username returning id",
+        discord_id,
+        discord_username
+    )
+    .fetch_one(db)
+    .await?)
+}
+
+pub async fn organization_by_guild_id(db: &Db, guild_id: &str) -> Result<Option<Organization>> {
+    Ok(sqlx::query_as!(
+        Organization,
+        r#"select id, discord_guild_id, name, timezone, pickban_timeout_sec, admin_role_id, staff_role_id,
+                  staff_channel_id, import_required, created_at as "created_at: _"
+           from organizations where discord_guild_id = $1"#,
+        guild_id
+    )
+    .fetch_optional(db)
+    .await?)
+}
+
+#[derive(Debug, Clone)]
+pub struct UserSummary {
+    pub id: Uuid,
+    pub discord_username: String,
+}
+
+pub async fn user_by_id(db: &Db, id: Uuid) -> Result<Option<UserSummary>> {
+    Ok(sqlx::query_as!(UserSummary, "select id, discord_username from users where id = $1", id).fetch_optional(db).await?)
+}

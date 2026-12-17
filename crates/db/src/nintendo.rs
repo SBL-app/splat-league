@@ -1,0 +1,72 @@
+//! Liaison du compte Nintendo (v2, SPEC §13).
+
+use uuid::Uuid;
+
+use crate::crypto::encrypt_token;
+use crate::{Db, Result};
+
+/// Liaison (consentement recueilli par l'appelant) : le `session_token` est chiffré avant stockage.
+pub async fn link_nintendo(db: &Db, key: &[u8], user_id: Uuid, session_token: &str) -> Result<()> {
+    let sealed = encrypt_token(key, session_token)?;
+    sqlx::query!(
+        "insert into nintendo_links (user_id, session_token) values ($1, $2)
+         on conflict (user_id) do update set session_token = excluded.session_token",
+        user_id,
+        sealed
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Déliage : suppression immédiate du jeton. Renvoie les équipes de saisons en cours du joueur qui n'ont plus aucun
+/// joueur lié (alerte capitaine + staff, sans blocage).
+pub async fn unlink_nintendo(db: &Db, user_id: Uuid) -> Result<Vec<Uuid>> {
+    sqlx::query!("delete from nintendo_links where user_id = $1", user_id).execute(db).await?;
+    let mine = sqlx::query_scalar!(
+        "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id
+         where re.user_id = $1 and re.left_at is null and s.status = 'running'",
+        user_id
+    )
+    .fetch_all(db)
+    .await?;
+    teams_without_link(db, &mine).await
+}
+
+/// Parmi ces équipes de saison, celles dont aucun joueur actif du roster n'est lié (à appeler aussi après un départ).
+pub async fn teams_without_link(db: &Db, season_team_ids: &[Uuid]) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select re.season_team_id from roster_entries re left join nintendo_links nl on nl.user_id = re.user_id
+         where re.season_team_id = any($1) and re.left_at is null
+         group by re.season_team_id having count(nl.user_id) = 0",
+        season_team_ids
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Roster actif d'une équipe de saison, avec l'état de liaison de chaque joueur.
+pub async fn season_team_links(db: &Db, season_team_id: Uuid) -> Result<Vec<(Uuid, bool)>> {
+    Ok(sqlx::query!(
+        r#"select re.user_id, (nl.user_id is not null) as "linked!" from roster_entries re
+           left join nintendo_links nl on nl.user_id = re.user_id where re.season_team_id = $1 and re.left_at is null"#,
+        season_team_id
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|r| (r.user_id, r.linked))
+    .collect())
+}
+
+/// Import obligatoire : l'inscription d'une équipe à la saison exige au moins un joueur lié. `false` = refus.
+pub async fn check_import_requirement(db: &Db, season_team_id: Uuid) -> Result<bool> {
+    let required = sqlx::query_scalar!(
+        "select o.import_required from season_teams st join organizations o on o.id = st.organization_id where st.id = $1",
+        season_team_id
+    )
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(false);
+    Ok(!required || teams_without_link(db, &[season_team_id]).await?.is_empty())
+}
