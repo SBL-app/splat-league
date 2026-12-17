@@ -1,41 +1,43 @@
 # syntax=docker/dockerfile:1
-# Dockerfile monorepo : une cible par livrable (--target migrate|web|bot|worker).
-# Seule la cible `migrate` existe pour l'instant ; web/bot arrivent dans #33.
+# Une cible par livrable : --target migrate|web|bot. Le worker n'a pas encore de binaire (client SplatNet à venir).
 
-# ---- base : Node + pnpm (via corepack, version de `packageManager`) ----
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS base
-ENV PNPM_HOME=/pnpm
-ENV npm_config_store_dir=/pnpm/store
-ENV PATH=$PNPM_HOME:$PATH
-RUN corepack enable
-WORKDIR /repo
-
-# ---- deps : store pnpm rempli depuis le seul lockfile, puis install hors-ligne ----
-FROM base AS deps
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm fetch
+# ---- build : tous les binaires du workspace, requêtes sqlx vérifiées hors-ligne (.sqlx) ----
+FROM docker.io/library/rust:1-slim-bookworm AS build
+ENV SQLX_OFFLINE=true
+WORKDIR /src
 COPY . .
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --offline --frozen-lockfile
+RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-target,target=/src/target \
+    cargo build --release --locked --bins \
+    && mkdir /out \
+    && cp target/release/migrate target/release/splat-web target/release/splat-bot target/release/register-commands /out/
 
-# ---- migrate-build : packages/db et ses dépendances, sans les applications ----
-# Exception assumée : drizzle-kit (devDependency) est embarqué, donc pas de --prod.
-# Le flag est passé en ligne de commande car pnpm 10 l'exige pour `deploy`.
-FROM deps AS migrate-build
-RUN pnpm --config.inject-workspace-packages=true deploy --filter @splat-league/db /out
-
-# ---- migrate : applique les migrations Drizzle sur DATABASE_URL puis s'arrête ----
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS migrate
+# ---- runtime : Debian minimale, utilisateur non root ----
+FROM docker.io/library/debian:bookworm-slim AS runtime
 ARG APP_VERSION=dev
 ARG APP_COMMIT=unknown
 ENV APP_VERSION=$APP_VERSION \
-    APP_COMMIT=$APP_COMMIT \
-    NODE_ENV=production
+    APP_COMMIT=$APP_COMMIT
 LABEL org.opencontainers.image.version=$APP_VERSION \
       org.opencontainers.image.revision=$APP_COMMIT
-WORKDIR /app/packages/db
-COPY --from=migrate-build --chown=node:node /out /app/packages/db
-USER node
-# DATABASE_URL est fourni à l'exécution (jamais en ARG/ENV de build).
-CMD ["node_modules/.bin/drizzle-kit", "migrate"]
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 app
+USER app
+WORKDIR /app
+
+# ---- migrate : applique les migrations sur DATABASE_URL puis s'arrête (étape de déploiement explicite) ----
+FROM runtime AS migrate
+COPY --from=build /out/migrate /usr/local/bin/migrate
+CMD ["migrate"]
+
+# ---- web ----
+FROM runtime AS web
+ENV APP_ENV=production PORT=3000
+COPY --from=build /out/splat-web /usr/local/bin/splat-web
+EXPOSE 3000
+CMD ["splat-web"]
+
+# ---- bot (register-commands embarqué : `docker run … register-commands`) ----
+FROM runtime AS bot
+COPY --from=build /out/splat-bot /out/register-commands /usr/local/bin/
+CMD ["splat-bot"]

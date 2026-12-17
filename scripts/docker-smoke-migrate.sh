@@ -20,7 +20,7 @@ trap cleanup EXIT
 
 docker network create "$network" >/dev/null
 docker run -d --name "$pg" --network "$network" \
-  -e POSTGRES_PASSWORD=smoke postgres:17-alpine >/dev/null
+  -e POSTGRES_PASSWORD=smoke docker.io/library/postgres:17-alpine >/dev/null
 
 echo "==> Build de l'image migrate"
 docker build --target migrate -t "$image" .
@@ -39,10 +39,10 @@ migrate() {
   docker run --rm --network "$network" -e DATABASE_URL="$url" "$image"
 }
 count_applied() {
-  docker exec "$pg" psql -U postgres -tAc 'select count(*) from drizzle."__drizzle_migrations"'
+  docker exec "$pg" psql -U postgres -tAc 'select count(*) from _sqlx_migrations where success'
 }
 
-expected=$(grep -c '"tag"' packages/db/migrations/meta/_journal.json)
+expected=$(find crates/db/migrations -name '*.sql' | wc -l)
 [ "$expected" -gt 0 ] || { echo "Journal de migrations vide" >&2; exit 1; }
 
 echo "==> Première migration"
@@ -58,8 +58,8 @@ applied2=$(count_applied)
 echo "==> Vérifications de l'image"
 user=$(docker run --rm --entrypoint id "$image" -u)
 [ "$user" != 0 ] || { echo "L'image tourne en root" >&2; exit 1; }
-if docker run --rm --entrypoint sh "$image" -c 'test -e /app/apps'; then
-  echo "L'image contient apps/" >&2; exit 1
+if docker run --rm --entrypoint sh "$image" -c 'test -e /usr/local/bin/splat-web'; then
+  echo "L'image migrate contient le binaire web" >&2; exit 1
 fi
 
 echo "OK : $expected migration(s) appliquée(s), relance idempotente."

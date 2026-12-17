@@ -13,45 +13,63 @@ jobs:
   ci:
     name: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # Les tests d'intégration (`#[sqlx::test]`) créent une base jetable par test sur ce serveur.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: splat
+          POSTGRES_PASSWORD: splat
+          POSTGRES_DB: splat_league
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U splat"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://splat:splat@localhost:5432/splat_league
+      # La compilation lit le cache `.sqlx` ; seuls les tests et la vérification du cache touchent la base.
+      SQLX_OFFLINE: "true"
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v5
 
-      - name: Enable corepack
-        run: corepack enable
-
-      - uses: actions/setup-node@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
+          components: rustfmt, clippy
 
-      - name: Install
-        run: pnpm install --frozen-lockfile
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Typecheck
-        run: pnpm -r typecheck
+      - name: Format
+        run: cargo fmt --all --check
 
-      # Les tests db/worker tournent sur PGlite : pas de service Postgres requis.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Test
-        run: pnpm -r test
+        run: cargo test --workspace --locked
 
-      # Attrape un schéma drizzle modifié sans migration générée.
-      - name: Migrations drizzle à jour
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: sqlx-cli
+
+      # Attrape une requête modifiée sans cache `.sqlx` régénéré (`cargo sqlx prepare --workspace -- --all-targets`).
+      - name: Cache .sqlx à jour
+        env:
+          SQLX_OFFLINE: "false"
         run: |
-          pnpm --filter @splat-league/db exec drizzle-kit generate
-          if [ -n "$(git status --porcelain -- packages/db/migrations)" ]; then
-            echo "::error::Le schéma drizzle a changé sans migration générée. Lance 'pnpm --filter @splat-league/db generate' et commite le résultat."
-            git status --porcelain -- packages/db/migrations
-            git diff -- packages/db/migrations
-            exit 1
-          fi
+          sqlx migrate run --source crates/db/migrations
+          cargo sqlx prepare --workspace --check -- --all-targets
 
   # Construit l'image `migrate` et la valide contre un Postgres jetable.
   # Aucun secret, aucune image poussée.
   docker:
     name: docker
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 

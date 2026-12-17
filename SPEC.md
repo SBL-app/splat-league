@@ -144,8 +144,8 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Direction visuelle** : identité de l'ancien site (fond très sombre, dégradé violet → cyan, police Outfit, podium or / argent / bronze) avec la sobriété de sendou.ink (tableaux denses, effets limités).
 - **Thèmes** : clair et sombre, bascule dans la barre du haut ; sans choix, le thème suit la préférence du système. Le choix est mémorisé dans un cookie.
 - **Navigation** : barre en haut ; menu repliable sur mobile. Un lien n'apparaît que si sa page existe.
-- **Technique** : CSS natif — jetons en variables CSS (`apps/web/app/styles/tokens.css`) et CSS Modules par composant. Aucune bibliothèque de composants ni framework CSS. Police Outfit hébergée par le site, aucun service tiers de polices.
-- **Composants partagés** (`apps/web/app/components/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
+- **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Police Outfit hébergée par le site, aucun service tiers de polices.
+- **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
 - **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut colorés, fil d'Ariane (Saisons › Saison › Division), podium dans les classements.
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
@@ -162,18 +162,19 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ## 14. Stack et infrastructure
 
-- Monorepo **pnpm**, TypeScript :
-  - `apps/web` : React Router v7 (framework mode)
-  - `apps/bot` : discord.js
-  - `packages/db` : Drizzle + PostgreSQL, règles métier partagées
-  - `apps/worker` : import SplatNet (v2)
+- Workspace **Cargo**, Rust (voir `docs/adr/0001-migration-rust.md`) :
+  - `crates/core` : règles métier pures (calendrier, score, classement, pick/ban, playoffs, import)
+  - `crates/db` : PostgreSQL via sqlx (requêtes vérifiées à la compilation, cache `.sqlx` hors-ligne), migrations `sqlx migrate`, binaire `migrate`
+  - `crates/web` : axum + askama, rendu serveur, fonctionne sans JavaScript
+  - `crates/bot` : serenity + poise, binaire `register-commands`
+  - `crates/worker` : import SplatNet (v2)
 - Hébergement : VPS IONOS 4 vCore / 4 Go RAM / 120 Go NVMe, **docker-compose** + **Caddy** (HTTPS), sauvegarde Postgres quotidienne.
 - **Domaine** : `baguette-league.eu`. Le nom de code du dépôt reste un placeholder.
 - **Remplacement** : l'application remplace la plateforme existante de la ligue (API Symfony, front Vue, bot Discord historique), sur le même VPS. Pas de coexistence durable : la bascule se fait dans une fenêtre de maintenance (voir §15). Seuil de bascule : **parité fonctionnelle complète** — l'ancienne plateforme n'est éteinte que lorsque la nouvelle couvre une saison complète (inscription, planification, scores, reports, pick/ban et bot). Les données de l'ancienne base sont reprises intégralement (à venir, #46).
 - **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
 - **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
 - **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
-- `apps/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8).
+- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8).
 
 ## 15. Exploitation
 
