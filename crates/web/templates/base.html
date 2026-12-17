@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Splat League</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <header>
+      <a href="/">Splat League</a>
+      <nav>
+        {% if let Some(name) = user %}
+        <span>{{ name }}</span>
+        <form method="post" action="/auth/logout"><button type="submit">Se déconnecter</button></form>
+        {% else %}
+        <a href="/auth/discord">Se connecter</a>
+        {% endif %}
+      </nav>
+    </header>
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

@@ -1,0 +1,266 @@
+//! Port de `auth.server.test.ts` et des routes : base réelle, API Discord remplacée par un double local.
+
+use std::collections::HashMap;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, Response, StatusCode};
+use axum::routing::{get, post};
+use http_body_util::BodyExt;
+use splat_web::roles::Roles;
+use splat_web::session::{SessionData, sign, verify};
+use splat_web::{AppState, Config, router};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn config() -> Config {
+    let env: HashMap<String, String> = [
+        ("DATABASE_URL", "x"),
+        ("SESSION_SECRET", "test-secret"),
+        ("DISCORD_CLIENT_ID", "cid"),
+        ("DISCORD_CLIENT_SECRET", "csecret"),
+        ("DISCORD_REDIRECT_URI", "http://localhost:3000/auth/discord/callback"),
+        ("DISCORD_GUILD_ID", "guild1"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect();
+    Config::parse(&env).unwrap()
+}
+
+fn secrets() -> Vec<String> {
+    vec!["test-secret".into()]
+}
+
+/// Double de l'API Discord : échange du code, profil, membre (`None` = non membre, 404).
+async fn discord_double(member_roles: Option<Vec<&'static str>>) -> String {
+    let member = move || {
+        let roles = member_roles.clone();
+        async move {
+            match roles {
+                Some(r) => (StatusCode::OK, axum::Json(serde_json::json!({ "roles": r }))),
+                None => (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({}))),
+            }
+        }
+    };
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async { axum::Json(serde_json::json!({ "access_token": "ACCESS-TOKEN-DOUBLE", "token_type": "Bearer" })) }))
+        .route(
+            "/users/@me",
+            get(|headers: axum::http::HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer ACCESS-TOKEN-DOUBLE");
+                axum::Json(serde_json::json!({ "id": "d42", "username": "alice" }))
+            }),
+        )
+        .route("/users/@me/guilds/guild1/member", get(member));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+async fn app(db: &PgPool, with_org: bool, member_roles: Option<Vec<&'static str>>) -> Router {
+    if with_org {
+        sqlx::query("insert into organizations (discord_guild_id, name, admin_role_id, staff_role_id) values ('guild1', 'Org', 'R_ADMIN', 'R_STAFF')")
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let mut state = AppState::new(db.clone(), config());
+    state.discord_api = discord_double(member_roles).await;
+    router(state)
+}
+
+async fn send(app: &Router, uri: &str, cookie: &str) -> Response<Body> {
+    let req = Request::get(uri).header("cookie", cookie).body(Body::empty()).unwrap();
+    app.clone().oneshot(req).await.unwrap()
+}
+
+fn location(res: &Response<Body>) -> &str {
+    res.headers()["location"].to_str().unwrap()
+}
+
+fn set_cookies(res: &Response<Body>) -> Vec<String> {
+    res.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap().to_string()).collect()
+}
+
+/// `nom=valeur; nom2=valeur2` à partir des Set-Cookie.
+fn cookie_of(res: &Response<Body>) -> String {
+    set_cookies(res).iter().map(|c| c.split(';').next().unwrap().to_string()).collect::<Vec<_>>().join("; ")
+}
+
+async fn body(res: Response<Body>) -> String {
+    String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
+}
+
+/// Démarre le flux : cookie OAuth, `state` envoyé à Discord, réponse.
+async fn begin(app: &Router, query: &str) -> (String, String, Response<Body>) {
+    let res = send(app, &format!("/auth/discord{query}"), "").await;
+    let loc = url::Url::parse(location(&res)).unwrap();
+    let state = loc.query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+    (cookie_of(&res), state, res)
+}
+
+async fn login(app: &Router, query: &str) -> Response<Body> {
+    let (cookie, state, _) = begin(app, query).await;
+    send(app, &format!("/auth/discord/callback?code=c&state={state}"), &cookie).await
+}
+
+fn session_of(res: &Response<Body>) -> SessionData {
+    let c = set_cookies(res).into_iter().find(|c| c.starts_with("__session=")).unwrap();
+    verify(&secrets(), c.split(';').next().unwrap().trim_start_matches("__session=")).unwrap()
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn start_redirige_vers_discord_avec_pkce(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (_, _, res) = begin(&app, "").await;
+    let loc = url::Url::parse(location(&res)).unwrap();
+    assert_eq!(format!("{}{}", loc.origin().ascii_serialization(), loc.path()), "https://discord.com/oauth2/authorize");
+    let q: HashMap<_, _> = loc.query_pairs().into_owned().collect();
+    assert_eq!(q["code_challenge_method"], "S256");
+    assert_eq!(q["scope"], "identify guilds.members.read");
+    assert!(!q.contains_key("prompt"));
+    let set = set_cookies(&res).join("\n");
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax") && set.contains("Max-Age=600"), "{set}");
+
+    let (_, _, res) = begin(&app, "?prompt=none").await;
+    assert!(location(&res).contains("prompt=none"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn callback_state_invalide_400(db: PgPool) {
+    let app = app(&db, true, Some(vec![])).await;
+    let (cookie, _, _) = begin(&app, "").await;
+    assert_eq!(send(&app, "/auth/discord/callback?code=c", &cookie).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, "/auth/discord/callback?code=c&state=autre", &cookie).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, "/auth/discord/callback?code=c&state=x", "").await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn connexion_session_minimale_sans_jeton(db: PgPool) {
+    let app = app(&db, true, Some(vec!["R_STAFF"])).await;
+    let res = login(&app, "?returnTo=%2Fadmin").await;
+    assert!(res.status().is_redirection());
+    assert_eq!(location(&res), "/admin");
+    let (id, username): (Uuid, String) = sqlx::query_as("select id, discord_username from users where discord_id = 'd42'").fetch_one(&db).await.unwrap();
+    assert_eq!(username, "alice");
+    let session = session_of(&res);
+    assert_eq!((session.user_id, session.roles), (id, Roles { admin: false, staff: true }));
+    assert!(!set_cookies(&res).join("\n").contains("ACCESS-TOKEN-DOUBLE"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn return_to_externe_ignore(db: PgPool) {
+    let app = app(&db, true, Some(vec![])).await;
+    for bad in ["https%3A%2F%2Fevil.com", "%2F%2Fevil.com"] {
+        assert_eq!(location(&login(&app, &format!("?returnTo={bad}")).await), "/");
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn non_membre_connecte_sans_role(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = login(&app, "").await;
+    assert!(res.status().is_redirection());
+    assert_eq!(session_of(&res).roles, Roles::default());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn organisation_introuvable_500(db: PgPool) {
+    let app = app(&db, false, Some(vec![])).await;
+    let res = login(&app, "").await;
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body(res).await.contains("organisation introuvable pour DISCORD_GUILD_ID"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn refus_relecture_silencieuse_flux_interactif(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (cookie, state, _) = begin(&app, "?prompt=none&returnTo=%2Fadmin").await;
+    let res = send(&app, &format!("/auth/discord/callback?error=interaction_required&state={state}"), &cookie).await;
+    assert_eq!(location(&res), "/auth/discord?returnTo=%2Fadmin");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn controle_de_role(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = send(&app, "/admin", "").await;
+    assert_eq!(location(&res), "/auth/discord?returnTo=%2Fadmin");
+
+    let user: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('d1', 'alice') returning id").fetch_one(&db).await.unwrap();
+    let now = jiff::Timestamp::now().as_millisecond();
+    let cookie = |admin, staff, at| format!("__session={}", sign(&secrets(), &SessionData { user_id: user, roles: Roles { admin, staff }, roles_checked_at: at }));
+
+    let res = send(&app, "/admin", &cookie(false, false, now)).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(body(res).await.contains("alice") == false);
+    let res = send(&app, "/admin", &cookie(false, true, now)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(body(res).await.contains("Connecté en tant que alice"));
+    // Rôles de plus de 12 h → relecture silencieuse.
+    let res = send(&app, "/admin?x=1", &cookie(false, true, now - 13 * 3600_000)).await;
+    assert_eq!(location(&res), "/auth/discord?prompt=none&returnTo=%2Fadmin%3Fx%3D1");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn logout_detruit_la_session(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = app.clone().oneshot(Request::post("/auth/logout").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(location(&res), "/");
+    assert!(set_cookies(&res).join("\n").contains("__session=;"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn pages_publiques(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = send(&app, "/", "").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = body(res).await;
+    assert!(html.contains("<h1>Org</h1>") && html.contains("Aucune saison pour le moment.") && html.contains("Se connecter"));
+
+    assert_eq!(send(&app, "/divisions/pas-un-uuid", "").await.status(), StatusCode::NOT_FOUND);
+    let res = send(&app, &format!("/divisions/{}", Uuid::new_v4()), "").await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert!(body(res).await.contains("Division introuvable"));
+
+    let res = send(&app, "/healthz", "").await;
+    assert_eq!(body(res).await, r#"{"status":"ok"}"#);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn classement_de_division(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let org: Uuid = sqlx::query_scalar("select id from organizations").fetch_one(&db).await.unwrap();
+    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id").bind(org).fetch_one(&db).await.unwrap();
+    let season: Uuid = sqlx::query_scalar("insert into seasons (organization_id, league_id, name, first_monday, status) values ($1, $2, 'Saison 1', '2027-01-04', 'running') returning id")
+        .bind(org)
+        .bind(league)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let div: Uuid = sqlx::query_scalar("insert into divisions (organization_id, season_id, rank, name) values ($1, $2, 1, 'Division 1') returning id")
+        .bind(org)
+        .bind(season)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for name in ["Alpha", "Bravo"] {
+        let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id").bind(org).bind(name).fetch_one(&db).await.unwrap();
+        sqlx::query("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4)")
+            .bind(org)
+            .bind(season)
+            .bind(t)
+            .bind(div)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let html = body(send(&app, "/", "").await).await;
+    assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
+    let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
+    for expected in ["<h1>Division 1</h1>", "Saison 1", "<th>Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"] {
+        assert!(html.contains(expected), "{expected} absent de {html}");
+    }
+}
