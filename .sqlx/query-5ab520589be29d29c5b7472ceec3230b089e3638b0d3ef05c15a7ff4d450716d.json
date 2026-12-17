@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.season_id, st.division_id, t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id\n         where st.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "5ab520589be29d29c5b7472ceec3230b089e3638b0d3ef05c15a7ff4d450716d"
+}

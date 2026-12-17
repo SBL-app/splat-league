@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update season_teams set division_id = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e60d15556cf0b1d5a0840152c34c8d31f6f567ea0dfd4f099d460284fddab7de"
+}

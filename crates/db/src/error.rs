@@ -1,0 +1,118 @@
+use uuid::Uuid;
+
+use crate::SeasonStatus;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Erreurs des services. Les messages sont en français : le site et le bot peuvent les afficher tels quels.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Sqlx(#[from] sqlx::Error),
+
+    #[error("organisation introuvable")]
+    OrganizationNotFound,
+    #[error("ligue introuvable")]
+    LeagueNotFound,
+    #[error("saison introuvable")]
+    SeasonNotFound,
+    #[error("division introuvable")]
+    DivisionNotFound,
+    #[error("équipe introuvable")]
+    TeamNotFound,
+    #[error("semaine introuvable")]
+    WeekNotFound,
+    #[error("match introuvable ou non planifié")]
+    MatchNotFound,
+    #[error("joueur introuvable")]
+    PlayerNotFound,
+    #[error("utilisateur(s) introuvable(s) : {0}")]
+    UserNotFound(String),
+
+    #[error("paramètre invalide : {0}")]
+    InvalidSetting(String),
+    #[error("fuseau horaire inconnu : {0}")]
+    InvalidTimezone(String),
+    #[error("fuseau verrouillé par une saison en inscription ou en cours")]
+    TimezoneLocked,
+    #[error("la date doit être un lundi : {0}")]
+    NotAMonday(String),
+    #[error("transition de statut interdite : {0}")]
+    InvalidTransition(String),
+    #[error("saison pas prête : {}", .0.join(" ; "))]
+    SeasonNotReady(Vec<String>),
+    #[error("le statut « {0:?} » de la saison interdit cette modification")]
+    SeasonNotEditable(SeasonStatus),
+
+    #[error("rang déjà pris : {0}")]
+    RankTaken(i32),
+    #[error("le rang doit être un entier ≥ 1")]
+    InvalidRank,
+    #[error("la division a un calendrier ou des équipes placées")]
+    DivisionNotEmpty,
+    #[error("la division a déjà un calendrier")]
+    ScheduleExists,
+    #[error("un match a déjà quitté l'état « non planifié »")]
+    ScheduleStarted,
+    #[error("la division a {0} équipe(s), il en faut au moins 2")]
+    NotEnoughTeams(usize),
+    #[error("{kind} {id} n'appartient pas à la saison")]
+    DivisionMismatch { kind: &'static str, id: Uuid },
+    #[error("l'équipe {season_team_id} n'a que {size} joueur(s) actif(s), placement impossible")]
+    RosterTooSmall { season_team_id: Uuid, size: i64 },
+
+    #[error("inscriptions closes")]
+    RegistrationClosed,
+    #[error("nom d'équipe déjà pris : {0}")]
+    TeamNameTaken(String),
+    #[error("le nom d'équipe doit faire 2 à 32 caractères")]
+    InvalidTeamName,
+    #[error("pseudo en jeu manquant")]
+    MissingInGameName,
+    #[error("déjà dans une équipe pour cette saison")]
+    AlreadyInTeam,
+    #[error("équipe déjà inscrite à cette saison")]
+    AlreadyRegistered,
+    #[error("pas membre actif de l'équipe")]
+    NotAMember,
+    #[error("impossible de retirer le dernier capitaine")]
+    LastCaptain,
+    #[error("pas capitaine de l'équipe")]
+    NotCaptain,
+    #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
+    InvalidInGameName(String),
+
+    #[error("configuration de semaine invalide : {0}")]
+    InvalidWeekConfig(String),
+    #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]
+    WeekLocked,
+
+    #[error("playoffs : {0:?}")]
+    Playoffs(PlayoffsError),
+    #[error("import : {0}")]
+    Import(String),
+    #[error("jeton chiffré invalide ou clé incorrecte")]
+    Crypto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayoffsError {
+    InvalidSize,
+    NotEnoughTeams,
+    UnresolvedTie,
+    SeasonNotRunning,
+    Disabled,
+    AlreadyStarted,
+    RegularSeasonNotOver,
+}
+
+impl From<splat_core::playoffs::PlayoffError> for Error {
+    fn from(e: splat_core::playoffs::PlayoffError) -> Self {
+        use splat_core::playoffs::PlayoffError as P;
+        Error::Playoffs(match e {
+            P::InvalidSize => PlayoffsError::InvalidSize,
+            P::NotEnoughTeams => PlayoffsError::NotEnoughTeams,
+            P::UnresolvedTie => PlayoffsError::UnresolvedTie,
+        })
+    }
+}

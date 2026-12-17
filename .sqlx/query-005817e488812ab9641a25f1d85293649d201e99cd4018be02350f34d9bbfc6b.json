@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select battle_id, played_at as \"played_at: Ts\", game_number, battle from imported_battles\n           where match_id = $1 order by played_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "battle_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imported_battles",
+            "name": "battle_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "played_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "imported_battles",
+            "name": "played_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "game_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "imported_battles",
+            "name": "game_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "battle",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "imported_battles",
+            "name": "battle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "005817e488812ab9641a25f1d85293649d201e99cd4018be02350f34d9bbfc6b"
+}

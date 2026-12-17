@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select re.user_id, (nl.user_id is not null) as \"linked!\" from roster_entries re\n           left join nintendo_links nl on nl.user_id = re.user_id where re.season_team_id = $1 and re.left_at is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "linked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "2e15e7659fe54ed165f30bd258d64511f3ee95f5702bfdf6c14d0e97ba4dfc53"
+}

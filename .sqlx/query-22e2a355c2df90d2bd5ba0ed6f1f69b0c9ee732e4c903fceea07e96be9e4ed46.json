@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update imported_battles set game_number = $3 where match_id = $1 and battle_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "22e2a355c2df90d2bd5ba0ed6f1f69b0c9ee732e4c903fceea07e96be9e4ed46"
+}

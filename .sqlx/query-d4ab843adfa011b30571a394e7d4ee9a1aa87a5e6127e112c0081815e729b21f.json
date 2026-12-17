@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select 1 from matches where division_id = $1 and status <> $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d4ab843adfa011b30571a394e7d4ee9a1aa87a5e6127e112c0081815e729b21f"
+}

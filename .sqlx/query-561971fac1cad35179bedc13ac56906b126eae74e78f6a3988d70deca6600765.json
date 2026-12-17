@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set status = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "season_status",
+            "kind": {
+              "Enum": [
+                "draft",
+                "registration",
+                "running",
+                "finished"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "561971fac1cad35179bedc13ac56906b126eae74e78f6a3988d70deca6600765"
+}

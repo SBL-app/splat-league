@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from imported_battles where match_id = $1 and game_number is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd6cedf74a98dd7430a76c7203884b73bd5e3a6d6439c1cdca934f8b52ac4dce"
+}

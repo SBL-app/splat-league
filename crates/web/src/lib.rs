@@ -1,0 +1,92 @@
+//! Site web : rendu serveur (askama), fonctionne sans JavaScript.
+
+pub mod auth;
+pub mod config;
+mod pages;
+pub mod roles;
+pub mod session;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use splat_db::Db;
+
+pub use config::Config;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    pub config: Arc<Config>,
+    pub http: reqwest::Client,
+    /// Base de l'API Discord (remplacée par un double dans les tests).
+    pub discord_api: String,
+}
+
+impl AppState {
+    pub fn new(db: Db, config: Config) -> Self {
+        AppState { db, config: Arc::new(config), http: reqwest::Client::new(), discord_api: "https://discord.com/api/v10".into() }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(pages::home))
+        .route("/divisions/{division_id}", get(pages::division))
+        .route("/admin", get(pages::admin))
+        .route("/auth/discord", get(auth::start))
+        .route("/auth/discord/callback", get(auth::callback))
+        .route("/auth/logout", post(auth::logout))
+        .route("/healthz", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }))
+        .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
+        .fallback(|| async { AppError::status(StatusCode::NOT_FOUND, "Page introuvable") })
+        .with_state(state)
+}
+
+/// Sortie anticipée d'un handler : page d'erreur, redirection ou erreur interne (journalisée).
+#[derive(Debug)]
+pub enum AppError {
+    Status(StatusCode, String),
+    Redirect(String),
+    Internal(anyhow::Error),
+}
+
+impl AppError {
+    pub fn status(code: StatusCode, message: impl Into<String>) -> Self {
+        AppError::Status(code, message.into())
+    }
+}
+
+impl<E: Into<anyhow::Error>> From<E> for AppError {
+    fn from(e: E) -> Self {
+        AppError::Internal(e.into())
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (code, details) = match self {
+            AppError::Redirect(to) => return Redirect::to(&to).into_response(),
+            AppError::Status(code, msg) => (code, msg),
+            AppError::Internal(e) => {
+                tracing::error!("{e:#}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Une erreur inattendue est survenue.".into())
+            }
+        };
+        let title = match code {
+            StatusCode::NOT_FOUND => "Page introuvable".into(),
+            StatusCode::FORBIDDEN => "Accès refusé".into(),
+            c => format!("Erreur {}", c.as_u16()),
+        };
+        (code, render(&pages::ErrorPage { user: None, title, details })).into_response()
+    }
+}
+
+pub(crate) fn render(t: &impl askama::Template) -> Html<String> {
+    Html(t.render().unwrap_or_else(|e| {
+        tracing::error!("rendu du gabarit : {e}");
+        "Erreur de rendu".into()
+    }))
+}

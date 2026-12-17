@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.id as user_id, u.discord_id, u.discord_username from division_staff ds\n         join users u on u.id = ds.user_id where ds.division_id = $1 order by lower(u.discord_username)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "discord_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "discord_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c304b9bd06680c1f41e3c66d913582261c67d9ccd3f3cd530fe9050cef2ee051"
+}

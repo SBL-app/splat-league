@@ -25,7 +25,7 @@ comme avant ? »* Si la réponse n'est pas un « oui » franc, c'est une porte �
 
 Une PR n'est éligible au merge, automatique ou non, que si **tout** ce qui suit est vrai :
 
-1. Le check `ci` est **vert** (typecheck, tests, migrations drizzle à jour).
+1. Le check `ci` est **vert** (fmt, clippy, tests, cache `.sqlx` à jour).
 2. La boucle **Implémenteur ↔ Relecteur** est terminée : le Relecteur a publié sur la PR une
    revue finale qui **approuve** les modifications, sans remarque bloquante non résolue.
 3. La branche est à jour avec `main` et le merge est sans conflit.
@@ -40,12 +40,12 @@ Une PR est une porte à sens unique dès qu'elle touche l'un de ces domaines :
 
 | Domaine | Ce que ça couvre concrètement | Pourquoi on ne revient pas en arrière |
 |---|---|---|
-| **Migrations de base** | `packages/db/migrations/**`, `packages/db/src/schema.ts` | une migration appliquée en prod transforme des données |
-| **Secrets et config de prod** | `.env*`, variables d'environnement, `packages/db/src/crypto.ts` | un secret fuité ou une clé changée ne se « revert » pas |
+| **Migrations de base** | `crates/db/migrations/**` | une migration appliquée en prod transforme des données |
+| **Secrets et config de prod** | `.env*`, variables d'environnement, `crates/db/src/crypto.rs` | un secret fuité ou une clé changée ne se « revert » pas |
 | **Infrastructure et déploiement** | `docker-compose*.yml`, `Dockerfile*`, `.github/workflows/**`, Caddy, scripts de déploiement et de sauvegarde | casse la prod ou les sauvegardes |
 | **Authentification Discord** | OAuth, sessions, permissions de rôles, token du bot | droits accordés ou fuite d'accès |
-| **Données Nintendo** | `session_token`, chiffrement, import SplatNet 3 (`packages/core/src/import/**`, `apps/worker/src/splatnet.ts`) | données personnelles de tiers |
-| **Règles de classement et de points** | `packages/core/src/standings.ts`, `playoffs.ts`, `roster.ts`, `postpone.ts`, `schedule/**` | des résultats publiés sur des matchs réels |
+| **Données Nintendo** | `session_token`, chiffrement, import SplatNet 3 (`crates/core/src/import.rs`, `crates/db/src/import.rs`, `crates/worker/**`) | données personnelles de tiers |
+| **Règles de classement et de points** | `crates/core/src/standings.rs`, `playoffs.rs`, `roster.rs`, `postpone.rs`, `schedule.rs`, `tiebreak.rs` | des résultats publiés sur des matchs réels |
 | **Contrats publics** | commandes slash du bot, routes et URL publiques du site, format des données exposées | des utilisateurs et des liens en dépendent |
 | **Cette politique** | `docs/merge-policy.md` | elle définit la délégation elle-même |
 

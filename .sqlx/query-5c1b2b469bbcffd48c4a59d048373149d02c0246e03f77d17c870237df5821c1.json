@@ -1,0 +1,170 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, organization_id, division_id, index, starts_at as \"starts_at: _\", ends_at as \"ends_at: _\",\n                  kind as \"kind: _\", map_mode as \"map_mode: _\", game0_mode, game0_stage, bans_per_turn\n           from weeks where division_id = $1 order by index",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "starts_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ends_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "week_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "catchup",
+                "tiebreak",
+                "playoff"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "map_mode: _",
+        "type_info": {
+          "Custom": {
+            "name": "map_mode",
+            "kind": {
+              "Enum": [
+                "imposed",
+                "pickban"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "map_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "game0_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "game0_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "game0_stage",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "game0_stage"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "bans_per_turn",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "bans_per_turn"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "5c1b2b469bbcffd48c4a59d048373149d02c0246e03f77d17c870237df5821c1"
+}

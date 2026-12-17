@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set name = $2, first_monday = $3, catchup_weeks = $4 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Date",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e875325a47a70cc5287f21b46f207ffc0cf3cbad88831d3902a2fdcc4678bfc5"
+}

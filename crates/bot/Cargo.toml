@@ -1,0 +1,18 @@
+[package]
+name = "splat-bot"
+description = "Bot Discord (poise + serenity) et outil d'enregistrement des commandes."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+splat-db.workspace = true
+anyhow.workspace = true
+poise = "0.7"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true

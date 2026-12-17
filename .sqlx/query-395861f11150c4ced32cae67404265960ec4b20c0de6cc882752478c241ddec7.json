@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update users set npln_id = $2 where id = $1 and npln_id is null\n             and not exists (select 1 from users u where u.npln_id = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "395861f11150c4ced32cae67404265960ec4b20c0de6cc882752478c241ddec7"
+}

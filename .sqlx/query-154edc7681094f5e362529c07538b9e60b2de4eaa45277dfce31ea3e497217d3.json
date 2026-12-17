@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update roster_entries set is_captain = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "154edc7681094f5e362529c07538b9e60b2de4eaa45277dfce31ea3e497217d3"
+}

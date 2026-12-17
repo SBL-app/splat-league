@@ -1,0 +1,142 @@
+//! Bot Discord : commandes slash, réponses éphémères.
+
+use std::collections::HashMap;
+
+use poise::serenity_prelude as serenity;
+use splat_db::Db;
+
+pub struct Data {
+    pub db: Db,
+    pub version: String,
+}
+pub type Error = anyhow::Error;
+pub type Context<'a> = poise::Context<'a, Data, Error>;
+
+pub const NOT_CONFIGURED: &str = "Ce serveur n'est pas configuré pour la ligue.";
+pub const UNKNOWN_COMMAND: &str = "Commande inconnue.";
+pub const FAILURE: &str = "Une erreur est survenue.";
+
+pub fn commands() -> Vec<poise::Command<Data, Error>> {
+    vec![statut()]
+}
+
+pub async fn status_reply(db: &Db, guild_id: &str, version: &str) -> splat_db::Result<String> {
+    Ok(match splat_db::standings::organization_by_guild_id(db, guild_id).await? {
+        Some(org) => format!("Organisation : {}\nVersion du bot : {version}", org.name),
+        None => NOT_CONFIGURED.into(),
+    })
+}
+
+/// Affiche l'organisation du serveur et la version du bot
+#[poise::command(slash_command)]
+pub async fn statut(ctx: Context<'_>) -> Result<(), Error> {
+    let data = ctx.data();
+    let content = match ctx.guild_id() {
+        Some(g) => status_reply(&data.db, &g.to_string(), &data.version).await?,
+        None => NOT_CONFIGURED.into(),
+    };
+    ctx.send(poise::CreateReply::default().content(content).ephemeral(true)).await?;
+    Ok(())
+}
+
+/// Variables d'environnement requises ; le message nomme chaque variable manquante.
+pub fn require(source: &HashMap<String, String>, names: &[&str]) -> Result<Vec<String>, String> {
+    let missing: Vec<_> = names.iter().copied().filter(|n| source.get(*n).is_none_or(|v| v.is_empty())).collect();
+    if !missing.is_empty() {
+        return Err(format!("Variable d'environnement manquante : {}", missing.join(", ")));
+    }
+    Ok(names.iter().map(|n| source[*n].clone()).collect())
+}
+
+pub struct BotEnv {
+    pub token: String,
+    pub database_url: String,
+    pub version: String,
+}
+
+/// Variables du bot en marche : jamais DISCORD_GUILD_ID (réservée à register-commands).
+/// DISCORD_CLIENT_ID est exigée pour garder la même configuration que register-commands.
+pub fn read_bot_env(source: &HashMap<String, String>) -> Result<BotEnv, String> {
+    let vars = require(source, &["DISCORD_TOKEN", "DISCORD_CLIENT_ID", "DATABASE_URL"])?;
+    let version = source.get("APP_VERSION").filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| "dev".into());
+    Ok(BotEnv { token: vars[0].clone(), database_url: vars[2].clone(), version })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterMode {
+    Register,
+    ClearGlobal,
+    ClearGuild,
+}
+
+pub const USAGE: &str = "Usage : register-commands [--clear-global | --clear-guild] (options exclusives)";
+
+pub fn parse_mode(args: &[String]) -> Result<RegisterMode, &'static str> {
+    match args {
+        [] => Ok(RegisterMode::Register),
+        [a] if a == "--clear-global" => Ok(RegisterMode::ClearGlobal),
+        [a] if a == "--clear-guild" => Ok(RegisterMode::ClearGuild),
+        _ => Err(USAGE),
+    }
+}
+
+/// Applique le mode : liste du serveur remplacée (ou vidée), ou liste globale vidée. Renvoie la ligne de journal.
+pub async fn run_registration(
+    http: &serenity::Http,
+    mode: RegisterMode,
+    guild: Option<serenity::GuildId>,
+) -> Result<String, Error> {
+    if mode == RegisterMode::ClearGlobal {
+        serenity::Command::set_global_commands(http, vec![]).await?;
+        return Ok("Commandes globales remplacées par une liste vide.".into());
+    }
+    let guild = guild.ok_or_else(|| anyhow::anyhow!("Variable d'environnement manquante : DISCORD_GUILD_ID"))?;
+    if mode == RegisterMode::ClearGuild {
+        guild.set_commands(http, vec![]).await?;
+        return Ok(format!("Commandes du serveur {guild} vidées."));
+    }
+    let cmds = commands();
+    guild.set_commands(http, poise::builtins::create_application_commands(&cmds)).await?;
+    let names: Vec<_> = cmds.iter().map(|c| format!("/{}", c.name)).collect();
+    Ok(format!("Commandes du serveur {guild} remplacées par : {}.", names.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn variable_manquante_nommee_et_version_par_defaut() {
+        let full = [("DISCORD_TOKEN", "t"), ("DISCORD_CLIENT_ID", "c"), ("DATABASE_URL", "u")];
+        let mut e = env(&full);
+        e.insert("DATABASE_URL".into(), String::new());
+        assert!(read_bot_env(&e).err().unwrap().contains("DATABASE_URL"));
+        assert!(read_bot_env(&env(&full[1..])).err().unwrap().contains("DISCORD_TOKEN"));
+        assert_eq!(read_bot_env(&env(&full)).unwrap().version, "dev");
+        let mut e = env(&full);
+        e.insert("APP_VERSION".into(), "1.0".into());
+        assert_eq!(read_bot_env(&e).unwrap().version, "1.0");
+    }
+
+    #[test]
+    fn modes_d_enregistrement() {
+        let m = |a: &[&str]| parse_mode(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(m(&[]), Ok(RegisterMode::Register));
+        assert_eq!(m(&["--clear-global"]), Ok(RegisterMode::ClearGlobal));
+        assert_eq!(m(&["--clear-guild"]), Ok(RegisterMode::ClearGuild));
+        assert_eq!(m(&["--clear-global", "--clear-guild"]), Err(USAGE));
+        assert_eq!(m(&["--autre"]), Err(USAGE));
+    }
+
+    #[test]
+    fn definitions_des_commandes() {
+        let cmds = commands();
+        assert_eq!(poise::builtins::create_application_commands(&cmds).len(), 1);
+        assert_eq!(cmds[0].name, "statut");
+        assert_eq!(cmds[0].description.as_deref(), Some("Affiche l'organisation du serveur et la version du bot"));
+    }
+}
