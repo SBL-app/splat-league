@@ -57,7 +57,11 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
     Ok(render(&Division { user: username(&state, &jar).await?, standings }))
 }
 
-pub async fn admin(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Html<String>, AppError> {
+pub async fn admin(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+) -> Result<Html<String>, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
     Ok(render(&Admin { user: Some(user.discord_username) }))
 }

@@ -31,7 +31,8 @@ async fn first_week_starts_at(conn: &mut PgConnection, season: &Season, timezone
     if let Some(at) = at {
         return Ok(at.to_jiff());
     }
-    let weeks = build_season_weeks(&season.first_monday_str(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
+    let weeks =
+        build_season_weeks(&season.first_monday_str(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
     Ok(weeks[0].starts_at)
 }
 
@@ -132,7 +133,13 @@ pub struct CreatedTeam {
 }
 
 /// Le capitaine crée l'équipe pendant les inscriptions ; il en devient le premier membre.
-pub async fn create_team_for_season(db: &Db, season_id: Uuid, name: &str, captain_user_id: Uuid, now: Timestamp) -> Result<CreatedTeam> {
+pub async fn create_team_for_season(
+    db: &Db,
+    season_id: Uuid,
+    name: &str,
+    captain_user_id: Uuid,
+    now: Timestamp,
+) -> Result<CreatedTeam> {
     let name = clean_name(name)?;
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
@@ -155,10 +162,13 @@ pub async fn create_team_for_season(db: &Db, season_id: Uuid, name: &str, captai
     if active_season_team_of(&mut tx, season_id, captain_user_id).await?.is_some() {
         return Err(Error::AlreadyInTeam);
     }
-    let team_id =
-        sqlx::query_scalar!("insert into teams (organization_id, name) values ($1, $2) returning id", season.organization_id, name)
-            .fetch_one(&mut *tx)
-            .await?;
+    let team_id = sqlx::query_scalar!(
+        "insert into teams (organization_id, name) values ($1, $2) returning id",
+        season.organization_id,
+        name
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let season_team_id = sqlx::query_scalar!(
         "insert into season_teams (organization_id, season_id, team_id) values ($1, $2, $3) returning id",
         season.organization_id,
@@ -206,7 +216,8 @@ pub async fn register_team_for_season(
 ) -> Result<Registration> {
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
-    let team_org = sqlx::query_scalar!("select organization_id from teams where id = $1", team_id).fetch_optional(&mut *tx).await?;
+    let team_org =
+        sqlx::query_scalar!("select organization_id from teams where id = $1", team_id).fetch_optional(&mut *tx).await?;
     if team_org != Some(season.organization_id) {
         return Err(Error::TeamNotFound);
     }
@@ -397,7 +408,12 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
         )
         .fetch_one(&mut *conn)
         .await?;
-        reregistrable.push(ReregistrableTeam { team_id, team_name: last.name, last_season_id: last.season_id, last_season_team_id: last_id });
+        reregistrable.push(ReregistrableTeam {
+            team_id,
+            team_name: last.name,
+            last_season_id: last.season_id,
+            last_season_team_id: last_id,
+        });
     }
     reregistrable.sort_by(|a, b| a.team_name.cmp(&b.team_name));
     Ok((current, reregistrable))

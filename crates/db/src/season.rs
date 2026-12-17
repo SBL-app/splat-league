@@ -4,7 +4,7 @@ use splat_core::schedule::generate_round_robin;
 use splat_core::time::build_season_weeks;
 use uuid::Uuid;
 
-use crate::admin::{load_division, load_season, load_organization};
+use crate::admin::{load_division, load_organization, load_season};
 use crate::{Db, Error, Result, SeasonStatus, WeekKind, ts};
 
 /// Crée semaines (rondes + rattrapage) et matchs d'une division, en une transaction. Renvoie (semaines, matchs).

@@ -51,7 +51,16 @@ mod tests {
         for ok in ["/admin", "/divisions/1?x=2", "/"] {
             assert_eq!(safe_return_to(Some(ok)), Some(ok));
         }
-        for bad in [None, Some(""), Some("admin"), Some("https://evil.com"), Some("//evil.com"), Some("/\\evil.com"), Some("javascript:alert(1)"), Some("/a\nb")] {
+        for bad in [
+            None,
+            Some(""),
+            Some("admin"),
+            Some("https://evil.com"),
+            Some("//evil.com"),
+            Some("/\\evil.com"),
+            Some("javascript:alert(1)"),
+            Some("/a\nb"),
+        ] {
             assert_eq!(safe_return_to(bad), None, "{bad:?}");
         }
     }

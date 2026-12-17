@@ -17,14 +17,15 @@ async fn schema_contraintes(db: PgPool) {
     assert_eq!((org.timezone.as_str(), org.pickban_timeout_sec), ("Europe/Paris", 120));
 
     // Un joueur actif dans deux équipes de la même saison → unicité violée.
-    let dup = sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)")
-        .bind(s.org)
-        .bind(season)
-        .bind(b)
-        .bind(ua[0])
-        .execute(&s.db)
-        .await
-        .unwrap_err();
+    let dup =
+        sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)")
+            .bind(s.org)
+            .bind(season)
+            .bind(b)
+            .bind(ua[0])
+            .execute(&s.db)
+            .await
+            .unwrap_err();
     assert_eq!(dup.as_database_error().unwrap().constraint(), Some("roster_entries_active_player"));
 
     let week = s.week(div, 1, "regular").await;
@@ -61,10 +62,22 @@ async fn organisation(db: PgPool) {
     assert_eq!(organization_settings(&s.db, s.org).await.unwrap().staff_role_id.as_deref(), Some("123"));
 
     let bad = |p: OrganizationSettingsPatch| update_organization_settings(&s.db, s.org, p);
-    assert!(matches!(bad(OrganizationSettingsPatch { name: Some(" ".into()), ..Default::default() }).await, Err(Error::InvalidSetting(_))));
-    assert!(matches!(bad(OrganizationSettingsPatch { pickban_timeout_sec: Some(10), ..Default::default() }).await, Err(Error::InvalidSetting(_))));
-    assert!(matches!(bad(OrganizationSettingsPatch { admin_role_id: Some(Some("abc".into())), ..Default::default() }).await, Err(Error::InvalidSetting(_))));
-    assert!(matches!(bad(OrganizationSettingsPatch { timezone: Some("Mars/Olympus".into()), ..Default::default() }).await, Err(Error::InvalidTimezone(_))));
+    assert!(matches!(
+        bad(OrganizationSettingsPatch { name: Some(" ".into()), ..Default::default() }).await,
+        Err(Error::InvalidSetting(_))
+    ));
+    assert!(matches!(
+        bad(OrganizationSettingsPatch { pickban_timeout_sec: Some(10), ..Default::default() }).await,
+        Err(Error::InvalidSetting(_))
+    ));
+    assert!(matches!(
+        bad(OrganizationSettingsPatch { admin_role_id: Some(Some("abc".into())), ..Default::default() }).await,
+        Err(Error::InvalidSetting(_))
+    ));
+    assert!(matches!(
+        bad(OrganizationSettingsPatch { timezone: Some("Mars/Olympus".into()), ..Default::default() }).await,
+        Err(Error::InvalidTimezone(_))
+    ));
 
     // Fuseau verrouillé par une saison en inscription.
     s.season("S1", "registration", "2027-01-04").await;
@@ -85,7 +98,9 @@ async fn saisons_et_transitions(db: PgPool) {
     assert!(matches!(create_season(&s.db, s.league, "S", "2027-01-04", 3).await, Err(Error::InvalidSetting(_))));
 
     let id = season.id;
-    let up = update_season(&s.db, id, SeasonPatch { name: Some("S1 bis".into()), catchup_weeks: Some(2), ..Default::default() }).await.unwrap();
+    let up = update_season(&s.db, id, SeasonPatch { name: Some("S1 bis".into()), catchup_weeks: Some(2), ..Default::default() })
+        .await
+        .unwrap();
     assert_eq!((up.name.as_str(), up.catchup_weeks), ("S1 bis", 2));
 
     assert!(matches!(set_season_status(&s.db, id, SeasonStatus::Running).await, Err(Error::InvalidTransition(_))));

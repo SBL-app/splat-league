@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into division_staff (organization_id, division_id, user_id) select $1, $2, unnest($3::uuid[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7607279d272177fb15e375310c4a3364e9e36ca496f956233572144a113c8a0f"
+}

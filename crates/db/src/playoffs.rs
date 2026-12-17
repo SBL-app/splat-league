@@ -92,7 +92,13 @@ pub async fn start_playoffs(db: &Db, division_id: Uuid) -> Result<(usize, usize)
     let by_id = scores(&mut tx, &ms).await?;
     let played: Vec<_> = ms
         .iter()
-        .map(|m| PlayedMatch { kind: m.kind.to_core(), team_a: m.team_a_id, team_b: m.team_b_id, score_a: by_id[&m.id].a, score_b: by_id[&m.id].b })
+        .map(|m| PlayedMatch {
+            kind: m.kind.to_core(),
+            team_a: m.team_a_id,
+            team_b: m.team_b_id,
+            score_a: by_id[&m.id].a,
+            score_b: by_id[&m.id].b,
+        })
         .collect();
     let standings = compute_standings(&team_ids, &played).map_err(|e| Error::Import(e.to_string()))?;
     let ranked: Vec<(Uuid, usize)> = standings.iter().map(|r| (r.team_id, r.rank)).collect();
@@ -135,10 +141,14 @@ pub async fn advance_playoffs(db: &Db, division_id: Uuid) -> Result<usize> {
     let by_id = scores(&mut tx, &current).await?;
     let matches: Vec<PlayoffMatch<Uuid>> = current
         .iter()
-        .map(|m| PlayoffMatch { pairing: Pairing { home: m.team_a_id, away: m.team_b_id }, winner: by_id.get(&m.id).map(|s| s.winner) })
+        .map(|m| PlayoffMatch {
+            pairing: Pairing { home: m.team_a_id, away: m.team_b_id },
+            winner: by_id.get(&m.id).map(|s| s.winner),
+        })
         .collect();
     let Some(next) = next_playoff_round(&matches).filter(|n| !n.is_empty()) else { return Ok(0) };
-    let weeks: Vec<Week> = division_weeks(&mut tx, division_id).await?.into_iter().filter(|w| w.kind == WeekKind::Playoff).collect();
+    let weeks: Vec<Week> =
+        division_weeks(&mut tx, division_id).await?.into_iter().filter(|w| w.kind == WeekKind::Playoff).collect();
     let week = weeks.get(round as usize).ok_or_else(|| Error::InvalidSetting("semaine de playoffs manquante".into()))?;
     insert_round(&mut tx, week, round + 1, &next).await?;
     tx.commit().await?;

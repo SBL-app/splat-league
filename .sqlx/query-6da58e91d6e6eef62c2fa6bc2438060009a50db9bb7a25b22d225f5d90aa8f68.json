@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from division_staff where division_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6da58e91d6e6eef62c2fa6bc2438060009a50db9bb7a25b22d225f5d90aa8f68"
+}

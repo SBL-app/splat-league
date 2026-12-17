@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(*) as \"team_games!\",\n                  count(*) filter (where exists (select 1 from game_players gp where gp.match_id = g.match_id\n                    and gp.game_number = g.number\n                    and gp.side = case when m.team_a_id = re.season_team_id then 'A' else 'B' end)) as \"known_games!\"\n           from games g join matches m on m.id = g.match_id join divisions d on d.id = m.division_id\n           join roster_entries re on re.user_id = $4 and (re.season_team_id = m.team_a_id or re.season_team_id = m.team_b_id)\n             and m.scheduled_at >= re.joined_at and (re.left_at is null or m.scheduled_at < re.left_at)\n           where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)\n             and ($3::text[] is null or m.kind::text = any($3))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_games!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "known_games!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "764b4966479c88ba29acb5229f47570c85ce5873cf3b8afb2ec9ab812404987e"
+}

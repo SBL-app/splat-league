@@ -19,8 +19,15 @@ pub struct WeekPool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WeekConfig {
     /// Manches 1..7 : (numéro, mode, carte).
-    Imposed { games: Vec<(i32, Mode, StageId)> },
-    Pickban { game0_stage: StageId, bans_per_turn: i32, games: Vec<(i32, Mode)>, pools: Vec<WeekPool> },
+    Imposed {
+        games: Vec<(i32, Mode, StageId)>,
+    },
+    Pickban {
+        game0_stage: StageId,
+        bans_per_turn: i32,
+        games: Vec<(i32, Mode)>,
+        pools: Vec<WeekPool>,
+    },
 }
 
 impl WeekConfig {
@@ -293,7 +300,14 @@ pub async fn season_weeks_config_status(db: &Db, season_id: Uuid) -> Result<Vec<
                 *oks += ok;
             }
             _ => out.push((
-                SeasonWeekConfigStatus { index: w.index, starts_at: w.starts_at, ends_at: w.ends_at, kind: w.kind, state: WeekConfigState::Missing, config: cfg },
+                SeasonWeekConfigStatus {
+                    index: w.index,
+                    starts_at: w.starts_at,
+                    ends_at: w.ends_at,
+                    kind: w.kind,
+                    state: WeekConfigState::Missing,
+                    config: cfg,
+                },
                 1,
                 ok,
             )),

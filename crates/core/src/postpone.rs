@@ -31,8 +31,12 @@ pub enum StaffReason {
 pub enum DeadlineOutcome {
     /// Compté pour les deux équipes.
     AutoPostpone,
-    Forfeit { loser: Side },
-    StaffDecision { reason: StaffReason },
+    Forfeit {
+        loser: Side,
+    },
+    StaffDecision {
+        reason: StaffReason,
+    },
 }
 
 pub struct DeadlineInput {
@@ -86,7 +90,10 @@ mod tests {
             resolve_deadline(DeadlineInput { in_catchup: true, scheduled: true, a: OVER, ..base() }),
             staff(StaffReason::CatchupNotPlayed)
         );
-        assert_eq!(resolve_deadline(DeadlineInput { scheduled: true, a: OVER, ..base() }), staff(StaffReason::ScheduledNotPlayed));
+        assert_eq!(
+            resolve_deadline(DeadlineInput { scheduled: true, a: OVER, ..base() }),
+            staff(StaffReason::ScheduledNotPlayed)
+        );
         assert_eq!(resolve_deadline(base()), DeadlineOutcome::AutoPostpone);
         assert_eq!(resolve_deadline(DeadlineInput { a: OVER, ..base() }), DeadlineOutcome::Forfeit { loser: Side::A });
         assert_eq!(resolve_deadline(DeadlineInput { b: OVER, ..base() }), DeadlineOutcome::Forfeit { loser: Side::B });

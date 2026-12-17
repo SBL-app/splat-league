@@ -10,8 +10,8 @@ pub mod score;
 pub mod splatoon;
 pub mod standings;
 pub mod swiss;
-pub mod time;
 mod tiebreak;
+pub mod time;
 
 pub use score::{Game, Side, WINS_NEEDED};
 pub use splatoon::{Mode, StageId};

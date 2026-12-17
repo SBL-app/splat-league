@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.id as user_id, u.discord_username, re.is_captain, re.joined_at as \"joined_at: _\",\n                  (select n.name from in_game_names n where n.user_id = u.id\n                   order by n.valid_from desc, n.created_at desc limit 1) as in_game_name\n           from roster_entries re join users u on u.id = re.user_id\n           where re.season_team_id = $1 and re.left_at is null order by re.joined_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "discord_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_captain",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "is_captain"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "joined_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "joined_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "in_game_name",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "df8f9df71f863c71697b7ee097c6f71a8267d9d6d5c1d38993b52af3c1f88eee"
+}

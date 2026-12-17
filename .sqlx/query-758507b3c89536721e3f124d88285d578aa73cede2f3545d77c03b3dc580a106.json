@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select organization_id from teams where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "organization_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "758507b3c89536721e3f124d88285d578aa73cede2f3545d77c03b3dc580a106"
+}

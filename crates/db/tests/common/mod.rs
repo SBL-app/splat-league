@@ -1,4 +1,5 @@
 //! Données de test : requêtes non vérifiées (les tests ne passent pas par le cache `.sqlx`).
+#![allow(clippy::too_many_arguments)]
 #![allow(dead_code)]
 
 use jiff::Timestamp;
@@ -50,7 +51,12 @@ impl Seed {
     }
 
     pub async fn set_status(&self, season: Uuid, status: &str) {
-        sqlx::query("update seasons set status = $2::season_status where id = $1").bind(season).bind(status).execute(&self.db).await.unwrap();
+        sqlx::query("update seasons set status = $2::season_status where id = $1")
+            .bind(season)
+            .bind(status)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     pub async fn division(&self, season: Uuid, rank: i32) -> Uuid {
@@ -150,7 +156,16 @@ impl Seed {
     }
 
     /// Match validé (ou forfait si `forfeit`), manches 1..n gagnées par `winners`.
-    pub async fn played_match(&self, division: Uuid, week: Uuid, a: Uuid, b: Uuid, kind: &str, winners: &str, forfeit: Option<&str>) -> Uuid {
+    pub async fn played_match(
+        &self,
+        division: Uuid,
+        week: Uuid,
+        a: Uuid,
+        b: Uuid,
+        kind: &str,
+        winners: &str,
+        forfeit: Option<&str>,
+    ) -> Uuid {
         let playoff = kind == "playoff";
         let id: Uuid = sqlx::query_scalar(
             "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,

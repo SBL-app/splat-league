@@ -179,7 +179,10 @@ mod tests {
 
     #[test]
     fn joueur_parti() {
-        assert_eq!(classify_join(&left(1), &SeasonTeamCtx { division_rank: 3, ..team() }, InSeason, false), Err(MoveError::DivisionRule));
+        assert_eq!(
+            classify_join(&left(1), &SeasonTeamCtx { division_rank: 3, ..team() }, InSeason, false),
+            Err(MoveError::DivisionRule)
+        );
         assert_eq!(classify_join(&left(1), &SeasonTeamCtx { division_rank: 2, ..team() }, InSeason, false), Ok(TRANSFER));
     }
 

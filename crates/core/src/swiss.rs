@@ -102,9 +102,7 @@ pub fn compute_swiss_standings<T: Clone + Ord + Hash>(
         results
             .iter()
             .filter_map(|r| match r {
-                SwissResult::Played { team_a, team_b, score_a, score_b }
-                    if group.contains(team_a) && group.contains(team_b) =>
-                {
+                SwissResult::Played { team_a, team_b, score_a, score_b } if group.contains(team_a) && group.contains(team_b) => {
                     if team_a == id {
                         Some((score_a > score_b) as i64)
                     } else if team_b == id {
@@ -150,7 +148,7 @@ mod tests {
     fn bye(t: S) -> SwissResult<S> {
         SwissResult::Bye { team_id: t }
     }
-    fn row<'a>(rows: &'a [SwissStandingRow<S>], t: S) -> &'a SwissStandingRow<S> {
+    fn row(rows: &[SwissStandingRow<S>], t: S) -> &SwissStandingRow<S> {
         rows.iter().find(|r| r.team_id == t).unwrap()
     }
     fn ids(rows: &[SwissStandingRow<S>]) -> Vec<S> {
@@ -161,7 +159,10 @@ mod tests {
     fn match_simple() {
         let rows = compute_swiss_standings(&["A", "B"], &[played("A", "B", 4, 2)]).unwrap();
         let (a, b) = (&rows[0], &rows[1]);
-        assert_eq!((a.team_id, a.played, a.wins, a.losses, a.games_won, a.games_lost, a.game_diff, a.rank), ("A", 1, 1, 0, 4, 2, 2, 1));
+        assert_eq!(
+            (a.team_id, a.played, a.wins, a.losses, a.games_won, a.games_lost, a.game_diff, a.rank),
+            ("A", 1, 1, 0, 4, 2, 2, 1)
+        );
         assert_eq!((b.team_id, b.played, b.wins, b.losses, b.game_diff, b.rank), ("B", 1, 0, 1, -2, 2));
     }
 

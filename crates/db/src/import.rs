@@ -150,9 +150,12 @@ pub async fn load_import_context(db: &Db, match_id: Uuid) -> Result<ImportContex
 }
 
 async fn stored_battles(conn: &mut PgConnection, match_id: Uuid) -> Result<Vec<(String, ImportedBattle)>> {
-    let rows = sqlx::query!("select battle_id, battle from imported_battles where match_id = $1 order by created_at, battle_id", match_id)
-        .fetch_all(conn)
-        .await?;
+    let rows = sqlx::query!(
+        "select battle_id, battle from imported_battles where match_id = $1 order by created_at, battle_id",
+        match_id
+    )
+    .fetch_all(conn)
+    .await?;
     rows.into_iter()
         .map(|r| Ok((r.battle_id, serde_json::from_value(r.battle).map_err(|e| Error::Import(e.to_string()))?)))
         .collect()
@@ -161,7 +164,12 @@ async fn stored_battles(conn: &mut PgConnection, match_id: Uuid) -> Result<Vec<(
 /// Importe les parties d'un joueur lié : elles s'ajoutent à celles déjà conservées pour le match (autres cycles,
 /// autres joueurs liés), puis le tout est ré-associé. Si un vainqueur à 4 manches est associé, écrit manches et
 /// compositions puis valide le match ou ouvre un litige.
-pub async fn apply_import(db: &Db, ctx: &ImportContext, source_user_id: Uuid, fetched: &[FetchedBattle]) -> Result<ImportOutcome> {
+pub async fn apply_import(
+    db: &Db,
+    ctx: &ImportContext,
+    source_user_id: Uuid,
+    fetched: &[FetchedBattle],
+) -> Result<ImportOutcome> {
     let end = ctx.scheduled_at + IMPORT_WINDOW;
     let mut tx = db.begin().await?;
     for f in fetched.iter().filter(|f| f.battle.played_at >= ctx.scheduled_at && f.battle.played_at < end) {

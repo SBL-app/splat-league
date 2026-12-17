@@ -17,7 +17,7 @@ pub fn refine<T: Clone + PartialEq>(groups: Vec<Vec<T>>, key: impl Fn(&T, &[T]) 
                     None => by_key.push((k, vec![id.clone()])),
                 }
             }
-            by_key.sort_by(|x, y| y.0.cmp(&x.0));
+            by_key.sort_by_key(|x| std::cmp::Reverse(x.0));
             by_key.into_iter().map(|(_, ids)| ids).collect()
         })
         .collect()

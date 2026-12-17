@@ -33,7 +33,8 @@ struct Seeded {
 async fn seed(db: &PgPool) -> Seeded {
     let q = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql);
     let org = q("insert into organizations (discord_guild_id, name) values ('g', 'g') returning id").fetch_one(db).await.unwrap();
-    let league = q("insert into leagues (organization_id, name) values ($1, 'L') returning id").bind(org).fetch_one(db).await.unwrap();
+    let league =
+        q("insert into leagues (organization_id, name) values ($1, 'L') returning id").bind(org).fetch_one(db).await.unwrap();
     let season = q("insert into seasons (organization_id, league_id, name, first_monday, status)
                     values ($1, $2, 'S1', '2027-01-04', 'running') returning id")
     .bind(org)
@@ -47,14 +48,15 @@ async fn seed(db: &PgPool) -> Seeded {
         .fetch_one(db)
         .await
         .unwrap();
-    let week = q("insert into weeks (organization_id, division_id, index, starts_at, ends_at) values ($1, $2, 1, $3, $4) returning id")
-        .bind(org)
-        .bind(div)
-        .bind(jiff_sqlx(min(-3000)))
-        .bind(jiff_sqlx(min(3000)))
-        .fetch_one(db)
-        .await
-        .unwrap();
+    let week =
+        q("insert into weeks (organization_id, division_id, index, starts_at, ends_at) values ($1, $2, 1, $3, $4) returning id")
+            .bind(org)
+            .bind(div)
+            .bind(jiff_sqlx(min(-3000)))
+            .bind(jiff_sqlx(min(3000)))
+            .fetch_one(db)
+            .await
+            .unwrap();
     for (i, stage) in STAGES.iter().enumerate() {
         sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) values ($1, $2, $3, 'SZ', $4)")
             .bind(org)
@@ -69,18 +71,28 @@ async fn seed(db: &PgPool) -> Seeded {
     let mut users = HashMap::new();
     let mut team_ids = Vec::new();
     for (name, prefix) in [("Alpha", "a"), ("Beta", "b")] {
-        let t = q("insert into teams (organization_id, name) values ($1, $2) returning id").bind(org).bind(name).fetch_one(db).await.unwrap();
-        let st = q("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id")
+        let t = q("insert into teams (organization_id, name) values ($1, $2) returning id")
             .bind(org)
-            .bind(season)
-            .bind(t)
-            .bind(div)
+            .bind(name)
             .fetch_one(db)
             .await
             .unwrap();
+        let st =
+            q("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id")
+                .bind(org)
+                .bind(season)
+                .bind(t)
+                .bind(div)
+                .fetch_one(db)
+                .await
+                .unwrap();
         for i in 1..=4 {
             let id = format!("{prefix}{i}");
-            let u = q("insert into users (discord_id, discord_username) values ($1, $1) returning id").bind(&id).fetch_one(db).await.unwrap();
+            let u = q("insert into users (discord_id, discord_username) values ($1, $1) returning id")
+                .bind(&id)
+                .fetch_one(db)
+                .await
+                .unwrap();
             sqlx::query("insert into in_game_names (user_id, name, valid_from) values ($1, $2, $3)")
                 .bind(u)
                 .bind(format!("{id}#0"))
@@ -196,7 +208,11 @@ async fn status(db: &PgPool, id: Uuid) -> String {
 }
 
 async fn games(db: &PgPool, id: Uuid) -> Vec<(i32, String, String)> {
-    sqlx::query_as("select number, stage, winner from games where match_id = $1 order by number").bind(id).fetch_all(db).await.unwrap()
+    sqlx::query_as("select number, stage, winner from games where match_id = $1 order by number")
+        .bind(id)
+        .fetch_all(db)
+        .await
+        .unwrap()
 }
 
 async fn cycle(db: &PgPool, client: &impl SplatNetClient, at: i64) -> Vec<(Uuid, CycleOutcome)> {
@@ -235,9 +251,14 @@ async fn import_partiel_puis_complet(db: PgPool) {
     let g: Vec<_> = games(&db, s.match_id).await;
     let expected = [(1, "s1", "A"), (2, "s2", "B"), (3, "s3", "A"), (4, "s4", "A"), (5, "s5", "A")];
     assert_eq!(g, expected.map(|(n, st, w)| (n, st.to_string(), w.to_string())));
-    let comp: i64 = sqlx::query_scalar("select count(*) from game_players where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    let comp: i64 = sqlx::query_scalar("select count(*) from game_players where match_id = $1")
+        .bind(s.match_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(comp, 5 * 8);
-    let npln: Option<String> = sqlx::query_scalar("select npln_id from users where id = $1").bind(s.users["a2"]).fetch_one(&db).await.unwrap();
+    let npln: Option<String> =
+        sqlx::query_scalar("select npln_id from users where id = $1").bind(s.users["a2"]).fetch_one(&db).await.unwrap();
     assert_eq!(npln.as_deref(), Some("n-a2"));
 
     let kept: Vec<(String, Option<i32>)> =
@@ -259,14 +280,16 @@ async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     let s = seed(&db).await;
     sqlx::query("update matches set status = 'awaiting_validation' where id = $1").bind(s.match_id).execute(&db).await.unwrap();
     for n in 1..=4 {
-        sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', $4, 'B')")
-            .bind(s.org)
-            .bind(s.match_id)
-            .bind(n)
-            .bind(format!("s{n}"))
-            .execute(&db)
-            .await
-            .unwrap();
+        sqlx::query(
+            "insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', $4, 'B')",
+        )
+        .bind(s.org)
+        .bind(s.match_id)
+        .bind(n)
+        .bind(format!("s{n}"))
+        .execute(&db)
+        .await
+        .unwrap();
     }
     let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
     assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(ValidateDivergent)))]);
@@ -334,7 +357,11 @@ async fn sources_alternees_progression_cumulee(db: PgPool) {
     let second = cycle(&db, &client, 40).await;
     assert_eq!([first[0].1.clone(), second[0].1.clone()], [Import(Pending), Import(Decided(Validate))]);
     assert_eq!(games(&db, s.match_id).await.len(), 4);
-    let n: i64 = sqlx::query_scalar("select count(*) from imported_battles where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from imported_battles where match_id = $1")
+        .bind(s.match_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(n, 4);
 }
 
@@ -350,6 +377,7 @@ async fn imports_divergents_litige_staff(db: PgPool) {
     cycle(&db, &client, 35).await;
     cycle(&db, &client, 40).await;
     assert_eq!(status(&db, s.match_id).await, "disputed");
-    let reason: String = sqlx::query_scalar("select reason from disputes where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    let reason: String =
+        sqlx::query_scalar("select reason from disputes where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
     assert_eq!(reason, "Imports divergents");
 }

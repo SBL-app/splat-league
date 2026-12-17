@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update divisions set name = $2, rank = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c281916dd031ffa6d89a255c1dafae22b3660a36a4d03746f2980c22038cd387"
+}

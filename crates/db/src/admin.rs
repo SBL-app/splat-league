@@ -385,13 +385,10 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
-    let taken = sqlx::query_scalar!(
-        "select exists (select 1 from divisions where season_id = $1 and rank = $2)",
-        season_id,
-        rank
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let taken =
+        sqlx::query_scalar!("select exists (select 1 from divisions where season_id = $1 and rank = $2)", season_id, rank)
+            .fetch_one(&mut *tx)
+            .await?;
     if taken == Some(true) {
         return Err(Error::RankTaken(rank));
     }
@@ -523,7 +520,8 @@ pub async fn list_division_staff(db: &Db, division_id: Uuid) -> Result<Vec<UserR
 /// Limite v1 : `users` n'a pas d'`organization_id` ; l'organisation étant unique en v1, la recherche porte sur
 /// toute la table. `organization_id` devra filtrer quand le multi-organisation arrivera.
 pub async fn search_users(db: &Db, _organization_id: Uuid, query: &str, limit: i64) -> Result<Vec<UserRef>> {
-    let escaped: String = query.chars().flat_map(|c| if matches!(c, '\\' | '%' | '_') { vec!['\\', c] } else { vec![c] }).collect();
+    let escaped: String =
+        query.chars().flat_map(|c| if matches!(c, '\\' | '%' | '_') { vec!['\\', c] } else { vec![c] }).collect();
     Ok(sqlx::query_as!(
         UserRef,
         "select id as user_id, discord_id, discord_username from users

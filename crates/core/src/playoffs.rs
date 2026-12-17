@@ -59,7 +59,7 @@ pub fn next_playoff_round<T: Clone>(round: &[PlayoffMatch<T>]) -> Option<Vec<Pai
         .iter()
         .map(|m| m.winner.map(|w| if w == Side::A { m.pairing.home.clone() } else { m.pairing.away.clone() }))
         .collect::<Option<_>>()?;
-    Some(winners.chunks_exact(2).map(|p| Pairing { home: p[0].clone(), away: p[1].clone() }).collect())
+    Some(winners.as_chunks::<2>().0.iter().map(|[home, away]| Pairing { home: home.clone(), away: away.clone() }).collect())
 }
 
 #[cfg(test)]
@@ -96,7 +96,8 @@ mod tests {
 
     #[test]
     fn tour_suivant() {
-        let m = |h: &'static str, a: &'static str, w: Option<Side>| PlayoffMatch { pairing: Pairing { home: h, away: a }, winner: w };
+        let m =
+            |h: &'static str, a: &'static str, w: Option<Side>| PlayoffMatch { pairing: Pairing { home: h, away: a }, winner: w };
         let mut quarter =
             vec![m("T1", "T8", Some(Side::A)), m("T4", "T5", Some(Side::B)), m("T2", "T7", Some(Side::A)), m("T3", "T6", None)];
         assert!(next_playoff_round(&quarter).is_none());

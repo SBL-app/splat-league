@@ -40,16 +40,29 @@ async fn stats_equipe_et_division(db: PgPool) {
     let (beta, _) = s.team_with_players(season, "Beta", Some(div), 0).await;
     let (gamma, _) = s.team_with_players(season, "Gamma", Some(div), 0).await;
     let m1 = s.played_match(div, week, alpha, beta, "regular", "", None).await;
-    for (n, mode, stage, w) in [(0, "TW", "makomart", "A"), (1, "SZ", "wahoo-world", "A"), (2, "SZ", "makomart", "B"), (3, "RM", "wahoo-world", "A")] {
+    for (n, mode, stage, w) in
+        [(0, "TW", "makomart", "A"), (1, "SZ", "wahoo-world", "A"), (2, "SZ", "makomart", "B"), (3, "RM", "wahoo-world", "A")]
+    {
         s.game(m1, n, mode, stage, w).await;
     }
     let m2 = s.played_match(div, week, gamma, alpha, "regular", "", None).await;
     s.game(m2, 1, "SZ", "wahoo-world", "B").await;
     s.played_match(div, week, alpha, gamma, "regular", "", Some("B")).await;
-    pickban(&s, m1, &[(1, "ban", "B", Some("makomart"), false), (1, "pick", "A", Some("wahoo-world"), false), (2, "ban", "A", None, true), (3, "pick", "A", Some("makomart"), true)]).await;
+    pickban(
+        &s,
+        m1,
+        &[
+            (1, "ban", "B", Some("makomart"), false),
+            (1, "pick", "A", Some("wahoo-world"), false),
+            (2, "ban", "A", None, true),
+            (3, "pick", "A", Some("makomart"), true),
+        ],
+    )
+    .await;
     pickban(&s, m2, &[(1, "ban", "A", Some("umami-ruins"), false), (1, "pick", "B", Some("wahoo-world"), false)]).await;
 
-    let team_id: Uuid = sqlx::query_scalar("select team_id from season_teams where id = $1").bind(alpha).fetch_one(&s.db).await.unwrap();
+    let team_id: Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(alpha).fetch_one(&s.db).await.unwrap();
     let scope = StatsScope { organization_id: s.org, season_id: None, phase: None };
     let st = team_stats(&s.db, scope, team_id).await.unwrap();
     assert_eq!(st.overall, WinRate { played: 5, won: 4 });
@@ -81,14 +94,16 @@ async fn stats_joueur(db: PgPool) {
     let empty = player_stats(&s.db, scope, pa[0]).await.unwrap();
     assert_eq!((empty.known_games, empty.team_games, empty.overall.played), (0, 5, 0));
     for n in [1, 2] {
-        sqlx::query("insert into game_players (organization_id, match_id, game_number, side, user_id) values ($1, $2, $3, 'A', $4)")
-            .bind(s.org)
-            .bind(m)
-            .bind(n)
-            .bind(pa[0])
-            .execute(&s.db)
-            .await
-            .unwrap();
+        sqlx::query(
+            "insert into game_players (organization_id, match_id, game_number, side, user_id) values ($1, $2, $3, 'A', $4)",
+        )
+        .bind(s.org)
+        .bind(m)
+        .bind(n)
+        .bind(pa[0])
+        .execute(&s.db)
+        .await
+        .unwrap();
     }
     let st = player_stats(&s.db, scope, pa[0]).await.unwrap();
     assert_eq!((st.known_games, st.team_games), (2, 5));

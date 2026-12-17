@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct st.team_id from roster_entries re join season_teams st on st.id = re.season_team_id\n         where re.user_id = $1 and re.is_captain and re.left_at is null and st.organization_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b079451af2fe1fc4ee3725a2aae7fabff325277e8ae97c4a3de22601b5bb5b5a"
+}

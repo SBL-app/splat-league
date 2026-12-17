@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select 1 from matches where week_id = $1\n           and status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d3862595794398850277d6c51d798946d6ee28cbffe05448e54c460ddf30f47c"
+}

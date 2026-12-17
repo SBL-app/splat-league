@@ -35,7 +35,12 @@ impl Config {
         let req = |k: &str| get(k).unwrap().to_string();
         Ok(Config {
             database_url: req("DATABASE_URL"),
-            session_secrets: req("SESSION_SECRET").split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect(),
+            session_secrets: req("SESSION_SECRET")
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
             discord_client_id: req("DISCORD_CLIENT_ID"),
             discord_client_secret: req("DISCORD_CLIENT_SECRET"),
             discord_redirect_uri: req("DISCORD_REDIRECT_URI"),

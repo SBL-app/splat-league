@@ -75,7 +75,11 @@ pub async fn placement_board(db: &Db, season_id: Uuid) -> Result<PlacementBoard>
     .await?;
     let mut prev: HashMap<Uuid, PreviousDivision> = HashMap::new();
     for p in prev_rows {
-        prev.entry(p.team_id).or_insert(PreviousDivision { season_name: p.season_name, division_name: p.division_name, rank: p.rank });
+        prev.entry(p.team_id).or_insert(PreviousDivision {
+            season_name: p.season_name,
+            division_name: p.division_name,
+            rank: p.rank,
+        });
     }
     let row = |s: &TeamRow| PlacementRow {
         season_team_id: s.id,
@@ -91,7 +95,13 @@ pub async fn placement_board(db: &Db, season_id: Uuid) -> Result<PlacementBoard>
     Ok(PlacementBoard {
         divisions: divs
             .into_iter()
-            .map(|d| PlacementDivision { teams: in_division(Some(d.id)), id: d.id, name: d.name, rank: d.rank, has_schedule: d.scheduled })
+            .map(|d| PlacementDivision {
+                teams: in_division(Some(d.id)),
+                id: d.id,
+                name: d.name,
+                rank: d.rank,
+                has_schedule: d.scheduled,
+            })
             .collect(),
         unplaced: in_division(None),
         season,
@@ -123,12 +133,15 @@ pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid,
     .into_iter()
     .map(|r| (r.id, r.division_id))
     .collect();
-    let div_ids: HashSet<Uuid> =
-        sqlx::query_scalar!("select id from divisions where season_id = $1 and organization_id = $2", season_id, season.organization_id)
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect();
+    let div_ids: HashSet<Uuid> = sqlx::query_scalar!(
+        "select id from divisions where season_id = $1 and organization_id = $2",
+        season_id,
+        season.organization_id
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     for (st, div) in assignments {
         if !current.contains_key(st) {
             return Err(Error::DivisionMismatch { kind: "seasonTeam", id: *st });

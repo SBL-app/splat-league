@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select season_team_id from roster_entries where season_id = $1 and user_id = $2 and left_at is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "season_team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9c2cef778f7c65e37d80dbe84ed4efff5d8d3dab938a821b58f1e7a4fb8bed51"
+}

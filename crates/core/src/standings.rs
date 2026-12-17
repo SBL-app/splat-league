@@ -155,7 +155,10 @@ mod tests {
     fn points_et_equipe_sans_match() {
         let rows = compute_standings(&["A", "B", "C"], &[reg("A", "B", 4, 1)]).unwrap();
         let a = &rows[0];
-        assert_eq!((a.team_id, a.played, a.wins, a.losses, a.points, a.games_won, a.games_lost, a.game_diff, a.rank), ("A", 1, 1, 0, 3, 4, 1, 3, 1));
+        assert_eq!(
+            (a.team_id, a.played, a.wins, a.losses, a.points, a.games_won, a.games_lost, a.game_diff, a.rank),
+            ("A", 1, 1, 0, 3, 4, 1, 3, 1)
+        );
         assert!(!a.tied_needs_staff);
         assert_eq!((rows[1].team_id, rows[1].played, rows[1].points, rows[1].rank), ("C", 0, 0, 2));
         assert_eq!((rows[2].team_id, rows[2].losses, rows[2].game_diff, rows[2].rank), ("B", 1, -3, 3));

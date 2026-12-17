@@ -45,7 +45,10 @@ async fn discord_double(member_roles: Option<Vec<&'static str>>) -> String {
         }
     };
     let app = Router::new()
-        .route("/oauth2/token", post(|| async { axum::Json(serde_json::json!({ "access_token": "ACCESS-TOKEN-DOUBLE", "token_type": "Bearer" })) }))
+        .route(
+            "/oauth2/token",
+            post(|| async { axum::Json(serde_json::json!({ "access_token": "ACCESS-TOKEN-DOUBLE", "token_type": "Bearer" })) }),
+        )
         .route(
             "/users/@me",
             get(|headers: axum::http::HeaderMap| async move {
@@ -144,7 +147,8 @@ async fn connexion_session_minimale_sans_jeton(db: PgPool) {
     let res = login(&app, "?returnTo=%2Fadmin").await;
     assert!(res.status().is_redirection());
     assert_eq!(location(&res), "/admin");
-    let (id, username): (Uuid, String) = sqlx::query_as("select id, discord_username from users where discord_id = 'd42'").fetch_one(&db).await.unwrap();
+    let (id, username): (Uuid, String) =
+        sqlx::query_as("select id, discord_username from users where discord_id = 'd42'").fetch_one(&db).await.unwrap();
     assert_eq!(username, "alice");
     let session = session_of(&res);
     assert_eq!((session.user_id, session.roles), (id, Roles { admin: false, staff: true }));
@@ -189,18 +193,26 @@ async fn controle_de_role(db: PgPool) {
     let res = send(&app, "/admin", "").await;
     assert_eq!(location(&res), "/auth/discord?returnTo=%2Fadmin");
 
-    let user: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('d1', 'alice') returning id").fetch_one(&db).await.unwrap();
+    let user: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('d1', 'alice') returning id")
+        .fetch_one(&db)
+        .await
+        .unwrap();
     let now = jiff::Timestamp::now().as_millisecond();
-    let cookie = |admin, staff, at| format!("__session={}", sign(&secrets(), &SessionData { user_id: user, roles: Roles { admin, staff }, roles_checked_at: at }));
+    let cookie = |admin, staff, at| {
+        format!(
+            "__session={}",
+            sign(&secrets(), &SessionData { user_id: user, roles: Roles { admin, staff }, roles_checked_at: at })
+        )
+    };
 
     let res = send(&app, "/admin", &cookie(false, false, now)).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    assert!(body(res).await.contains("alice") == false);
+    assert!(!body(res).await.contains("alice"));
     let res = send(&app, "/admin", &cookie(false, true, now)).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert!(body(res).await.contains("Connecté en tant que alice"));
     // Rôles de plus de 12 h → relecture silencieuse.
-    let res = send(&app, "/admin?x=1", &cookie(false, true, now - 13 * 3600_000)).await;
+    let res = send(&app, "/admin?x=1", &cookie(false, true, now - 13 * 3_600_000)).await;
     assert_eq!(location(&res), "/auth/discord?prompt=none&returnTo=%2Fadmin%3Fx%3D1");
 }
 
@@ -233,21 +245,32 @@ async fn pages_publiques(db: PgPool) {
 async fn classement_de_division(db: PgPool) {
     let app = app(&db, true, None).await;
     let org: Uuid = sqlx::query_scalar("select id from organizations").fetch_one(&db).await.unwrap();
-    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id").bind(org).fetch_one(&db).await.unwrap();
+    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id")
+        .bind(org)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     let season: Uuid = sqlx::query_scalar("insert into seasons (organization_id, league_id, name, first_monday, status) values ($1, $2, 'Saison 1', '2027-01-04', 'running') returning id")
         .bind(org)
         .bind(league)
         .fetch_one(&db)
         .await
         .unwrap();
-    let div: Uuid = sqlx::query_scalar("insert into divisions (organization_id, season_id, rank, name) values ($1, $2, 1, 'Division 1') returning id")
-        .bind(org)
-        .bind(season)
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let div: Uuid = sqlx::query_scalar(
+        "insert into divisions (organization_id, season_id, rank, name) values ($1, $2, 1, 'Division 1') returning id",
+    )
+    .bind(org)
+    .bind(season)
+    .fetch_one(&db)
+    .await
+    .unwrap();
     for name in ["Alpha", "Bravo"] {
-        let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id").bind(org).bind(name).fetch_one(&db).await.unwrap();
+        let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+            .bind(org)
+            .bind(name)
+            .fetch_one(&db)
+            .await
+            .unwrap();
         sqlx::query("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4)")
             .bind(org)
             .bind(season)

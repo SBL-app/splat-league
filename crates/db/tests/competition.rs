@@ -55,7 +55,13 @@ async fn configuration_des_semaines(db: PgPool) {
             s.team_with_players(season, &format!("{name}{d}"), Some(d), 4).await;
         }
         generate_division_schedule(&s.db, d).await.unwrap();
-        weeks.push(sqlx::query_scalar::<_, Uuid>("select id from weeks where division_id = $1 and index = 1").bind(d).fetch_one(&s.db).await.unwrap());
+        weeks.push(
+            sqlx::query_scalar::<_, Uuid>("select id from weeks where division_id = $1 and index = 1")
+                .bind(d)
+                .fetch_one(&s.db)
+                .await
+                .unwrap(),
+        );
     }
     let w = weeks[0];
     assert_eq!(week_config(&s.db, w).await.unwrap(), None);
@@ -141,14 +147,21 @@ async fn playoffs(db: PgPool) {
     assert_eq!(start_playoffs(&s.db, div).await.unwrap(), (2, 2));
     assert!(matches!(start_playoffs(&s.db, div).await, Err(Error::Playoffs(PlayoffsError::AlreadyStarted))));
     assert!(matches!(set_division_playoffs(&s.db, div, None).await, Err(Error::Playoffs(PlayoffsError::AlreadyStarted))));
-    let indexes: Vec<i32> = sqlx::query_scalar("select index from weeks where kind = 'playoff' order by index").fetch_all(&s.db).await.unwrap();
+    let indexes: Vec<i32> =
+        sqlx::query_scalar("select index from weeks where kind = 'playoff' order by index").fetch_all(&s.db).await.unwrap();
     assert_eq!(indexes, [5, 6]);
     let pairs: Vec<(Uuid, Uuid)> =
-        sqlx::query_as("select team_a_id, team_b_id from matches where kind = 'playoff' order by playoff_position").fetch_all(&s.db).await.unwrap();
+        sqlx::query_as("select team_a_id, team_b_id from matches where kind = 'playoff' order by playoff_position")
+            .fetch_all(&s.db)
+            .await
+            .unwrap();
     assert_eq!(pairs, [(st[0], st[3]), (st[1], st[2])]);
 
     assert_eq!(advance_playoffs(&s.db, div).await.unwrap(), 0, "tour incomplet");
-    let semis: Vec<Uuid> = sqlx::query_scalar("select id from matches where kind = 'playoff' order by playoff_position").fetch_all(&s.db).await.unwrap();
+    let semis: Vec<Uuid> = sqlx::query_scalar("select id from matches where kind = 'playoff' order by playoff_position")
+        .fetch_all(&s.db)
+        .await
+        .unwrap();
     for (m, winner) in semis.iter().zip(["B", "A"]) {
         sqlx::query("update matches set status = 'validated' where id = $1").bind(m).execute(&s.db).await.unwrap();
         for n in 1..=4 {
@@ -158,7 +171,10 @@ async fn playoffs(db: PgPool) {
     assert_eq!(advance_playoffs(&s.db, div).await.unwrap(), 1);
     assert_eq!(advance_playoffs(&s.db, div).await.unwrap(), 0, "idempotent");
     let final_: (Uuid, Uuid, i32) =
-        sqlx::query_as("select team_a_id, team_b_id, playoff_round from matches where playoff_round = 2").fetch_one(&s.db).await.unwrap();
+        sqlx::query_as("select team_a_id, team_b_id, playoff_round from matches where playoff_round = 2")
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
     assert_eq!(final_, (st[3], st[1], 2));
 }
 

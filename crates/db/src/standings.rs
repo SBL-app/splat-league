@@ -100,12 +100,9 @@ pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Resu
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = seasons.iter().map(|s| s.id).collect();
-    let divisions = sqlx::query!(
-        "select id, season_id, name, rank from divisions where season_id = any($1) order by rank",
-        &ids
-    )
-    .fetch_all(db)
-    .await?;
+    let divisions = sqlx::query!("select id, season_id, name, rank from divisions where season_id = any($1) order by rank", &ids)
+        .fetch_all(db)
+        .await?;
     Ok(seasons
         .into_iter()
         .map(|s| SeasonWithDivisions {

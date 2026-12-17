@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.id as user_id, u.npln_id, re.season_team_id, nl.session_token as \"sealed_token?\"\n         from roster_entries re join users u on u.id = re.user_id left join nintendo_links nl on nl.user_id = u.id\n         where re.season_team_id in ($1, $2) and re.joined_at <= $3 and (re.left_at is null or re.left_at > $3)\n         order by re.joined_at, u.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "npln_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "npln_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sealed_token?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nintendo_links",
+            "name": "session_token"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "887202b1278fab25d04f043ca557b893423668307b471f44ee881727cd68aa40"
+}

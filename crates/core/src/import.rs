@@ -335,8 +335,8 @@ mod tests {
 
     mod associate {
         use super::*;
-        use std::cell::Cell;
         use Mode::*;
+        use std::cell::Cell;
 
         fn roster(prefix: &str, n: usize) -> Vec<RosterPlayer> {
             (1..=n)
@@ -380,7 +380,11 @@ mod tests {
         }
         const STAGES: [&str; 7] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
         fn imposed() -> Vec<ExpectedGame> {
-            STAGES.iter().enumerate().map(|(i, s)| ExpectedGame { number: i as i32 + 1, mode: SZ, stage: Some(s.to_string()) }).collect()
+            STAGES
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ExpectedGame { number: i as i32 + 1, mode: SZ, stage: Some(s.to_string()) })
+                .collect()
         }
         fn ids(v: &[&str]) -> Vec<String> {
             v.iter().map(|s| s.to_string()).collect()
@@ -389,7 +393,8 @@ mod tests {
         #[test]
         fn match_complet() {
             let c = Clock::new();
-            let battles: Vec<_> = [0, 1, 0, 1, 0, 0].iter().enumerate().map(|(i, w)| c.battle(SZ, STAGES[i], [b4(), a4()], *w)).collect();
+            let battles: Vec<_> =
+                [0, 1, 0, 1, 0, 0].iter().enumerate().map(|(i, w)| c.battle(SZ, STAGES[i], [b4(), a4()], *w)).collect();
             let r = associate_games(&imposed(), &rosters(), &battles, false);
             assert!(r.complete);
             let got: Vec<_> = r.games.iter().map(|g| (g.number, g.battle_id.as_str(), g.winner)).collect();
@@ -422,7 +427,8 @@ mod tests {
         #[test]
         fn changement_de_joueur() {
             let c = Clock::new();
-            let battles = vec![c.battle(SZ, "s1", [a4(), b4()], 0), c.battle(SZ, "s2", [seen(&["a1", "a2", "a3", "a5"]), b4()], 0)];
+            let battles =
+                vec![c.battle(SZ, "s1", [a4(), b4()], 0), c.battle(SZ, "s2", [seen(&["a1", "a2", "a3", "a5"]), b4()], 0)];
             let r = associate_games(&imposed(), &rosters(), &battles, false);
             assert_eq!(r.games[0].composition.a, ids(&["a1", "a2", "a3", "a4"]));
             assert_eq!(r.games[1].composition.a, ids(&["a1", "a2", "a3", "a5"]));
@@ -453,7 +459,11 @@ mod tests {
         fn manche_zero_et_pickban() {
             let c = Clock::new();
             let mut expected = vec![ExpectedGame { number: 0, mode: TW, stage: Some("s0".into()) }];
-            expected.extend([SZ, RM, SZ, TC].iter().enumerate().map(|(i, m)| ExpectedGame { number: i as i32 + 1, mode: *m, stage: None }));
+            expected.extend([SZ, RM, SZ, TC].iter().enumerate().map(|(i, m)| ExpectedGame {
+                number: i as i32 + 1,
+                mode: *m,
+                stage: None,
+            }));
             let battles = vec![
                 c.battle(TW, "s0", [a4(), b4()], 1),
                 c.battle(SZ, "s1", [a4(), b4()], 0),
@@ -463,7 +473,10 @@ mod tests {
             ];
             let r = associate_games(&expected, &rosters(), &battles, false);
             use Side::*;
-            assert_eq!(r.games.iter().map(|g| (g.number, g.winner)).collect::<Vec<_>>(), [(0, B), (1, A), (2, A), (3, A), (4, A)]);
+            assert_eq!(
+                r.games.iter().map(|g| (g.number, g.winner)).collect::<Vec<_>>(),
+                [(0, B), (1, A), (2, A), (3, A), (4, A)]
+            );
             assert!(r.complete);
         }
 

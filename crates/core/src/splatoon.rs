@@ -109,7 +109,11 @@ mod tests {
         let ids: HashSet<_> = STAGES.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), STAGES.len());
         for s in STAGES {
-            assert!(s.id.split('-').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())), "{}", s.id);
+            assert!(
+                s.id.split('-').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())),
+                "{}",
+                s.id
+            );
             assert!(!s.name.is_empty());
         }
         assert!(is_stage_id("scorch-gorge"));

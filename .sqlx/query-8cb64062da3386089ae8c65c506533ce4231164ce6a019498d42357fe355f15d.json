@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id\n         where re.user_id = $1 and re.left_at is null and s.status = 'running'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "season_team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8cb64062da3386089ae8c65c506533ce4231164ce6a019498d42357fe355f15d"
+}

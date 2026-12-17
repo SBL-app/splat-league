@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select division_id, count(*) as \"n!\" from season_teams where season_id = $1 group by division_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "b5fd88e1fdfcdd698bbfab2fee005139de7f2be247025e1d3afae6f3c78967a3"
+}

@@ -18,14 +18,18 @@ async fn pseudo_en_jeu(db: PgPool) {
     assert!(declare_in_game_name(&s.db, u, " Ink#1234 ", t1).await.unwrap());
     assert!(!declare_in_game_name(&s.db, u, "  Ink#1234", t2).await.unwrap(), "identique : pas de nouvelle ligne");
     assert!(declare_in_game_name(&s.db, u, "Octo#9999", t2).await.unwrap());
-    let history: Vec<_> = in_game_name_history(&s.db, u).await.unwrap().into_iter().map(|h| (h.name, h.valid_from.to_jiff())).collect();
+    let history: Vec<_> =
+        in_game_name_history(&s.db, u).await.unwrap().into_iter().map(|h| (h.name, h.valid_from.to_jiff())).collect();
     assert_eq!(history, [("Octo#9999".to_string(), t2), ("Ink#1234".to_string(), t1)]);
     assert_eq!(current_in_game_name(&mut conn, u, at("2027-01-15T00:00:00Z")).await.unwrap().as_deref(), Some("Ink#1234"));
     assert_eq!(current_in_game_name(&mut conn, u, at("2026-12-31T00:00:00Z")).await.unwrap(), None);
     assert!(matches!(declare_in_game_name(&s.db, u, "nope", t1).await, Err(Error::InvalidInGameName(_))));
     assert!(matches!(declare_in_game_name(&s.db, uuid::Uuid::nil(), "Ink#1234", t1).await, Err(Error::PlayerNotFound)));
     let profile = player_profile(&s.db, u).await.unwrap();
-    assert_eq!((profile.discord_username.as_str(), profile.in_game_name.as_deref(), profile.history.len()), ("alice", Some("Octo#9999"), 2));
+    assert_eq!(
+        (profile.discord_username.as_str(), profile.in_game_name.as_deref(), profile.history.len()),
+        ("alice", Some("Octo#9999"), 2)
+    );
 }
 
 #[test]
@@ -67,12 +71,14 @@ async fn reinscription_et_capitaines(db: PgPool) {
     let s = Seed::new(db).await;
     let old = s.season("S1", "finished", "2026-01-05").await;
     let (old_st, players) = s.team_with_players(old, "A", None, 8).await;
-    let team: uuid::Uuid = sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
+    let team: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
     // Un joueur sans pseudo, un déjà engagé ailleurs.
     sqlx::query("delete from in_game_names where user_id = $1").bind(players[1]).execute(&s.db).await.unwrap();
     let new = s.season("S2", "registration", "2027-01-04").await;
     let (_, _) = s.team_with_players(new, "B", None, 0).await;
-    let b_st: uuid::Uuid = sqlx::query_scalar("select id from season_teams where season_id = $1").bind(new).fetch_one(&s.db).await.unwrap();
+    let b_st: uuid::Uuid =
+        sqlx::query_scalar("select id from season_teams where season_id = $1").bind(new).fetch_one(&s.db).await.unwrap();
     s.roster(new, b_st, players[2], false).await;
 
     let now = at("2026-12-20T00:00:00Z");
@@ -105,7 +111,8 @@ async fn placement(db: PgPool) {
     let (a, _) = s.team_with_players(season, "A", None, 4).await;
     let (b, _) = s.team_with_players(season, "B", None, 4).await;
     let (small, _) = s.team_with_players(season, "C", None, 3).await;
-    let team_a: uuid::Uuid = sqlx::query_scalar("select team_id from season_teams where id = $1").bind(a).fetch_one(&s.db).await.unwrap();
+    let team_a: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(a).fetch_one(&s.db).await.unwrap();
     s.season_team(prev, team_a, Some(prev_div)).await;
 
     assert!(matches!(assign_season_teams(&s.db, season, &[(a, Some(d1))]).await, Err(Error::SeasonNotEditable(_))));
@@ -115,7 +122,10 @@ async fn placement(db: PgPool) {
     // Échec atomique : la première affectation n'est pas écrite.
     let other_season = s.season("S9", "draft", "2027-06-07").await;
     let foreign = s.division(other_season, 1).await;
-    assert!(matches!(assign_season_teams(&s.db, season, &[(a, None), (b, Some(foreign))]).await, Err(Error::DivisionMismatch { .. })));
+    assert!(matches!(
+        assign_season_teams(&s.db, season, &[(a, None), (b, Some(foreign))]).await,
+        Err(Error::DivisionMismatch { .. })
+    ));
 
     let board = placement_board(&s.db, season).await.unwrap();
     assert_eq!(board.divisions[0].teams.len(), 2);

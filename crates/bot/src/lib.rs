@@ -81,7 +81,11 @@ pub fn parse_mode(args: &[String]) -> Result<RegisterMode, &'static str> {
 }
 
 /// Applique le mode : liste du serveur remplacée (ou vidée), ou liste globale vidée. Renvoie la ligne de journal.
-pub async fn run_registration(http: &serenity::Http, mode: RegisterMode, guild: Option<serenity::GuildId>) -> Result<String, Error> {
+pub async fn run_registration(
+    http: &serenity::Http,
+    mode: RegisterMode,
+    guild: Option<serenity::GuildId>,
+) -> Result<String, Error> {
     if mode == RegisterMode::ClearGlobal {
         serenity::Command::set_global_commands(http, vec![]).await?;
         return Ok("Commandes globales remplacées par une liste vide.".into());

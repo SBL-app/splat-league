@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select name, valid_from as \"valid_from: _\" from in_game_names where user_id = $1\n           order by valid_from desc, created_at desc",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "in_game_names",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "valid_from: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "in_game_names",
+            "name": "valid_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "0e6d57050062d18696bac3cc4fd8b2dbe36917dc22199b16d832ec92a71e01ab"
+}

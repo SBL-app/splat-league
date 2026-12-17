@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into week_pools (organization_id, week_id, mode, all_stages, stages) values ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b7aa75fc2154bc83d7f2ca9494a39dacd21fca9d6f51c6c8996ce44ed8396053"
+}

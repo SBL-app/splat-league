@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select game_number, stage as \"stage!\" from pickban_actions\n           where match_id = $1 and kind = 'pick' and stage is not null order by at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "game_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "game_number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "stage!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "stage"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "9ff347eb7a2ed4f22e38342d2c0068e917121150517ba37cefb5cecb1c49469e"
+}

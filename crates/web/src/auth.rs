@@ -65,7 +65,8 @@ pub async fn current_organization(state: &AppState) -> Result<Organization, AppE
 }
 
 pub async fn get_user(state: &AppState, jar: &CookieJar) -> Result<Option<User>, AppError> {
-    let Some(session) = jar.get(SESSION_COOKIE).and_then(|c| verify::<SessionData>(&state.config.session_secrets, c.value())) else {
+    let Some(session) = jar.get(SESSION_COOKIE).and_then(|c| verify::<SessionData>(&state.config.session_secrets, c.value()))
+    else {
         return Ok(None);
     };
     let user = user_by_id(&state.db, session.user_id).await?;
@@ -172,7 +173,11 @@ fn bad_gateway(msg: &str) -> impl Fn(reqwest::Error) -> AppError + '_ {
 }
 
 /// GET /auth/discord/callback
-pub async fn callback(State(state): State<AppState>, jar: CookieJar, Query(q): Query<CallbackQuery>) -> Result<Response, AppError> {
+pub async fn callback(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<CallbackQuery>,
+) -> Result<Response, AppError> {
     let c = &state.config;
     let oauth = jar.get(OAUTH_COOKIE).and_then(|ck| verify::<OAuthState>(&c.session_secrets, ck.value()));
     let jar = jar.add(cookie(&state, OAUTH_COOKIE, String::new(), Duration::ZERO));
@@ -214,7 +219,9 @@ pub async fn callback(State(state): State<AppState>, jar: CookieJar, Query(q): Q
         .json()
         .await
         .map_err(bad_gateway("Lecture du profil Discord impossible"))?;
-    let member_res = get(format!("/users/@me/guilds/{}/member", c.discord_guild_id)).await.map_err(bad_gateway("Lecture du membre Discord impossible"))?;
+    let member_res = get(format!("/users/@me/guilds/{}/member", c.discord_guild_id))
+        .await
+        .map_err(bad_gateway("Lecture du membre Discord impossible"))?;
     let member: Option<Member> = if member_res.status() == StatusCode::NOT_FOUND {
         None
     } else {
@@ -226,7 +233,11 @@ pub async fn callback(State(state): State<AppState>, jar: CookieJar, Query(q): Q
     let user_id = upsert_discord_user(&state.db, &me.id, &me.username).await?;
     let session = SessionData {
         user_id,
-        roles: roles_from_member(member.as_ref().map(|m| m.roles.as_slice()), org.admin_role_id.as_deref(), org.staff_role_id.as_deref()),
+        roles: roles_from_member(
+            member.as_ref().map(|m| m.roles.as_slice()),
+            org.admin_role_id.as_deref(),
+            org.staff_role_id.as_deref(),
+        ),
         roles_checked_at: now_ms(),
     };
     let jar = jar.add(cookie(&state, SESSION_COOKIE, sign(&c.session_secrets, &session), Duration::days(30)));
