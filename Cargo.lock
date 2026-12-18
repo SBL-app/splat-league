@@ -2261,6 +2261,7 @@ dependencies = [
  "jiff",
  "poise",
  "serde_json",
+ "splat-core",
  "splat-db",
  "sqlx",
  "tokio",
