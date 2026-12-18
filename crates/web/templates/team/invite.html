@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Invitation – Splat League{% endblock %}
+{% block content %}
+{% call ui::page_header(title="Invitation dans une équipe") %}{% endcall %}
+{% call ui::card() %}
+{% if let Some(i) = info %}
+<p>Tu es invité·e à rejoindre <strong>{{ i.team }}</strong> pour la saison {{ i.season }} ({{ i.roster_size }} joueur(s) pour l'instant).</p>
+{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+{% if can_join %}
+{% if let Some(link) = name_link %}
+<p class="team-notice" role="status">Déclare d'abord ton pseudo en jeu, tu reviendras ensuite ici : <a href="{{ link }}">déclarer mon pseudo</a>.</p>
+{% else %}
+<form method="post" action="/invitations/{{ token }}">
+  {% call ui::button() %}Rejoindre{% endcall %}
+</form>
+{% endif %}
+{% endif %}
+{% endcall %}
+{% endblock %}

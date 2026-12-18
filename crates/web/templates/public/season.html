@@ -9,7 +9,7 @@
 <section>
   <h2>Équipes inscrites</h2>
   {% if teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant</p>{% else %}
-  <ul>{% for t in teams %}<li>{{ t.name }}</li>{% endfor %}</ul>
+  <ul>{% for t in teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>
   {% endif %}
 </section>
 {% endif %}
@@ -20,7 +20,7 @@
   <table>
     <caption>Podium de {{ d.name }}</caption>
     <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th></tr></thead>
-    <tbody>{% for l in d.podium %}<tr><th scope="row">{{ l.rank }}</th><td>{{ l.team }}</td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for l in d.podium %}<tr><th scope="row">{{ l.rank }}</th><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
   </table>
   {% endif %}
 </section>
