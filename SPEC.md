@@ -178,7 +178,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ## 15. Exploitation
 
-- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md` (à venir, #36).
+- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md`.
 - **Sauvegarde** : dump PostgreSQL quotidien, rétention 7 quotidiens + 4 hebdomadaires, restauration testée automatiquement. Détail : `docs/production/sauvegarde.md` (à venir, #37).
 - **Déploiement** : sur push de `main` et déclenchement manuel uniquement ; un workflow qui lit une clé de déploiement n'est jamais déclenchable par une pull request (le dépôt est public).
 - **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` (à venir, #39) ; aucune valeur dans le dépôt.
