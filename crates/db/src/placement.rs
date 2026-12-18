@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use splat_core::roster::meets_roster_minimum;
 use uuid::Uuid;
 
+use sqlx::PgConnection;
+
 use crate::admin::load_season;
 use crate::{Db, Error, Result, Season, SeasonStatus};
 
@@ -123,6 +125,19 @@ pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid,
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    assign_in_tx(&mut tx, &season, assignments).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Corps de [`assign_season_teams`], sans la règle de statut (portée par l'appelant), dans sa transaction.
+/// Renvoie (équipes placées, équipes remises « à placer ») par l'appel.
+pub(crate) async fn assign_in_tx(
+    tx: &mut PgConnection,
+    season: &Season,
+    assignments: &[(Uuid, Option<Uuid>)],
+) -> Result<(usize, usize)> {
+    let season_id = season.id;
     let current: HashMap<Uuid, Option<Uuid>> = sqlx::query!(
         "select id, division_id from season_teams where season_id = $1 and organization_id = $2",
         season_id,
@@ -144,7 +159,7 @@ pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid,
     .collect();
     for (st, div) in assignments {
         if !current.contains_key(st) {
-            return Err(Error::DivisionMismatch { kind: "seasonTeam", id: *st });
+            return Err(Error::UnknownSeasonTeam(*st));
         }
         if let Some(d) = div
             && !div_ids.contains(d)
@@ -186,9 +201,9 @@ pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid,
             }
         }
     }
+    let unplaced = changes.len() - placed.len();
     for (id, to) in changes {
         sqlx::query!("update season_teams set division_id = $2 where id = $1", id, to).execute(&mut *tx).await?;
     }
-    tx.commit().await?;
-    Ok(())
+    Ok((placed.len(), unplaced))
 }
