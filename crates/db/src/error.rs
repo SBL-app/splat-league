@@ -79,8 +79,6 @@ pub enum Error {
     LastCaptain,
     #[error("pas capitaine de l'équipe")]
     NotCaptain,
-    #[error("seul le capitaine de l'autre équipe peut accepter ce créneau")]
-    NotOpponentCaptain,
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 
