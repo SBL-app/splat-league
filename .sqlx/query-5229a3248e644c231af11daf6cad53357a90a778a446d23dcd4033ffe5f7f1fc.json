@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)\n             values ($1, $2, $3, $4, $5, 'preseason')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5229a3248e644c231af11daf6cad53357a90a778a446d23dcd4033ffe5f7f1fc"
+}

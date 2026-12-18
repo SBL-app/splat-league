@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id from divisions where season_id = $1 order by rank",
+  "query": "insert into divisions (organization_id, season_id, kind, rank, name) values ($1, $2, 'preseason', 0, 'Pré-saison')\n         returning id",
   "describe": {
     "columns": [
       {
@@ -17,6 +17,7 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
@@ -24,5 +25,5 @@
       false
     ]
   },
-  "hash": "703652c89c2263b4e4717691f814e5ed21ac301c717815d15a9bab1118504f13"
+  "hash": "f3f78eec528acccd68fc89c76a555cf8fa731ea20d5bae5369c85a0675ec8913"
 }

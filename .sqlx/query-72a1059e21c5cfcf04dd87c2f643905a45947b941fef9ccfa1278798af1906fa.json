@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select d.id, d.name, d.rank, exists (select 1 from weeks w where w.division_id = d.id) as \"scheduled!\"\n           from divisions d where d.season_id = $1 and d.organization_id = $2 order by d.rank",
+  "query": "select id, name, rank from divisions where season_id = $1 and kind = 'division' order by rank",
   "describe": {
     "columns": [
       {
@@ -35,26 +35,18 @@
             "name": "rank"
           }
         }
-      },
-      {
-        "ordinal": 3,
-        "name": "scheduled!",
-        "type_info": "Bool",
-        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
-      null
+      false
     ]
   },
-  "hash": "b172ef733bdb72ad7edc6a32e50e83506f6425696f9fdc0fd733953dc9a41011"
+  "hash": "72a1059e21c5cfcf04dd87c2f643905a45947b941fef9ccfa1278798af1906fa"
 }

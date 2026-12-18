@@ -245,7 +245,7 @@ async fn season_weeks(conn: &mut PgConnection, season_id: Uuid, index: Option<i3
         r#"select w.id, w.organization_id, w.division_id, w.index, w.starts_at as "starts_at: _", w.ends_at as "ends_at: _",
                   w.kind as "kind: _", w.map_mode as "map_mode: _", w.game0_mode, w.game0_stage, w.bans_per_turn
            from weeks w join divisions d on d.id = w.division_id
-           where d.season_id = $1 and ($2::int is null or w.index = $2) order by w.index, d.rank"#,
+           where d.season_id = $1 and d.kind = 'division' and ($2::int is null or w.index = $2) order by w.index, d.rank"#,
         season_id,
         index
     )
@@ -271,7 +271,7 @@ pub async fn set_season_week_config(db: &Db, season_id: Uuid, week_index: i32, c
 pub async fn season_week_locked(db: &Db, season_id: Uuid, week_index: i32) -> Result<bool> {
     Ok(sqlx::query_scalar!(
         r#"select exists (select 1 from matches m join weeks w on w.id = m.week_id join divisions d on d.id = w.division_id
-           where d.season_id = $1 and w.index = $2
+           where d.season_id = $1 and d.kind = 'division' and w.index = $2
            and m.status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit')) as "locked!""#,
         season_id,
         week_index
