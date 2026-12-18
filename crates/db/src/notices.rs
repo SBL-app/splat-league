@@ -171,3 +171,46 @@ pub async fn team_target(db: &Db, season_team_id: Uuid) -> Result<TeamTarget> {
     .await?;
     Ok(TeamTarget { thread_id, captains })
 }
+
+/// Semaine dont le classement du lundi reste à poster.
+#[derive(Debug, Clone)]
+pub struct StandingsDue {
+    pub week_id: Uuid,
+    pub division_id: Uuid,
+    pub index: i32,
+    pub kind: WeekKind,
+    /// Type de la semaine précédente (`index - 1`), si elle existe.
+    pub prev_kind: Option<WeekKind>,
+    pub results_channel_id: Option<String>,
+}
+
+/// Semaines `index >= 2` commencées, dont le classement n'est pas posté, saisons en cours seulement.
+/// Par division, de la plus ancienne à la plus récente.
+pub async fn standings_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<StandingsDue>> {
+    Ok(sqlx::query_as!(
+        StandingsDue,
+        r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", p.kind as "prev_kind?: _",
+                  d.results_channel_id
+           from weeks w
+           join divisions d on d.id = w.division_id
+           join seasons s on s.id = d.season_id
+           left join weeks p on p.division_id = w.division_id and p.index = w.index - 1
+           where s.status = 'running' and w.index >= 2 and w.starts_at <= $1 and w.standings_posted_at is null
+           order by w.division_id, w.index"#,
+        crate::ts(now) as _
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// À appeler après l'envoi réussi. Idempotent : une semaine déjà marquée garde son horodatage.
+pub async fn mark_standings_posted(db: &Db, week_ids: &[Uuid], now: jiff::Timestamp) -> Result<()> {
+    sqlx::query!(
+        "update weeks set standings_posted_at = $2 where id = any($1) and standings_posted_at is null",
+        week_ids,
+        crate::ts(now) as _
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}

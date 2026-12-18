@@ -132,7 +132,7 @@ fn sanitize_name(name: &str) -> String {
 }
 
 /// Bloc de code à colonnes alignées : rang, équipe, J, V, D, points, différence de manches.
-fn standings_table(rows: &[standings::StandingLine]) -> String {
+pub(crate) fn standings_table(rows: &[standings::StandingLine]) -> String {
     let names: Vec<String> = rows.iter().map(|r| sanitize_name(&r.team_name)).collect();
     let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0).clamp(6, 16);
     let mut out = format!("```\n{:>2} {:<width$} {:>2} {:>2} {:>2} {:>3} {:>4}\n", "#", "Équipe", "J", "V", "D", "Pts", "Diff");
@@ -282,5 +282,28 @@ mod tests {
         let table = standings_table(&[line("a```\n[x](http://evil)"), line("ok")]);
         assert_eq!(table.matches("```").count(), 2, "{table}");
         assert_eq!(table.lines().count(), 5, "{table}");
+    }
+
+    #[test]
+    fn colonnes_alignees_avec_un_nom_long() {
+        let line = |name: &str, rank| standings::StandingLine {
+            team_name: name.into(),
+            row: StandingRow {
+                team_id: Uuid::nil(),
+                played: 12,
+                wins: 10,
+                losses: 2,
+                points: 30,
+                games_won: 40,
+                games_lost: 8,
+                game_diff: -12,
+                rank,
+                tied_needs_staff: false,
+            },
+        };
+        let table = standings_table(&[line("Les Calamars Intergalactiques Unis", 1), line("Ok", 2)]);
+        let widths: Vec<usize> = table.lines().filter(|l| *l != "```").map(|l| l.chars().count()).collect();
+        assert!(widths.windows(2).all(|w| w[0] == w[1]), "{table}");
+        assert!(table.contains("Les Calamars Int ") && !table.contains("Unis"), "{table}");
     }
 }

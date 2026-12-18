@@ -58,3 +58,11 @@ d'équipe, de joueur et les motifs passent par `messages::neutralize`.
 Un rejeu après crash entre l'envoi et `processed_at` peut dupliquer un message (livraison au moins une fois).
 
 Permissions Discord ajoutées : **Voir les salons**, **Envoyer des messages**, **Envoyer des messages dans les fils** ; total avec `MANAGE_CHANNELS` : `permissions=274877910032`.
+
+## Classement du lundi (#99)
+
+Tâche `weekly-standings` (`crates/bot/src/jobs/weekly_standings.rs`, boucle de 60 s) : pour chaque semaine `index >= 2`
+commencée dont `weeks.standings_posted_at` est nul, saison `running`, poste le classement de la division dans `#résultats`
+(`SITE_URL` pour le lien). Une division sans `results_channel_id` est ignorée (réessayée ensuite) ; plusieurs semaines
+manquées : seule la plus récente est postée, les anciennes sont marquées sans envoi. `standings_posted_at` est écrit
+après l'envoi réussi. Aucune permission supplémentaire (« Envoyer des messages » dans `#résultats`).

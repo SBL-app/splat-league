@@ -4,6 +4,7 @@
 //! L'idempotence repose sur l'état en base : un redémarrage rattrape ce qui a été manqué.
 
 mod score_auto_validation;
+pub mod weekly_standings;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -45,7 +46,7 @@ impl Job {
 
 /// Les tâches de production : un ticket qui en ajoute une complète cette liste.
 pub fn registry() -> Vec<Job> {
-    vec![Job::new("score-auto-validation", score_auto_validation::run)]
+    vec![Job::new("score-auto-validation", score_auto_validation::run), Job::new("weekly-standings", weekly_standings::run)]
 }
 
 /// Un tour : chaque tâche tourne dans sa propre tâche tokio, donc une erreur ou une panique
