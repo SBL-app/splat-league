@@ -1,34 +1,36 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{{ name }} – Splat League{% endblock %}
 {% block head %}<meta name="description" content="{{ name }} ({{ status_label }}) : divisions, podiums et semaines.">{% endblock %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/saisons">Saisons</a> › {{ name }}</nav>
-<h1>{{ name }}</h1>
-<p>{{ status_label }}</p>
+<div class="page-season">
+{% call ui::page_header(name.as_str(), status_label, crumbs) %}{% endcall %}
 {% if let Some(teams) = registered_teams %}
-<section>
+{% call ui::card() %}
   <h2>Équipes inscrites</h2>
   {% if teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant</p>{% else %}
   <ul>{% for t in teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>
   {% endif %}
-</section>
+{% endcall %}
 {% endif %}
 {% for d in divisions %}
 <section>
   <h2><a href="/divisions/{{ d.id }}">{{ d.name }}</a></h2>
-  {% if d.podium.is_empty() %}<p>Pas encore de classement.</p>{% else %}
-  <table>
-    <caption>Podium de {{ d.name }}</caption>
+  {% if d.podium.is_empty() %}{% call ui::empty_state() %}Pas encore de classement.{% endcall %}{% else %}
+  {% let cap = format!("Podium de {}", d.name) %}
+  {% call data::table(cap.as_str()) %}
     <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th></tr></thead>
-    <tbody>{% for l in d.podium %}<tr><th scope="row">{{ l.rank }}</th><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
-  </table>
+    <tbody>{% for l in d.podium %}<tr class="{{ splat_web::ui::podium_row_class(*l.rank) }}"><th scope="row">{% call data::rank_badge(l.rank) %}{% endcall %}</th><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
+  {% endcall %}
   {% endif %}
 </section>
 {% endfor %}
 {% if !weeks.is_empty() %}
-<section>
+{% call ui::card() %}
   <h2>Semaines</h2>
   <ul>{% for w in weeks %}<li>{{ w.label }} : {{ w.period }}</li>{% endfor %}</ul>
-</section>
+{% endcall %}
 {% endif %}
+</div>
 {% endblock %}

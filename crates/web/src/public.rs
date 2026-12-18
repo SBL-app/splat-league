@@ -13,7 +13,9 @@ use splat_db::public::{
     HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, division_schedule,
     home_summary, match_page, player_page, season_page, team_page, teams_directory,
 };
-use splat_db::standings::{DivisionStandings, SeasonWithDivisions, division_standings, list_seasons_with_divisions};
+use splat_db::standings::{
+    DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
+};
 use splat_db::{MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
@@ -22,6 +24,7 @@ use crate::auth::get_user;
 use crate::match_postpone::{self, PostponeSection};
 use crate::match_slots::{self, Flash, SlotsSection};
 use crate::pages::{Viewer, username, viewer_of};
+use crate::ui::BreadcrumbItem;
 use crate::{AppError, AppState, render};
 
 fn not_found(what: &str) -> AppError {
@@ -93,6 +96,10 @@ async fn timezone(state: &AppState) -> Result<(String, TimeZone), AppError> {
     Ok((org.name, tz))
 }
 
+fn home_crumb() -> BreadcrumbItem {
+    BreadcrumbItem::link("Accueil", "/")
+}
+
 // ---------- Accueil ----------
 
 #[derive(Template)]
@@ -115,6 +122,7 @@ pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<
 #[template(path = "public/seasons.html")]
 struct Seasons {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     seasons: Vec<(SeasonWithDivisions, &'static str)>,
 }
 
@@ -126,11 +134,15 @@ pub async fn seasons(State(state): State<AppState>, jar: CookieJar) -> Result<Ht
         .filter(|s| s.status != SeasonStatus::Draft)
         .map(|s| (s.status.label(), s))
         .map(|(l, s)| (s, l));
-    Ok(render(&Seasons { user: username(&state, &jar).await?, seasons: seasons.collect() }))
+    Ok(render(&Seasons {
+        user: username(&state, &jar).await?,
+        crumbs: vec![home_crumb(), BreadcrumbItem::current("Saisons")],
+        seasons: seasons.collect(),
+    }))
 }
 
 struct PodiumLine {
-    rank: usize,
+    rank: i32,
     team: String,
     team_id: Uuid,
     points: i32,
@@ -151,6 +163,7 @@ struct WeekView {
 #[template(path = "public/season.html")]
 struct Season {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     name: String,
     status_label: &'static str,
     divisions: Vec<DivisionView>,
@@ -171,7 +184,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
             podium: d
                 .top
                 .into_iter()
-                .map(|l| PodiumLine { rank: l.row.rank, team: l.team_name, team_id: l.team_id, points: l.row.points })
+                .map(|l| PodiumLine { rank: l.row.rank as i32, team: l.team_name, team_id: l.team_id, points: l.row.points })
                 .collect(),
         })
         .collect();
@@ -184,6 +197,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         .collect();
     Ok(render(&Season {
         user: username(&state, &jar).await?,
+        crumbs: vec![home_crumb(), BreadcrumbItem::link("Saisons", "/saisons"), BreadcrumbItem::current(name.clone())],
         name,
         status_label: status.label(),
         divisions,
@@ -213,12 +227,19 @@ struct ScheduleWeekView {
     rows: Vec<ScheduleRow>,
 }
 
+/// Ligne de classement avec son rang en `i32` (attendu par `rank_badge`).
+struct RankedLine {
+    rank: i32,
+    line: StandingLine,
+}
+
 #[derive(Template)]
 #[template(path = "public/division.html")]
 struct Division {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     standings: DivisionStandings,
-    season_id: Uuid,
+    rows: Vec<RankedLine>,
     weeks: Vec<ScheduleWeekView>,
 }
 
@@ -239,10 +260,11 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
 pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Division")?;
     let (_, tz) = timezone(&state).await?;
-    let standings = division_standings(&state.db, id)
+    let mut standings = division_standings(&state.db, id)
         .await?
         .filter(|s| s.division.season_status != SeasonStatus::Draft)
         .ok_or_else(|| not_found("Division"))?;
+    let rows = std::mem::take(&mut standings.rows);
     let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
     let now = Timestamp::now();
     let weeks = schedule
@@ -255,7 +277,17 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
             rows: w.matches.into_iter().map(|m| schedule_row(m, &tz)).collect(),
         })
         .collect();
-    Ok(render(&Division { user: username(&state, &jar).await?, season_id: schedule.season_id, standings, weeks }))
+    Ok(render(&Division {
+        user: username(&state, &jar).await?,
+        crumbs: vec![
+            home_crumb(),
+            BreadcrumbItem::link(standings.division.season_name.clone(), format!("/saisons/{}", schedule.season_id)),
+            BreadcrumbItem::current(standings.division.name.clone()),
+        ],
+        rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
+        standings,
+        weeks,
+    }))
 }
 
 // ---------- Match ----------
@@ -382,6 +414,7 @@ pub(crate) async fn match_page_html(
 #[template(path = "public/teams.html")]
 struct Teams {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     q: String,
     teams: Vec<TeamEntry>,
 }
@@ -416,20 +449,30 @@ pub async fn teams(
     let q = query.q.unwrap_or_default().trim().to_string();
     let needle = fold(&q);
     let teams = teams_directory(&state.db, org.id).await?.into_iter().filter(|t| fold(&t.name).contains(&needle)).collect();
-    Ok(render(&Teams { user: username(&state, &jar).await?, q, teams }))
+    Ok(render(&Teams {
+        user: username(&state, &jar).await?,
+        crumbs: vec![home_crumb(), BreadcrumbItem::current("Équipes")],
+        q,
+        teams,
+    }))
 }
 
 #[derive(Template)]
 #[template(path = "public/team.html")]
 struct Team {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     t: TeamPage,
 }
 
 pub async fn team(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Équipe")?;
     let t = team_page(&state.db, id).await?.ok_or_else(|| not_found("Équipe"))?;
-    Ok(render(&Team { user: username(&state, &jar).await?, t }))
+    Ok(render(&Team {
+        user: username(&state, &jar).await?,
+        crumbs: vec![home_crumb(), BreadcrumbItem::link("Équipes", "/equipes"), BreadcrumbItem::current(t.name.clone())],
+        t,
+    }))
 }
 
 // ---------- Joueur ----------
@@ -438,6 +481,7 @@ pub async fn team(State(state): State<AppState>, jar: CookieJar, Path(id): Path<
 #[template(path = "public/player.html")]
 struct Player {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
     p: PlayerPage,
     /// (pseudo, depuis)
     history: Vec<(String, String)>,
@@ -448,5 +492,14 @@ pub async fn player(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
     let (_, tz) = timezone(&state).await?;
     let p = player_page(&state.db, id).await?.ok_or_else(|| not_found("Joueur"))?;
     let history = p.in_game_names.iter().map(|h| (h.name.clone(), fmt_date(&h.valid_from, &tz))).collect();
-    Ok(render(&Player { user: username(&state, &jar).await?, p, history }))
+    Ok(render(&Player {
+        user: username(&state, &jar).await?,
+        crumbs: vec![
+            home_crumb(),
+            BreadcrumbItem::link("Équipes", "/equipes"),
+            BreadcrumbItem::current(p.discord_username.clone()),
+        ],
+        p,
+        history,
+    }))
 }
