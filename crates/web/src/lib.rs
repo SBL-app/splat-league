@@ -66,8 +66,6 @@ async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Respons
 async fn image(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let bytes: &'static [u8] = match file.as_str() {
         "sbl-logo.png" => include_bytes!("../assets/img/sbl-logo.png"),
-        "discord-logo.png" => include_bytes!("../assets/img/discord-logo.png"),
-        "x-logo.png" => include_bytes!("../assets/img/x-logo.png"),
         "apple-touch-icon-180x180.png" => include_bytes!("../assets/img/apple-touch-icon-180x180.png"),
         _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
     };

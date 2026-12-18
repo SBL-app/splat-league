@@ -435,8 +435,6 @@ async fn fichiers_statiques_identiques(db: PgPool) {
     let app = app(&db, false, None).await;
     for (url, file) in [
         ("/img/sbl-logo.png", "assets/img/sbl-logo.png"),
-        ("/img/discord-logo.png", "assets/img/discord-logo.png"),
-        ("/img/x-logo.png", "assets/img/x-logo.png"),
         ("/img/apple-touch-icon-180x180.png", "assets/img/apple-touch-icon-180x180.png"),
         ("/favicon.ico", "assets/favicon.ico"),
     ] {
