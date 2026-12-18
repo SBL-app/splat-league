@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.index, w.kind as \"kind: _\", min(w.starts_at) as \"starts_at!: _\", max(w.ends_at) as \"ends_at!: _\"\n           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1\n           group by w.index, w.kind order by w.index",
+  "query": "select w.index, w.kind as \"kind: _\", min(w.starts_at) as \"starts_at!: _\", max(w.ends_at) as \"ends_at!: _\"\n           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division'\n           group by w.index, w.kind order by w.index",
   "describe": {
     "columns": [
       {
@@ -63,5 +63,5 @@
       null
     ]
   },
-  "hash": "5e399a575c3552237303013f0d254db475d2c74bae9ac0f09286d282cdec9766"
+  "hash": "23668bed82e75647c2f06433fce96b591a53154f8c7647181171bed87171a6e0"
 }

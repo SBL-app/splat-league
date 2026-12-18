@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, season_id, name, rank from divisions where season_id = any($1) order by rank",
+  "query": "select id, season_id, name, rank from divisions where season_id = any($1) and kind = 'division' order by rank",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       false
     ]
   },
-  "hash": "bf38b20ed45bef3ef01cf84de79c526d40eea9bea13d86234b5db94fa295a624"
+  "hash": "98f9984d9c52ff943d1d9847a17f0798147d3ef6eec4f8fe95d9091057dd37c2"
 }

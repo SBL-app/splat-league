@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select d.name,\n                      (select count(*) from weeks w where w.division_id = d.id) as \"weeks!\",\n                      (select count(*) from season_teams st where st.division_id = d.id) as \"teams!\"\n               from divisions d where d.season_id = $1 order by d.rank",
+  "query": "select d.name,\n                      (select count(*) from weeks w where w.division_id = d.id) as \"weeks!\",\n                      (select count(*) from season_teams st where st.division_id = d.id) as \"teams!\"\n               from divisions d where d.season_id = $1 and d.kind = 'division' order by d.rank",
   "describe": {
     "columns": [
       {
@@ -38,5 +38,5 @@
       null
     ]
   },
-  "hash": "c1cdbd3e05ad0beaa8fc70d0646995d7576100bfa69dfe04d218e0069eef35bd"
+  "hash": "c62eff7b97dfa6926bfd8a9e2c7b2c796a573c8fc3846461d9b8a9fef347f5c3"
 }
