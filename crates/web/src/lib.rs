@@ -5,6 +5,7 @@ pub mod auth;
 pub mod config;
 mod legacy;
 mod me;
+pub mod nav;
 mod pages;
 mod public;
 pub mod roles;
@@ -62,6 +63,8 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
         .route("/fonts/outfit/{file}", get(font))
+        .route("/img/{file}", get(image))
+        .route("/favicon.ico", get(|| async { static_file("image/x-icon", include_bytes!("../assets/favicon.ico")) }))
         .route("/theme", post(theme::set_theme))
         .fallback(|| async { AppError::status(StatusCode::NOT_FOUND, "Page introuvable") })
         .layer(axum::middleware::from_fn(theme::context_layer))
@@ -76,6 +79,20 @@ async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Respons
         _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
     };
     ([("content-type", "font/woff2"), ("cache-control", "public, max-age=31536000, immutable")], bytes).into_response()
+}
+
+/// Images embarquées dans le binaire (comme les polices : pas de dépendance ni de dossier à déployer).
+async fn image(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let bytes: &'static [u8] = match file.as_str() {
+        "sbl-logo.png" => include_bytes!("../assets/img/sbl-logo.png"),
+        "apple-touch-icon-180x180.png" => include_bytes!("../assets/img/apple-touch-icon-180x180.png"),
+        _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
+    };
+    static_file("image/png", bytes)
+}
+
+fn static_file(content_type: &'static str, bytes: &'static [u8]) -> Response {
+    ([("content-type", content_type), ("cache-control", "public, max-age=86400")], bytes).into_response()
 }
 
 /// Sortie anticipée d'un handler : page d'erreur, redirection ou erreur interne (journalisée).

@@ -360,6 +360,96 @@ async fn polices_et_css_servis(db: PgPool) {
     assert!(!css.contains("googleapis") && !css.contains("gstatic"));
 }
 
+/// Insère un utilisateur et renvoie le cookie de session (rôles à jour) correspondant.
+async fn session_cookie(db: &PgPool, staff: bool) -> String {
+    let name = if staff { "bob" } else { "alice" };
+    let user: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ($1, $1) returning id")
+        .bind(name)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let data = SessionData {
+        user_id: user,
+        roles: Roles { admin: false, staff },
+        roles_checked_at: jiff::Timestamp::now().as_millisecond(),
+    };
+    format!("__session={}", sign(&secrets(), &data))
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn barre_du_haut_selon_le_visiteur(db: PgPool) {
+    let app = app(&db, true, None).await;
+    // Visiteur
+    let html = body(send(&app, "/", "").await).await;
+    assert!(html.contains("Se connecter") && !html.contains("Se déconnecter") && !html.contains("href=\"/admin\""));
+    // Connecté sans rôle
+    let cookie = session_cookie(&db, false).await;
+    let html = body(send(&app, "/", &cookie).await).await;
+    assert!(html.contains("alice") && html.contains("Se déconnecter") && !html.contains("href=\"/admin\""));
+    // Staff
+    let cookie = session_cookie(&db, true).await;
+    let html = body(send(&app, "/", &cookie).await).await;
+    assert!(html.contains("href=\"/admin\""));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn gabarit_accessible_et_liens_externes(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let html = body(send(&app, "/", "").await).await;
+    // Repères : lien d'évitement, bandeau, navigation, contenu, pied de page.
+    for needle in [
+        "class=\"skip-link\" href=\"#contenu\"",
+        "<header class=\"topbar\">",
+        "<nav class=\"topbar-nav",
+        "<main id=\"contenu\"",
+        "<footer class=\"footer\">",
+        "<details class=\"topbar-menu\">",
+        "rel=\"apple-touch-icon\"",
+        "non affilié à Nintendo",
+    ] {
+        assert!(html.contains(needle), "{needle}");
+    }
+    // Titre par défaut (pages sans bloc `title`).
+    assert!(body(send(&app, "/inconnu", "").await).await.contains("<title>Splatoon Baguette League</title>"));
+    // Discord et X : nouvel onglet, sans fuite du référent.
+    for href in ["https://discord.gg/SJgnEYQwcV", "https://x.com/sbaguetteleague"] {
+        let link = html.split("<a ").find(|a| a.contains(href)).unwrap();
+        assert!(link.contains("target=\"_blank\"") && link.contains("rel=\"noopener noreferrer\""), "{href}");
+    }
+    // Page courante.
+    assert!(html.contains("<a href=\"/\" aria-current=\"page\">Accueil</a>"));
+    let cookie = session_cookie(&db, true).await;
+    let html = body(send(&app, "/admin", &cookie).await).await;
+    assert!(html.contains("<a href=\"/admin\" aria-current=\"page\">Admin</a>") && !html.contains("<a href=\"/\" aria-current"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn page_erreur_404(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = send(&app, "/n-existe-pas", "").await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let html = body(res).await;
+    assert!(html.contains("<h1>Page introuvable</h1>") && html.contains("<a href=\"/\">Retour à l'accueil</a>"));
+    assert!(html.contains("sbl-logo.png") && html.contains("<footer"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn fichiers_statiques_identiques(db: PgPool) {
+    let app = app(&db, false, None).await;
+    for (url, file) in [
+        ("/img/sbl-logo.png", "assets/img/sbl-logo.png"),
+        ("/img/apple-touch-icon-180x180.png", "assets/img/apple-touch-icon-180x180.png"),
+        ("/favicon.ico", "assets/favicon.ico"),
+    ] {
+        let res = send(&app, url, "").await;
+        assert_eq!(res.status(), StatusCode::OK, "{url}");
+        let served = res.into_body().collect().await.unwrap().to_bytes();
+        let on_disk = std::fs::read(format!("{}/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert_eq!(served.as_ref(), on_disk.as_slice(), "{url}");
+    }
+    assert_eq!(send(&app, "/img/inconnu.png", "").await.status(), StatusCode::NOT_FOUND);
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
     let app = app(&db, true, None).await;
