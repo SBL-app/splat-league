@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from games where match_id = $1 and number >= 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8b3b800f74b5d7ef9c82c28cc3868b6f12dd8b3e423c69f31ed54023b187b5c"
+}

@@ -13,6 +13,7 @@ pub mod placement;
 pub mod players;
 pub mod playoffs;
 pub mod public;
+pub mod scores;
 pub mod season;
 pub mod slots;
 pub mod standings;
