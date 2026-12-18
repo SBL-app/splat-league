@@ -124,7 +124,8 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
                 }
             }
             "team_member" => {
-                let sql = "SELECT team_id::bigint, user_id::bigint, role, joined_at::text AS joined_at FROM team_member";
+                let sql = "SELECT team_id::bigint, user_id::bigint, role, \
+                           to_char(joined_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS joined_at FROM team_member";
                 for r in rows(c, sql).await? {
                     s.members.push(TeamMember {
                         team_id: r.try_get(0)?,
@@ -133,6 +134,48 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
                         joined_at: r.try_get("joined_at")?,
                     });
                 }
+            }
+            "match_report" => {
+                for r in rows(c, "SELECT game_id::bigint, team_id::bigint FROM match_report").await? {
+                    s.reports.push(Report { game_id: r.try_get(0)?, team_id: r.try_get(1)? });
+                }
+            }
+            "match_proposal" => {
+                let sql = "SELECT game_id::bigint, proposer_id::bigint, status, \
+                           to_char(proposed_date::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS proposed_date FROM match_proposal";
+                for r in rows(c, sql).await? {
+                    s.proposals.push(Proposal {
+                        game_id: r.try_get(0)?,
+                        proposer_id: r.try_get(1)?,
+                        status: r.try_get("status")?,
+                        proposed_date: datetime(&r, "proposed_date")?,
+                    });
+                }
+            }
+            "match_result" | "game_result" => {
+                // Seules les contestations sont reprises ; toutes les lignes sont comptées (`rows_read`).
+                let (sql, from_game_result) = if t == "match_result" {
+                    (
+                        "SELECT game_id::bigint, submitted_by_id::bigint, contest_reason FROM match_result WHERE status = 'contested'",
+                        false,
+                    )
+                } else {
+                    (
+                        "SELECT game_id::bigint, submitted_by_id::bigint, NULL::text FROM game_result WHERE status = 'disputed'",
+                        true,
+                    )
+                };
+                for r in rows(c, sql).await? {
+                    s.contests.push(Contest {
+                        game_id: r.try_get(0)?,
+                        submitted_by_id: r.try_get(1)?,
+                        reason: r.try_get(2)?,
+                        from_game_result,
+                    });
+                }
+                let n: i64 =
+                    sqlx::query(AssertSqlSafe(format!("SELECT count(*)::bigint FROM {t}"))).fetch_one(&mut *c).await?.get(0);
+                s.rows_read.insert(t.to_string(), n);
             }
             _ => {
                 let n: i64 =
@@ -152,6 +195,8 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
         ("team_stat", s.team_stat_ties.len()),
         ("registration", s.registrations.len()),
         ("team_member", s.members.len()),
+        ("match_report", s.reports.len()),
+        ("match_proposal", s.proposals.len()),
     ];
     for (t, n) in counts {
         if !s.absent_tables.iter().any(|a| a == t) {

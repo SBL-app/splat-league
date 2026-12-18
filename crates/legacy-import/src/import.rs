@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::check::{Normalized, analyze, rank};
 use crate::decisions::{Decision, Decisions, Problem, validate};
+use crate::history::{self, History};
 use crate::legacy::{Game, LegacySnapshot};
 
 /// Fuseau de l'organisation créée, et des horodatages sans fuseau de l'ancienne base.
@@ -68,6 +69,15 @@ impl From<sqlx::Error> for Failure {
 /// (entité, ancien id, nouvel uuid) : une ligne de `correspondance.csv`.
 pub type Mapping = Vec<(&'static str, i64, Uuid)>;
 
+/// Ce que `write` laisse à l'écriture de l'historique (#52).
+pub struct Written {
+    pub org: Uuid,
+    pub mapping: Mapping,
+    pub seasons: HashMap<i64, Uuid>,
+    /// (saison, équipe canonique) → inscription.
+    pub season_teams: HashMap<(i64, i64), Uuid>,
+}
+
 pub struct Imported {
     pub counts: Counts,
     pub mapping: Mapping,
@@ -77,7 +87,7 @@ fn precondition(code: &'static str) -> Failure {
     Failure::Precondition { code, problems: vec![] }
 }
 
-fn field<'a>(d: &'a Decisions, key: &str, name: &str) -> Option<&'a Value> {
+pub(crate) fn field<'a>(d: &'a Decisions, key: &str, name: &str) -> Option<&'a Value> {
     d.decisions.get(key)?.fields.get(name)
 }
 
@@ -87,7 +97,7 @@ fn monday_on_or_before(date: Date) -> Date {
 }
 
 /// Horodatage sans fuseau de l'ancienne base, lu comme une heure locale de l'organisation.
-fn local(dt: Option<DateTime>) -> anyhow::Result<Option<Ts>> {
+pub(crate) fn local(dt: Option<DateTime>) -> anyhow::Result<Option<Ts>> {
     dt.map(|d| Ok(ts(d.in_tz(TIMEZONE)?.timestamp()))).transpose()
 }
 
@@ -158,9 +168,11 @@ pub async fn import(target: &PgPool, s: &LegacySnapshot, d: &Decisions, p: &Para
         return Err(Failure::Precondition { code: "DECISIONS_INCOMPLETE", problems });
     }
 
-    let mapping = write(&mut tx, s, d, p, c.existing, &analysis.normalized).await?;
-    // #52 : rosters, reports, litiges et propositions de créneau s'écrivent ici, dans `tx`, avant les contrôles.
-    let counts = counts(&mut tx, s, d, &analysis.normalized, &mapping).await?;
+    let written = write(&mut tx, s, d, p, c.existing, &analysis.normalized).await?;
+    // #52 : rosters, reports, litiges et propositions de créneau, dans la même transaction, avant les contrôles.
+    let history = history::write(&mut tx, s, d, &analysis.normalized, &written).await?;
+    let mapping = written.mapping;
+    let counts = counts(&mut tx, s, d, &analysis.normalized, &mapping, &history).await?;
     if !counts.ok {
         return Err(Failure::Counts(counts));
     }
@@ -169,7 +181,7 @@ pub async fn import(target: &PgPool, s: &LegacySnapshot, d: &Decisions, p: &Para
 }
 
 /// Équipes canoniques exclues par décision (`team:<id>` → `exclude`).
-fn excluded_teams(d: &Decisions, n: &Normalized) -> BTreeSet<i64> {
+pub(crate) fn excluded_teams(d: &Decisions, n: &Normalized) -> BTreeSet<i64> {
     d.decisions
         .iter()
         .filter(|(_, x)| x.action.as_deref() == Some("exclude"))
@@ -185,7 +197,7 @@ async fn write(
     p: &Params,
     existing_org: Option<Uuid>,
     n: &Normalized,
-) -> anyhow::Result<Mapping> {
+) -> anyhow::Result<Written> {
     let mut mapping = vec![];
 
     let org = match existing_org {
@@ -404,7 +416,7 @@ async fn write(
         .execute(&mut *tx)
         .await?;
     }
-    Ok(mapping)
+    Ok(Written { org, mapping, seasons: seasons.iter().map(|(k, v)| (*k, v.0)).collect(), season_teams })
 }
 
 /// Contrôles de comptage (#51) : chaque ancienne ligne est importée ou comptée à part, une seule fois.
@@ -414,6 +426,7 @@ async fn counts(
     d: &Decisions,
     n: &Normalized,
     mapping: &Mapping,
+    h: &History,
 ) -> anyhow::Result<Counts> {
     let db = sqlx::query!(
         r#"select (select count(*) from organizations) as "organizations!", (select count(*) from leagues) as "leagues!",
@@ -427,7 +440,9 @@ async fn counts(
                   (select count(*) from legacy_ids where entity = 'season') as "li_season!",
                   (select count(*) from legacy_ids where entity = 'division') as "li_division!",
                   (select count(*) from legacy_ids where entity = 'team') as "li_team!",
-                  (select count(*) from legacy_ids where entity = 'user') as "li_user!""#
+                  (select count(*) from legacy_ids where entity = 'user') as "li_user!",
+                  (select count(*) from roster_entries) as "roster_entries!", (select count(*) from postponements) as "postponements!",
+                  (select count(*) from disputes) as "disputes!", (select count(*) from slot_proposals) as "slot_proposals!""#
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -452,6 +467,61 @@ async fn counts(
     }
     let mapped = |e: &str| len(mapping.iter().filter(|m| m.0 == e).count());
 
+    // #52 : rosters, reports, litiges et propositions de créneau.
+    let users = history::ids(mapping, "user");
+    let teams_new = history::ids(mapping, "team");
+    let imported_games = history::ids(mapping, "match");
+    let played = history::played_seasons(s, d, n);
+    let kept_elsewhere = |team: i64, user: i64, se: i64| history::kept_team(d, user, se).is_some_and(|k| k != team);
+    // Paires (utilisateur, équipe) effectivement copiées dans au moins une saison, relues dans la base.
+    let copied: BTreeSet<(Uuid, Uuid)> = sqlx::query!(
+        r#"select distinct re.user_id as "user_id!", st.team_id as "team_id!"
+           from roster_entries re join season_teams st on st.id = re.season_team_id"#
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|r| (r.user_id, r.team_id))
+    .collect();
+    let (mut tm_copied, mut tm_no_discord, mut tm_team_excluded, mut tm_no_season, mut tm_keep_in) = (0, 0, 0, 0, 0);
+    for m in &s.members {
+        let team = canon(m.team_id);
+        let Some(&user) = users.get(&m.user_id) else {
+            tm_no_discord += 1;
+            continue;
+        };
+        if excluded.contains(&team) {
+            tm_team_excluded += 1;
+        } else if !played.contains_key(&team) {
+            tm_no_season += 1;
+        } else if played[&team].iter().all(|&se| kept_elsewhere(team, m.user_id, se)) {
+            tm_keep_in += 1;
+        } else if teams_new.get(&team).is_some_and(|t| copied.contains(&(user, *t))) {
+            tm_copied += 1;
+        }
+    }
+    let roster_expected = len(played
+        .iter()
+        .map(|(&team, seasons)| n.members.range((team, i64::MIN)..=(team, i64::MAX)).count() * seasons.len())
+        .sum::<usize>())
+        - h.roster_removed_by_keep_in;
+    let not_imported = |game_id: i64| !imported_games.contains_key(&game_id);
+    let reports_excluded = len(s.reports.iter().filter(|r| not_imported(r.game_id)).count());
+    let contests_excluded = len(s.contests.iter().filter(|c| not_imported(c.game_id)).count());
+    let proposals_excluded = len(s.proposals.iter().filter(|p| not_imported(p.game_id)).count());
+    let proposals_no_discord =
+        len(s.proposals.iter().filter(|p| !not_imported(p.game_id) && !users.contains_key(&p.proposer_id)).count());
+    let read = |t: &str| s.rows_read.get(t).copied().unwrap_or(0);
+    let contested = |game_result: bool| len(s.contests.iter().filter(|c| c.from_game_result == game_result).count());
+    // Un capitaine désigné par `team.captain_user_id` hors de `team_member` : pas de ligne de roster.
+    let captains_outside = len(s
+        .teams
+        .iter()
+        .filter(|t| {
+            t.captain_user_id.is_some_and(|u| !s.members.iter().any(|m| m.user_id == u && canon(m.team_id) == canon(t.id)))
+        })
+        .count());
+
     let check = |controle, attendu, obtenu| Check { controle, attendu, obtenu };
     let controles = vec![
         check("users = importés + sans discord_id", len(s.users.len()), db.users + without_discord),
@@ -473,6 +543,23 @@ async fn counts(
         check("matches unscheduled", unplayed, db.unscheduled),
         check("games (manches) = 0", 0, db.games),
         check("registration + couples des matchs = season_teams", len(pairs.len()), db.season_teams),
+        check(
+            "team_member = copiés + sans discord_id + équipe exclue + sans saison jouée + keep_in",
+            len(s.members.len()),
+            tm_copied + tm_no_discord + tm_team_excluded + tm_no_season + tm_keep_in,
+        ),
+        check("roster_entries = membres × saisons jouées - keep_in", roster_expected, db.roster_entries),
+        check(
+            "match_report = postponements + sans inscription + exclus avec leur match",
+            len(s.reports.len()),
+            db.postponements + h.reports_without_registration + reports_excluded,
+        ),
+        check("contestations = disputes + exclues avec leur match", len(s.contests.len()), db.disputes + contests_excluded),
+        check(
+            "match_proposal = slot_proposals + proposeur sans discord_id + exclues avec leur match",
+            len(s.proposals.len()),
+            db.slot_proposals + proposals_no_discord + proposals_excluded,
+        ),
         check("legacy_ids season = correspondance", mapped("season"), db.li_season),
         check("legacy_ids division = correspondance", mapped("division"), db.li_division),
         check("legacy_ids team = correspondance", mapped("team"), db.li_team),
@@ -493,6 +580,28 @@ async fn counts(
         ("equipes_exclues", teams_excluded),
         ("matchs_exclus", excluded_games),
         ("utilisateurs_sans_discord_id", without_discord),
+        ("roster_entries", db.roster_entries),
+        ("postponements", db.postponements),
+        ("disputes", db.disputes),
+        ("slot_proposals", db.slot_proposals),
+        ("team_member_copies", tm_copied),
+        ("team_member_sans_discord_id", tm_no_discord),
+        ("team_member_equipe_exclue", tm_team_excluded),
+        ("team_member_equipe_sans_saison_jouee", tm_no_season),
+        ("team_member_ecartes_par_keep_in", tm_keep_in),
+        ("roster_entrees_retirees_par_keep_in", h.roster_removed_by_keep_in),
+        ("capitaines_hors_team_member", captains_outside),
+        ("match_report_sans_inscription", h.reports_without_registration),
+        ("match_report_exclus_avec_leur_match", reports_excluded),
+        ("contestations_exclues_avec_leur_match", contests_excluded),
+        ("match_proposal_proposeur_sans_discord_id", proposals_no_discord),
+        ("match_proposal_exclues_avec_leur_match", proposals_excluded),
+        ("non_repris_player", read("player")),
+        ("non_repris_transfer", read("transfer")),
+        ("non_repris_push_subscription", read("push_subscription")),
+        ("non_repris_team_stat", len(s.team_stat_ties.len())),
+        ("non_repris_match_result_non_contestes", read("match_result") - contested(false)),
+        ("non_repris_game_result_non_contestes", read("game_result") - contested(true)),
     ]);
     let ok = controles.iter().all(|c| c.attendu == c.obtenu);
     Ok(Counts { lignes, controles, ok })

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select (select count(*) from organizations) as \"organizations!\", (select count(*) from leagues) as \"leagues!\",\n                  (select count(*) from users) as \"users!\", (select count(*) from seasons) as \"seasons!\",\n                  (select count(*) from divisions) as \"divisions!\", (select count(*) from teams) as \"teams!\",\n                  (select count(*) from season_teams) as \"season_teams!\", (select count(*) from weeks) as \"weeks!\",\n                  (select count(*) from matches) as \"matches!\", (select count(*) from games) as \"games!\",\n                  (select count(*) from matches where status = 'validated') as \"validated!\",\n                  (select count(*) from matches where status = 'forfeit') as \"forfeit!\",\n                  (select count(*) from matches where status = 'unscheduled') as \"unscheduled!\",\n                  (select count(*) from legacy_ids where entity = 'season') as \"li_season!\",\n                  (select count(*) from legacy_ids where entity = 'division') as \"li_division!\",\n                  (select count(*) from legacy_ids where entity = 'team') as \"li_team!\",\n                  (select count(*) from legacy_ids where entity = 'user') as \"li_user!\"",
+  "query": "select (select count(*) from organizations) as \"organizations!\", (select count(*) from leagues) as \"leagues!\",\n                  (select count(*) from users) as \"users!\", (select count(*) from seasons) as \"seasons!\",\n                  (select count(*) from divisions) as \"divisions!\", (select count(*) from teams) as \"teams!\",\n                  (select count(*) from season_teams) as \"season_teams!\", (select count(*) from weeks) as \"weeks!\",\n                  (select count(*) from matches) as \"matches!\", (select count(*) from games) as \"games!\",\n                  (select count(*) from matches where status = 'validated') as \"validated!\",\n                  (select count(*) from matches where status = 'forfeit') as \"forfeit!\",\n                  (select count(*) from matches where status = 'unscheduled') as \"unscheduled!\",\n                  (select count(*) from legacy_ids where entity = 'season') as \"li_season!\",\n                  (select count(*) from legacy_ids where entity = 'division') as \"li_division!\",\n                  (select count(*) from legacy_ids where entity = 'team') as \"li_team!\",\n                  (select count(*) from legacy_ids where entity = 'user') as \"li_user!\",\n                  (select count(*) from roster_entries) as \"roster_entries!\", (select count(*) from postponements) as \"postponements!\",\n                  (select count(*) from disputes) as \"disputes!\", (select count(*) from slot_proposals) as \"slot_proposals!\"",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,30 @@
         "name": "li_user!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "roster_entries!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "postponements!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 19,
+        "name": "disputes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 20,
+        "name": "slot_proposals!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -126,8 +150,12 @@
       null,
       null,
       null,
+      null,
+      null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "52255632d560e8dcd383ee61b891e7e0b4c87a644a06976ee5aa4b9eec54b5f7"
+  "hash": "c81c86b63989e05d246bc26ff14df3d54c1727bfbd8e4ab8faa99532e6b96c87"
 }

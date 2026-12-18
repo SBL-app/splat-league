@@ -20,9 +20,10 @@ async fn lecture_de_l_instantane(pool: PgPool) {
     let g4 = &s.games[3];
     assert!((g4.is_forfeit, g4.forfeit_team, g4.score1, g4.score2) == (true, Some(2), Some(4), Some(0)));
     // Tables facultatives : comptées si présentes, « absente » sinon.
-    assert_eq!(s.absent_tables, ["match_report", "match_result", "game_result", "push_subscription"]);
-    assert_eq!(s.rows_read["match_report"], 0);
-    assert_eq!((s.rows_read["transfer"], s.rows_read["player"], s.rows_read["match_proposal"]), (2, 3, 1));
+    assert_eq!(s.absent_tables, ["push_subscription"]);
+    assert_eq!((s.rows_read["match_report"], s.rows_read["match_result"], s.rows_read["game_result"]), (3, 5, 3));
+    assert_eq!((s.reports.len(), s.contests.len(), s.proposals.len()), (3, 5, 6));
+    assert_eq!((s.rows_read["transfer"], s.rows_read["player"], s.rows_read["match_proposal"]), (2, 3, 6));
     assert_eq!(s.rows_read["game"], 15);
     // La transaction de lecture est terminée.
     sqlx::query("CREATE TABLE apres (x int)").execute(&mut *conn).await.unwrap();

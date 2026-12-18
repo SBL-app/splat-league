@@ -17,6 +17,9 @@ const EXTRA: &str = "
     INSERT INTO users (id, discord_id, discord_username, username) VALUES (4, '444', NULL, 'compte_quatre'), (5, '555', NULL, NULL);
     UPDATE game SET date = '2024-01-03 20:30' WHERE id = 1;
     UPDATE registration SET created_at = '2023-12-20 12:00' WHERE team_id = 1;
+    -- Capitaines : un membre (10) désigné par `team.captain_user_id`, un utilisateur (4) qui n'est pas dans `team_member`.
+    UPDATE team SET captain_user_id = 10 WHERE id = 3;
+    UPDATE team SET captain_user_id = 4 WHERE id = 1;
 ";
 
 /// Connexion détachée du pool (elle garde son `search_path`), sur le schéma `legacy`.
@@ -95,8 +98,22 @@ async fn count(pool: &PgPool, table: &str) -> i64 {
     sqlx::query(sqlx::AssertSqlSafe(format!("select count(*) from {table}"))).fetch_one(pool).await.unwrap().get(0)
 }
 
-const TABLES: [&str; 10] =
-    ["organizations", "leagues", "users", "seasons", "divisions", "teams", "season_teams", "weeks", "matches", "legacy_ids"];
+const TABLES: [&str; 14] = [
+    "organizations",
+    "leagues",
+    "users",
+    "seasons",
+    "divisions",
+    "teams",
+    "season_teams",
+    "weeks",
+    "matches",
+    "legacy_ids",
+    "roster_entries",
+    "postponements",
+    "disputes",
+    "slot_proposals",
+];
 
 async fn all_empty(pool: &PgPool) {
     for t in TABLES {
@@ -131,6 +148,16 @@ async fn export(pool: &PgPool) -> Vec<String> {
          join weeks w on w.id = m.week_id
          join season_teams a on a.id = m.team_a_id join teams ta on ta.id = a.team_id
          join season_teams b on b.id = m.team_b_id join teams tb on tb.id = b.team_id",
+        "select concat_ws('|', s.name, t.name, u.discord_id, r.is_captain, r.joined_at, r.left_at)
+         from roster_entries r join seasons s on s.id = r.season_id join season_teams st on st.id = r.season_team_id
+         join teams t on t.id = st.team_id join users u on u.id = r.user_id",
+        "select concat_ws('|', s.name, t.name, p.automatic, p.status, m.status)
+         from postponements p join matches m on m.id = p.match_id join season_teams st on st.id = p.season_team_id
+         join seasons s on s.id = st.season_id join teams t on t.id = st.team_id",
+        "select concat_ws('|', m.status, u.discord_id, d.reason, d.status, d.resolution)
+         from disputes d join matches m on m.id = d.match_id left join users u on u.id = d.opened_by",
+        "select concat_ws('|', m.status, u.discord_id, p.starts_at, p.status)
+         from slot_proposals p join matches m on m.id = p.match_id join users u on u.id = p.proposed_by",
         "select concat_ws('|', l.entity, l.legacy_id,
                           coalesce((select name from seasons where id = l.new_id), (select name from teams where id = l.new_id),
                                    (select discord_id from users where id = l.new_id),
@@ -298,6 +325,134 @@ async fn import_nominal(pool: PgPool) {
     assert_eq!(standings.rows.len(), 5);
     assert_eq!(standings.rows.iter().map(|r| r.row.wins).sum::<i32>(), 6);
     assert_eq!(standings.rows[0].row.points, 6);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn import_historique(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+    let imported = run(&pool, &s, &d).await.unwrap();
+    assert!(imported.counts.ok, "{:?}", imported.counts);
+    let l = &imported.counts.lignes;
+    let expected = [
+        ("roster_entries", 22),
+        ("postponements", 1),
+        ("disputes", 4),
+        ("slot_proposals", 4),
+        ("team_member_copies", 12),
+        ("team_member_sans_discord_id", 1),
+        ("team_member_ecartes_par_keep_in", 1),
+        ("team_member_equipe_exclue", 0),
+        ("team_member_equipe_sans_saison_jouee", 0),
+        ("roster_entrees_retirees_par_keep_in", 2),
+        ("capitaines_hors_team_member", 1),
+        ("match_report_sans_inscription", 1),
+        ("match_report_exclus_avec_leur_match", 1),
+        ("contestations_exclues_avec_leur_match", 1),
+        ("match_proposal_proposeur_sans_discord_id", 1),
+        ("match_proposal_exclues_avec_leur_match", 1),
+        ("non_repris_player", 3),
+        ("non_repris_transfer", 2),
+        ("non_repris_push_subscription", 0),
+        ("non_repris_team_stat", 3),
+        ("non_repris_match_result_non_contestes", 1),
+        ("non_repris_game_result_non_contestes", 2),
+    ];
+    for (k, v) in expected {
+        assert_eq!(l[k], v, "{k}");
+    }
+    assert!(imported.counts.controles.iter().any(|c| c.controle.starts_with("roster_entries")));
+    let rows = |sql: &'static str| text_rows(&pool, sql);
+
+    // Rosters : le même roster dans chaque saison jouée, capitaine par rôle ou par `team.captain_user_id`,
+    // l'équipe fusionnée (2 → 1) sans doublon, `keep_in` pour l'utilisateur 1, aucun membre inventé.
+    let r = rows(
+        "select concat_ws('|', s.name, t.name, u.discord_id, r.is_captain, r.joined_at, r.left_at)
+         from roster_entries r join seasons s on s.id = r.season_id join season_teams st on st.id = r.season_team_id
+         join teams t on t.id = st.team_id join users u on u.id = r.user_id
+         where u.discord_id in ('111', '222', '444', 'd10', 'd11')",
+    )
+    .await;
+    assert_eq!(
+        r,
+        [
+            "Saison A|Beta Crew|d10|t|2024-01-01 09:00:00+00",
+            "Saison A|Beta Crew|d11|f|2024-01-01 09:00:00+00",
+            "Saison A|Delta|222|t|2024-02-01 09:00:00+00",
+            "Saison A|alpha squids|111|t|2024-03-01 09:00:00+00", // le plus ancien `joined_at` de la fusion
+            "Saison B|Beta Crew|d10|t|2024-01-01 09:00:00+00",
+            "Saison B|Beta Crew|d11|f|2024-01-01 09:00:00+00",
+            "Saison B|Delta|222|t|2024-02-01 09:00:00+00",
+            "Saison B|alpha squids|111|t|2024-03-01 09:00:00+00",
+        ]
+    );
+    assert_eq!(count(&pool, "roster_entries").await, 22);
+    let active: i64 = sqlx::query_scalar("select count(distinct (season_id, user_id)) from roster_entries where left_at is null")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(active, 22);
+
+    // Report : approuvé, non automatique, sur l'inscription de l'équipe dans la saison du match.
+    assert_eq!(
+        rows("select concat_ws('|', s.name, t.name, p.automatic, p.status, m.status) from postponements p join matches m on m.id = p.match_id join season_teams st on st.id = p.season_team_id join seasons s on s.id = st.season_id join teams t on t.id = st.team_id").await,
+        ["Saison A|alpha squids|f|approved|validated"]
+    );
+    // Litiges : résolus si le match est validé ou forfait, ouverts sinon ; opened_by NULL sans discord_id.
+    let default = "Contestation reprise de l'ancienne plateforme";
+    let resolution = "Reprise de l'ancienne plateforme";
+    assert_eq!(
+        rows("select concat_ws('|', m.status, coalesce(u.discord_id, '-'), d.reason, d.status, d.resolution) from disputes d join matches m on m.id = d.match_id left join users u on u.id = d.opened_by").await,
+        [
+            format!("forfeit|222|{default}|resolved|{resolution}"),
+            format!("unscheduled|-|{default}|open"),
+            format!("validated|111|{default}|resolved|{resolution}"),
+            format!("validated|111|score faux|resolved|{resolution}"),
+        ]
+    );
+    // Créneaux : pending → open, accepted → accepted, rejected et counter → withdrawn ; proposeur sans discord_id ignoré.
+    assert_eq!(
+        rows("select concat_ws('|', u.discord_id, p.starts_at, p.status) from slot_proposals p join users u on u.id = p.proposed_by").await,
+        [
+            "111|2024-01-02 20:00:00+00|open",
+            "222|2024-01-09 19:00:00+00|accepted",
+            "d10|2024-01-16 19:00:00+00|withdrawn",
+            "d11|2024-01-17 19:00:00+00|withdrawn",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn controle_de_comptage_de_l_historique_en_echec(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+    // Un déclencheur fait disparaître en silence les litiges : le contrôle des contestations doit le voir.
+    sqlx::raw_sql(
+        "CREATE FUNCTION perdre() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+         CREATE TRIGGER perdre BEFORE INSERT ON disputes FOR EACH ROW EXECUTE FUNCTION perdre();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    match run(&pool, &s, &d).await {
+        Err(Failure::Counts(c)) => {
+            let failed: Vec<_> = c.controles.iter().filter(|x| x.attendu != x.obtenu).map(|x| x.controle).collect();
+            assert_eq!(failed, ["contestations = disputes + exclues avec leur match"]);
+        }
+        _ => panic!("échec de comptage attendu"),
+    }
+    // Rollback complet : y compris les tables de #51 et les rosters déjà écrits.
+    all_empty(&pool).await;
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn conflit_de_roster_sans_decision_refuse(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let mut a = actions();
+    a.retain(|(k, _)| *k != "roster:1:1");
+    let d = decisions(&s, &a);
+    assert!(matches!(run(&pool, &s, &d).await, Err(Failure::Precondition { code: "DECISIONS_INCOMPLETE", .. })));
+    all_empty(&pool).await;
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
