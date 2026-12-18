@@ -35,7 +35,8 @@
               "Enum": [
                 "regular",
                 "tiebreak",
-                "playoff"
+                "playoff",
+                "preseason"
               ]
             }
           }
