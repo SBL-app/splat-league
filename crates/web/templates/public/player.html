@@ -1,14 +1,15 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{% if let Some(n) = p.in_game_name %}{{ n }}{% else %}{{ p.discord_username }}{% endif %}{% endblock %}
 {% block head %}<meta name="description" content="Profil de {{ p.discord_username }} : pseudos en jeu et équipes.">{% endblock %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/equipes">Équipes</a> › {{ p.discord_username }}</nav>
-<h1>{{ p.discord_username }}</h1>
+<div class="page-player">
+{% call ui::page_header(p.discord_username.as_str(), "", crumbs) %}{% endcall %}
 <p>Pseudo en jeu : {% if let Some(n) = p.in_game_name %}<strong>{{ n }}</strong>{% else %}non déclaré{% endif %}</p>
 <h2>Équipes</h2>
-{% if p.seasons.is_empty() %}<p>Aucune équipe pour le moment.</p>{% else %}
-<table>
-  <caption>Saisons jouées</caption>
+{% if p.seasons.is_empty() %}{% call ui::empty_state() %}Aucune équipe pour le moment.{% endcall %}{% else %}
+{% call data::table("Saisons jouées") %}
   <thead><tr><th scope="col">Saison</th><th scope="col">Équipe</th><th scope="col">Division</th><th scope="col">Bilan</th></tr></thead>
   <tbody>
     {% for s in p.seasons %}
@@ -20,10 +21,11 @@
     </tr>
     {% endfor %}
   </tbody>
-</table>
+{% endcall %}
 {% endif %}
 {% if !history.is_empty() %}
 <h2>Pseudos en jeu</h2>
 <ul>{% for (name, since) in history %}<li>{{ name }} (depuis {{ since }})</li>{% endfor %}</ul>
 {% endif %}
+</div>
 {% endblock %}

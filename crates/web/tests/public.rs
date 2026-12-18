@@ -169,7 +169,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
     let (st, html) = w.get(&format!("/divisions/{div}")).await;
     assert_eq!(st, StatusCode::OK);
     for e in [
-        "<caption>Classement</caption>",
+        ">Classement</caption>",
         "Semaine 1",
         "Semaine 2",
         "(semaine en cours)",
@@ -180,7 +180,8 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "4 – 0",
         "validé",
         "planifié",
-        "Saisons</a> › <a href=\"/saisons/",
+        "<a href=\"/\">Accueil</a>",
+        "<a href=\"/saisons/",
         &format!("/matchs/{played}"),
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
