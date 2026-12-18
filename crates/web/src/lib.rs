@@ -1,5 +1,6 @@
 //! Site web : rendu serveur (askama), fonctionne sans JavaScript.
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 mod legacy;
@@ -42,7 +43,14 @@ pub fn router(state: AppState) -> Router {
         .route("/divisions/{division_id}", get(public::division))
         .route("/matchs/{match_id}", get(public::match_detail))
         .route("/moi", get(me::show).post(me::declare))
-        .route("/admin", get(pages::admin))
+        .route("/admin", get(admin::index))
+        .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))
+        .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
+        .route("/admin/saisons/ligues", post(admin::league_post))
+        .route("/admin/saisons/{season_id}", get(admin::season))
+        .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
+        .route("/admin/saisons/{season_id}/divisions", post(admin::division_create))
+        .route("/admin/saisons/{season_id}/divisions/{division_id}/{action}", post(admin::division_action))
         .merge(legacy::routes())
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
