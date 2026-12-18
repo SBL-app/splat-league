@@ -90,8 +90,6 @@ pub enum Error {
 
     #[error("mouvements de joueurs possibles uniquement à partir de la semaine 1 de la saison")]
     NotInSeason,
-    #[error("mouvement refusé : {0}")]
-    RosterRule(splat_core::roster::MoveError),
     #[error("le joueur a déjà un mouvement en attente pour cette saison")]
     MovePending,
     #[error("mouvement introuvable")]
