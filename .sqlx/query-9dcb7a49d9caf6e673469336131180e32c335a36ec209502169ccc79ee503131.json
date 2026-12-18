@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.id as week_id, w.division_id, w.index, w.kind as \"kind: _\", w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1\n             and (w.announced_at is null\n                  or (w.ends_at >= $1 and exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null)))\n           order by w.starts_at, w.division_id",
+  "query": "select w.id as week_id, w.division_id, w.index, w.kind as \"kind: _\", w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1 and w.ends_at >= $1\n             and (w.announced_at is null\n                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null))\n           order by w.starts_at, w.division_id",
   "describe": {
     "columns": [
       {
@@ -128,5 +128,5 @@
       false
     ]
   },
-  "hash": "4de773ec49c49aff67055e051213b834f66cfd8cd8b668dda7d07118262b1403"
+  "hash": "9dcb7a49d9caf6e673469336131180e32c335a36ec209502169ccc79ee503131"
 }

@@ -84,7 +84,7 @@ commencée dont `weeks.announced_at` est nul, division (pas la pré-saison) d'un
 
 Cet ordre évite les doublons au rejeu : un crash ne peut redoubler que l'annonce. Tant que la semaine est en cours, un
 match ajouté après l'annonce (tour de playoffs créé par `advance_playoffs`) reçoit son fil au tour suivant, avec une annonce
-qui ne liste que lui. Une division sans
+qui ne liste que lui. Une semaine finie sans annonce (déploiement en pleine saison, bot arrêté) n'est jamais rattrapée. Une division sans
 `weekly_channel_id` est ignorée (réessayée au tour suivant).
 
 Tâche `thread-members` (une fois par heure, au premier tour de chaque heure) : réinvite dans les fils des semaines en
@@ -92,6 +92,9 @@ cours tous les membres attendus, ce qui ajoute les joueurs arrivés en cours de 
 est idempotente côté Discord ; lister les membres d'un fil demanderait l'intent privilégié `GUILD_MEMBERS`.
 
 Un utilisateur absent du serveur (invitation refusée) est journalisé et ignoré.
+
+Limite connue : un match reporté dans une semaine de rattrapage déjà annoncée (report validé par le staff pendant le
+rattrapage) ne reçoit pas l'avis de report dans son fil.
 
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.

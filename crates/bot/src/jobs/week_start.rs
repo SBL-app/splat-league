@@ -42,10 +42,16 @@ static LAST_SYNC_HOUR: AtomicI64 = AtomicI64::new(-1);
 pub async fn run_members(ctx: JobCtx) -> anyhow::Result<()> {
     let Some(http) = ctx.http.clone() else { return Ok(()) };
     let hour = ctx.now.as_second().div_euclid(3600);
-    if LAST_SYNC_HOUR.swap(hour, Ordering::Relaxed) == hour {
+    let previous = LAST_SYNC_HOUR.swap(hour, Ordering::Relaxed);
+    if previous == hour {
         return Ok(());
     }
-    sync_members(&ctx.db, &SerenityMessenger(http), ctx.now).await.map(|_| ())
+    let result = sync_members(&ctx.db, &SerenityMessenger(http), ctx.now).await;
+    if result.is_err() {
+        // Retenté au tour suivant, comme les autres tâches.
+        LAST_SYNC_HOUR.store(previous, Ordering::Relaxed);
+    }
+    result.map(|_| ())
 }
 
 /// Annonce chaque semaine due. Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.

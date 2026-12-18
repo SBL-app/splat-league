@@ -4,8 +4,9 @@ use uuid::Uuid;
 
 use crate::{Db, Result, Ts, WeekKind};
 
-/// Semaine commencée d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
-/// mais encore en cours avec un match sans fil (tour de playoffs créé après l'annonce).
+/// Semaine en cours d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
+/// avec un match sans fil (tour de playoffs créé après l'annonce). Une semaine finie n'est jamais rattrapée : un
+/// déploiement en pleine saison (ou un bot arrêté une semaine) n'annonce pas après coup les semaines passées.
 #[derive(Debug, Clone)]
 pub struct WeekToAnnounce {
     pub week_id: Uuid,
@@ -31,9 +32,9 @@ pub async fn weeks_to_announce(db: &Db, now: jiff::Timestamp) -> Result<Vec<Week
            join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = w.organization_id
-           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1
+           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1 and w.ends_at >= $1
              and (w.announced_at is null
-                  or (w.ends_at >= $1 and exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null)))
+                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null))
            order by w.starts_at, w.division_id"#,
         crate::ts(now) as _
     )

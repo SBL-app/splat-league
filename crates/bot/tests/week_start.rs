@@ -179,6 +179,7 @@ async fn semaine_pas_commencee_ou_saison_non_running_ignoree(db: PgPool) {
     let w = world(db).await;
     let fake = Fake::default();
     assert_eq!(announce(&w, &fake, "2027-01-03T22:59:59Z").await, 0, "dimanche 23:59:59 à Paris");
+    assert_eq!(announce(&w, &fake, "2027-01-20T08:00:00Z").await, 0, "semaines finies jamais rattrapées");
     sqlx::query("update seasons set status = 'finished'").execute(&w.db).await.unwrap();
     assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 0);
     let log = fake.log.lock().unwrap();
