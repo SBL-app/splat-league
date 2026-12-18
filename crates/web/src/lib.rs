@@ -9,6 +9,7 @@ mod pages;
 mod public;
 pub mod roles;
 pub mod session;
+pub mod theme;
 
 use std::sync::Arc;
 
@@ -60,8 +61,21 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/healthz", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
+        .route("/fonts/outfit/{file}", get(font))
+        .route("/theme", post(theme::set_theme))
         .fallback(|| async { AppError::status(StatusCode::NOT_FOUND, "Page introuvable") })
+        .layer(axum::middleware::from_fn(theme::context_layer))
         .with_state(state)
+}
+
+/// Polices Outfit embarquées dans le binaire ; le nom du fichier est dans l'URL, le cache peut être immuable.
+async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let bytes: &'static [u8] = match file.as_str() {
+        "outfit-latin.woff2" => include_bytes!("../assets/fonts/outfit/outfit-latin.woff2"),
+        "outfit-latin-ext.woff2" => include_bytes!("../assets/fonts/outfit/outfit-latin-ext.woff2"),
+        _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
+    };
+    ([("content-type", "font/woff2"), ("cache-control", "public, max-age=31536000, immutable")], bytes).into_response()
 }
 
 /// Sortie anticipée d'un handler : page d'erreur, redirection ou erreur interne (journalisée).
