@@ -5,6 +5,7 @@
 
 mod score_auto_validation;
 mod week_deadline;
+pub mod weekly_standings;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -46,7 +47,11 @@ impl Job {
 
 /// Les tâches de production : un ticket qui en ajoute une complète cette liste.
 pub fn registry() -> Vec<Job> {
-    vec![Job::new("score-auto-validation", score_auto_validation::run), Job::new("week-deadline", week_deadline::run)]
+    vec![
+        Job::new("score-auto-validation", score_auto_validation::run),
+        Job::new("week-deadline", week_deadline::run),
+        Job::new("weekly-standings", weekly_standings::run),
+    ]
 }
 
 /// Un tour : chaque tâche tourne dans sa propre tâche tokio, donc une erreur ou une panique

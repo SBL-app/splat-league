@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update weeks set standings_posted_at = $2 where id = any($1) and standings_posted_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fea6fc7ba37b23b06e061555af8bbe58ed371ea599d06978ed1ede6200bba64e"
+}
