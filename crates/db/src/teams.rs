@@ -79,7 +79,7 @@ pub(crate) async fn is_captain(conn: &mut PgConnection, user_id: Uuid, season_te
 }
 
 /// Capitaine = entrée de roster active avec `is_captain`.
-pub(crate) async fn assert_captain(conn: &mut PgConnection, user_id: Uuid, season_team_id: Uuid) -> Result<()> {
+pub async fn assert_captain(conn: &mut PgConnection, user_id: Uuid, season_team_id: Uuid) -> Result<()> {
     if is_captain(conn, user_id, season_team_id).await? { Ok(()) } else { Err(Error::NotCaptain) }
 }
 

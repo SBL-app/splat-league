@@ -87,6 +87,19 @@ pub enum Error {
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]
     WeekLocked,
 
+    #[error("le match n'accepte plus de saisie de score")]
+    MatchNotPlayable,
+    #[error("semaine en pick/ban : les manches se saisissent pendant le pick/ban")]
+    PickbanMatch,
+    #[error("cartes de la semaine non configurées")]
+    WeekNotConfigured,
+    #[error("score invalide : {0}")]
+    InvalidScore(#[from] splat_core::score::ScoreError),
+    #[error("pas capitaine de l'équipe adverse")]
+    NotOpponentCaptain,
+    #[error("la raison est obligatoire")]
+    EmptyReason,
+
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),
     #[error("import : {0}")]
