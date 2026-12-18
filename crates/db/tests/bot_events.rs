@@ -34,14 +34,22 @@ async fn ordre_de_consommation_et_traites_exclus(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn cinq_echecs_abandonnent_l_evenement(db: PgPool) {
+async fn cinq_echecs_abandonnent_l_evenement_avec_delai_croissant(db: PgPool) {
     let s = Seed::new(db.clone()).await;
     let id = enqueue_bot_event(&mut db.acquire().await.unwrap(), s.org, "k", &json!({})).await.unwrap();
-    for i in 1..=MAX_ATTEMPTS {
-        assert_eq!(claim_bot_events(&db, 10, now()).await.unwrap().len(), 1, "tentative {i}");
-        mark_bot_event_failed(&db, id, "boum", now()).await.unwrap();
+    let t0 = now();
+    for i in 0..MAX_ATTEMPTS {
+        // Un échec reporte la reprise : rien avant 30 s × 2^i, relu juste après.
+        let wait = 30 * (1i64 << i);
+        let t = t0 + jiff::SignedDuration::from_hours(i as i64 * 10);
+        assert_eq!(claim_bot_events(&db, 10, t).await.unwrap().len(), 1, "tentative {i}");
+        mark_bot_event_failed(&db, id, "boum", t).await.unwrap();
+        if i + 1 < MAX_ATTEMPTS {
+            assert!(claim_bot_events(&db, 10, t + jiff::SignedDuration::from_secs(wait - 1)).await.unwrap().is_empty());
+            assert_eq!(claim_bot_events(&db, 10, t + jiff::SignedDuration::from_secs(wait + 1)).await.unwrap().len(), 1);
+        }
     }
-    assert!(claim_bot_events(&db, 10, now()).await.unwrap().is_empty());
+    assert!(claim_bot_events(&db, 10, t0 + jiff::SignedDuration::from_hours(1000)).await.unwrap().is_empty());
     let (attempts, err, failed): (i32, Option<String>, bool) =
         sqlx::query_as("select attempts, last_error, failed_at is not null from bot_events where id = $1")
             .bind(id)

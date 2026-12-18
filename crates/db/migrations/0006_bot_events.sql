@@ -7,6 +7,7 @@ CREATE TABLE "bot_events" (
 	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	"processed_at" timestamp with time zone,
 	"attempts" integer DEFAULT 0 NOT NULL,
+	"available_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	"last_error" text,
 	"failed_at" timestamp with time zone
 );

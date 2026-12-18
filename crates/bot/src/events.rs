@@ -33,7 +33,12 @@ pub async fn process_batch(db: &Db, handlers: &Registry, stop: &watch::Receiver<
             abandon_bot_event(db, id, NO_HANDLER, now).await?;
             continue;
         };
-        match handler(ev).await {
+        // Dans sa propre tâche : une panique devient un échec de l'événement, pas la mort de la boucle.
+        let outcome = match tokio::spawn(handler(ev)).await {
+            Ok(r) => r,
+            Err(e) => Err(anyhow::anyhow!("gestionnaire interrompu : {e}")),
+        };
+        match outcome {
             Ok(()) => mark_bot_event_done(db, id, now).await?,
             Err(e) => {
                 tracing::warn!("événement {id} en échec : {e:#}");
@@ -45,14 +50,45 @@ pub async fn process_batch(db: &Db, handlers: &Registry, stop: &watch::Receiver<
 }
 
 /// Boucle toutes les 5 s jusqu'à `stop`.
+/// Une seule instance consomme à la fois : verrou consultatif de session, tenu sur une connexion dédiée et reconfirmé
+/// à chaque tour (réentrant). Une autre instance (recouvrement de déploiement) attend et n'envoie rien en double ;
+/// si la connexion meurt, le verrou saute avec elle et le tour suivant le reprend ou cède la place.
 pub async fn run(db: Db, handlers: Registry, mut stop: watch::Receiver<bool>) {
+    let mut lock: Option<sqlx::pool::PoolConnection<sqlx::Postgres>> = None;
     while !*stop.borrow() {
-        if let Err(e) = process_batch(&db, &handlers, &stop).await {
-            tracing::error!("lecture de la file d'événements : {e}");
+        match hold_lock(&db, &mut lock).await {
+            Ok(true) => {
+                if let Err(e) = process_batch(&db, &handlers, &stop).await {
+                    tracing::error!("lecture de la file d'événements : {e}");
+                }
+            }
+            Ok(false) => tracing::info!("file d'événements consommée par une autre instance, attente"),
+            Err(e) => {
+                tracing::error!("verrou de la file d'événements : {e}");
+                lock = None;
+            }
         }
         tokio::select! {
             _ = tokio::time::sleep(POLL) => {}
             _ = stop.changed() => {}
         }
     }
+    if let Some(mut conn) = lock {
+        let _ = sqlx::query("select pg_advisory_unlock($1)").bind(LOCK_KEY).execute(&mut *conn).await;
+    }
+}
+
+const LOCK_KEY: i64 = 0x5350_4c41_5442_4531; // « SPLATBE1 »
+
+/// `true` si cette instance détient le verrou de consommation.
+pub async fn hold_lock(db: &Db, conn: &mut Option<sqlx::pool::PoolConnection<sqlx::Postgres>>) -> sqlx::Result<bool> {
+    if conn.is_none() {
+        *conn = Some(db.acquire().await?);
+    }
+    let c = conn.as_mut().expect("connexion dédiée");
+    let got: bool = sqlx::query_scalar("select pg_try_advisory_lock($1)").bind(LOCK_KEY).fetch_one(&mut **c).await?;
+    if !got {
+        *conn = None;
+    }
+    Ok(got)
 }
