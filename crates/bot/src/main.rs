@@ -27,8 +27,10 @@ async fn main() -> anyhow::Result<()> {
     let mut client = serenity::ClientBuilder::new(&env.token, serenity::GatewayIntents::GUILDS).framework(framework).await?;
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    // Aucun gestionnaire pour l'instant : chaque ticket consommateur enregistre le sien.
-    let events = tokio::spawn(splat_bot::events::run(db.clone(), Default::default(), stop_rx));
+    let mut handlers = splat_bot::events::Registry::new();
+    let discord = std::sync::Arc::new(splat_bot::divisions::SerenityChannels(client.http.clone()));
+    splat_bot::divisions::register(&mut handlers, db.clone(), discord);
+    let events = tokio::spawn(splat_bot::events::run(db.clone(), handlers, stop_rx));
 
     let shards = client.shard_manager.clone();
     tokio::spawn(async move {

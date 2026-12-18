@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
+pub mod divisions;
 pub mod events;
 
 pub struct Data {
