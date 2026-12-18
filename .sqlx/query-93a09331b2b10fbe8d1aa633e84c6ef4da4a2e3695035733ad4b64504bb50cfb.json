@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.rank from season_teams st join divisions d on d.id = st.division_id where st.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rank",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "93a09331b2b10fbe8d1aa633e84c6ef4da4a2e3695035733ad4b64504bb50cfb"
+}

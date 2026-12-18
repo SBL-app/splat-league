@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.team_a_id, m.team_b_id, m.status as \"status: MatchStatus\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_a_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_a_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_b_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_b_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status: MatchStatus",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "week_starts_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "week_ends_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "ends_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4ba16499313b3c6d9bac597ff50adf416546aac74de6b281bcda16d2126bddb7"
+}

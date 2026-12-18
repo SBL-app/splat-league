@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use splat_core::score::{Score, compute_score, forfeit_score};
+use splat_core::score::{ConcludedMatch, ConcludedStatus, Score, match_score};
 use splat_core::{Game, Mode, Side};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -29,12 +29,13 @@ pub async fn scores(conn: &mut PgConnection, ms: &[Match]) -> Result<HashMap<Uui
     let games = if ids.is_empty() { HashMap::new() } else { games_of(conn, &ids).await? };
     let mut out = HashMap::new();
     for m in done {
-        let score = if m.status == MatchStatus::Forfeit {
-            forfeit_score(m.forfeit_loser.as_deref().and_then(Side::parse).unwrap_or(Side::B))
-        } else {
-            compute_score(games.get(&m.id).map(Vec::as_slice).unwrap_or(&[]))
-                .map_err(|e| crate::Error::Import(format!("match {} validé avec un score invalide : {e}", m.id)))?
+        let concluded = ConcludedMatch {
+            status: if m.status == MatchStatus::Forfeit { ConcludedStatus::Forfeit } else { ConcludedStatus::Validated },
+            forfeit_loser: m.forfeit_loser.as_deref().and_then(Side::parse),
+            historical_score: m.historical_score_a.zip(m.historical_score_b),
         };
+        let score = match_score(&concluded, games.get(&m.id).map(Vec::as_slice).unwrap_or(&[]))
+            .map_err(|e| crate::Error::Import(format!("match {} terminé avec un score invalide : {e}", m.id)))?;
         out.insert(m.id, score);
     }
     Ok(out)
@@ -46,7 +47,7 @@ pub async fn division_matches(conn: &mut PgConnection, division_id: Uuid) -> Res
         Match,
         r#"select id, organization_id, division_id, week_id, team_a_id, team_b_id,
                   kind as "kind: _", status as "status: _", scheduled_at as "scheduled_at: _",
-                  forfeit_loser, playoff_round, playoff_position
+                  forfeit_loser, playoff_round, playoff_position, historical_score_a, historical_score_b
            from matches where division_id = $1
            order by playoff_round nulls first, playoff_position nulls first, created_at, id"#,
         division_id

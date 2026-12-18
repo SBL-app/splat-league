@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update roster_moves set status = $2, consumes_quota = $3, decided_by = $4, decided_at = $5 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "roster_move_status",
+            "kind": {
+              "Enum": [
+                "pending_player",
+                "pending_staff",
+                "approved",
+                "rejected"
+              ]
+            }
+          }
+        },
+        "Bool",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abcb65003873b95c7b9b220c9fa900051300f8e17a3d4b4735602e725d7c3daa"
+}
