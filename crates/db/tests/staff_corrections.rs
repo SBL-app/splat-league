@@ -3,9 +3,9 @@ mod common;
 
 use common::Seed;
 use splat_core::{Game, Mode, Side};
+use splat_db::Error;
 use splat_db::scores::{Outcome, staff_set_result};
 use splat_db::standings::division_standings;
-use splat_db::Error;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -29,10 +29,18 @@ async fn correction_d_un_match_historique(db: PgPool) {
     let now = "2027-01-06T21:00:00Z".parse().unwrap();
     for outcome in [games(Side::B), Outcome::Forfeit(Side::A)] {
         let m = s.played_match(div, week, a, b, "regular", "", None).await;
-        sqlx::query("update matches set historical_score_a = 4, historical_score_b = 1 where id = $1").bind(m).execute(&s.db).await.unwrap();
+        sqlx::query("update matches set historical_score_a = 4, historical_score_b = 1 where id = $1")
+            .bind(m)
+            .execute(&s.db)
+            .await
+            .unwrap();
         staff_set_result(&s.db, m, staff, outcome, None, now).await.unwrap();
         let hist: (Option<i32>, Option<i32>) =
-            sqlx::query_as("select historical_score_a, historical_score_b from matches where id = $1").bind(m).fetch_one(&s.db).await.unwrap();
+            sqlx::query_as("select historical_score_a, historical_score_b from matches where id = $1")
+                .bind(m)
+                .fetch_one(&s.db)
+                .await
+                .unwrap();
         assert_eq!(hist, (None, None));
         assert!(division_standings(&s.db, div).await.unwrap().is_some(), "classement calculable");
     }
@@ -71,8 +79,18 @@ async fn playoffs_vainqueur_fige_une_fois_le_tour_suivant_cree(db: PgPool) {
     let semi = s.played_match(div, week, a, b, "playoff", "AAAA", None).await;
     // Pas de tour suivant : le vainqueur peut changer.
     staff_set_result(&s.db, semi, staff, games(Side::B), None, now).await.unwrap();
-    let fin = s.played_match(div, week, a, b, "playoff", "", None).await;
-    sqlx::query("update matches set playoff_round = 2 where id = $1").bind(fin).execute(&s.db).await.unwrap();
+    sqlx::query(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status, playoff_round, playoff_position)
+         values ($1, $2, $3, $3, $4, $5, 'playoff', 'unscheduled', 2, 0)",
+    )
+    .bind(s.org)
+    .bind(div)
+    .bind(week)
+    .bind(a)
+    .bind(b)
+    .execute(&s.db)
+    .await
+    .unwrap();
     // Tour suivant créé : même vainqueur accepté, autre vainqueur ou forfait inverse refusé.
     staff_set_result(&s.db, semi, staff, games(Side::B), None, now).await.unwrap();
     for outcome in [games(Side::A), Outcome::Forfeit(Side::B)] {

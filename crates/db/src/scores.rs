@@ -232,7 +232,9 @@ async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &H
     .fetch_one(&mut *conn)
     .await?;
     if next > 0 && current_winner(conn, match_id, m).await? != Some(new_winner) {
-        return Err(Error::InvalidTransition("le tour suivant des playoffs existe déjà : le vainqueur ne peut plus changer".into()));
+        return Err(Error::InvalidTransition(
+            "le tour suivant des playoffs existe déjà : le vainqueur ne peut plus changer".into(),
+        ));
     }
     Ok(())
 }

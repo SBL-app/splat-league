@@ -359,10 +359,41 @@ async fn cloisonnement_par_organisation(db: PgPool) {
 async fn playoff_seed(c: &Ctx) -> (Uuid, Uuid, Uuid) {
     let s = c.seed(c.org, "").await;
     let (week, div): (Uuid, Uuid) = sqlx::query_as("select id, division_id from weeks limit 1").fetch_one(&c.db).await.unwrap();
-    sqlx::query("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, 2, '2027-01-11T00:00:00Z', '2027-01-17T23:59:59Z', 'playoff')")
-        .bind(c.org).bind(div).execute(&c.db).await.unwrap();
-    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 0 where id = $1").bind(s.validated).execute(&c.db).await.unwrap();
-    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 1 where id = $1").bind(s.decision).execute(&c.db).await.unwrap();
+    for (i, d) in [(2, "11"), (3, "18")] {
+        sqlx::query("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, $3, $4::timestamptz, $4::timestamptz + interval '6 days', 'playoff')")
+            .bind(c.org).bind(div).bind(i).bind(format!("2027-01-{d}T00:00:00Z")).execute(&c.db).await.unwrap();
+    }
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 0 where id = $1")
+        .bind(s.validated)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    // Autre paire d'équipes pour la deuxième demi-finale.
+    let season: Uuid =
+        sqlx::query_scalar("select season_id from divisions where id = $1").bind(div).fetch_one(&c.db).await.unwrap();
+    let mut other = vec![];
+    for n in ["Charlie", "Delta"] {
+        let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+            .bind(c.org)
+            .bind(n)
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+        other.push(sqlx::query_scalar::<_, Uuid>("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id")
+            .bind(c.org).bind(season).bind(t).bind(div).fetch_one(&c.db).await.unwrap());
+    }
+    sqlx::query("update matches set team_a_id = $2, team_b_id = $3 where id = $1")
+        .bind(s.decision)
+        .bind(other[0])
+        .bind(other[1])
+        .execute(&c.db)
+        .await
+        .unwrap();
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 1 where id = $1")
+        .bind(s.decision)
+        .execute(&c.db)
+        .await
+        .unwrap();
     let _ = week;
     (s.validated, s.decision, s.disputed)
 }
@@ -371,7 +402,9 @@ async fn playoff_seed(c: &Ctx) -> (Uuid, Uuid, Uuid) {
 async fn playoffs_le_tour_suivant_est_cree_apres_la_decision(db: PgPool) {
     let c = setup(db).await;
     let (_, decision, _) = playoff_seed(&c).await;
-    let n = || async { sqlx::query_scalar::<_, i64>("select count(*) from matches where kind = 'playoff'").fetch_one(&c.db).await.unwrap() };
+    let n = || async {
+        sqlx::query_scalar::<_, i64>("select count(*) from matches where kind = 'playoff'").fetch_one(&c.db).await.unwrap()
+    };
     assert_eq!(n().await, 2);
     assert_eq!(c.post(&format!("/admin/a-traiter/{decision}/forfait"), &c.staff, "loser=B").await.0, StatusCode::SEE_OTHER);
     assert_eq!(n().await, 3, "finale créée");
