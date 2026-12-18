@@ -3,7 +3,7 @@
 //! Ce tableau prime sur `SeasonStatus::label()` (« Brouillon », « Inscriptions »…), qui n'est pas utilisé par le site.
 //! « reporté » n'est pas un statut : les écrans l'affichent à part avec `status_badge(tone="warning")`.
 
-use splat_db::models::{MatchStatus, SeasonStatus};
+use splat_db::models::{MatchStatus, RosterMoveKind, RosterMoveStatus, SeasonStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -58,6 +58,23 @@ pub fn season_status_badge(status: SeasonStatus) -> Badge {
         SeasonStatus::Registration => badge("inscriptions ouvertes", Tone::Info),
         SeasonStatus::Running => Badge { pulse: true, ..badge("en cours", Tone::Success) },
         SeasonStatus::Finished => badge("terminée", Tone::Neutral),
+    }
+}
+
+pub fn move_status_badge(status: RosterMoveStatus) -> Badge {
+    match status {
+        RosterMoveStatus::PendingPlayer => badge("en attente du joueur", Tone::Warning),
+        RosterMoveStatus::PendingStaff => badge("en attente du staff", Tone::Warning),
+        RosterMoveStatus::Approved => badge("validé", Tone::Success),
+        RosterMoveStatus::Rejected => badge("refusé", Tone::Danger),
+    }
+}
+
+pub fn move_kind_label(kind: RosterMoveKind) -> &'static str {
+    match kind {
+        RosterMoveKind::Add => "Ajout",
+        RosterMoveKind::Transfer => "Transfert",
+        RosterMoveKind::Leave => "Départ",
     }
 }
 
