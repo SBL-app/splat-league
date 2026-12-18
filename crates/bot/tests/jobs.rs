@@ -69,3 +69,13 @@ async fn validation_automatique_a_24_h_et_idempotente(db: PgPool) {
     assert!(run_tick(&jobs, &ctx(&db, "2027-01-07T21:01:00Z")).await.is_empty());
     assert_eq!(status(&db, id).await, "validated");
 }
+
+/// Contrat dont dépend `main` : la boucle s'arrête dès que le signal d'arrêt est émis
+/// (émis aussi quand `client.start()` revient sans signal OS).
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn run_s_arrete_sur_signal_d_arret(db: PgPool) {
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(splat_bot::jobs::run(db, None, vec![], rx));
+    tx.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task).await.expect("la boucle doit s'arrêter").unwrap();
+}

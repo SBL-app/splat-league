@@ -37,18 +37,22 @@ async fn main() -> anyhow::Result<()> {
     let mut client = serenity::ClientBuilder::new(&env.token, serenity::GatewayIntents::GUILDS).framework(framework).await?;
 
     let shards = client.shard_manager.clone();
+    let signal_stop = stop_tx.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
         tracing::info!("Signal reçu, arrêt.");
-        let _ = stop_tx.send(true);
+        let _ = signal_stop.send(true);
         shards.shutdown_all().await;
     });
-    client.start().await?;
+    // Arrêt des jobs dès que le client revient (signal, Ok ou Err), puis on attend la tâche.
+    let started = client.start().await;
+    let _ = stop_tx.send(true);
     let jobs = jobs_handle.lock().unwrap().take();
     if let Some(jobs) = jobs {
         jobs.await?;
     }
     db.close().await;
+    started?;
     Ok(())
 }
 
