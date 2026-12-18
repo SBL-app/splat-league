@@ -107,6 +107,7 @@ pub fn router(state: AppState) -> Router {
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
         .route("/fonts/outfit/{file}", get(font))
         .route("/img/{file}", get(image))
+        .route("/img/stages/{file}", get(stage_image))
         .route("/favicon.ico", get(|| async { static_file("image/x-icon", include_bytes!("../assets/favicon.ico")) }))
         .route("/theme", post(theme::set_theme))
         .fallback(|| async { AppError::status(StatusCode::NOT_FOUND, "Page introuvable") })
@@ -132,6 +133,32 @@ async fn image(axum::extract::Path(file): axum::extract::Path<String>) -> Respon
         _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
     };
     static_file("image/png", bytes)
+}
+
+/// Images des cartes (`STAGES`), embarquées ; un test vérifie que chaque carte a la sienne.
+macro_rules! stage_png {
+    ($id:expr, $($known:literal),+ $(,)?) => {
+        match $id {
+            $($known => Some(include_bytes!(concat!("../assets/img/stages/", $known, ".png")).as_slice()),)+
+            _ => None,
+        }
+    };
+}
+
+async fn stage_image(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let id = file.strip_suffix(".png").filter(|id| splat_core::splatoon::is_stage_id(id));
+    #[rustfmt::skip]
+    let bytes = id.and_then(|id| stage_png!(id,
+        "urchin-underpass", "hammerhead-bridge", "scorch-gorge", "eeltail-alley", "undertow-spillway",
+        "mincemeat-metalworks", "hagglefish-market", "sturgeon-shipyard", "mahi-mahi-resort", "inkblot-art-academy",
+        "museum-d-alfonsino", "flounder-heights", "brinewater-springs", "manta-maria", "humpback-pump-track",
+        "barnacle-and-dime", "crableg-capital", "shipshape-cargo-co", "robo-rom-en", "bluefin-depot",
+        "marlin-airport", "lemuria-hub", "wahoo-world", "umami-ruins", "makomart",
+    ));
+    match bytes {
+        Some(b) => ([("content-type", "image/png"), ("cache-control", "public, max-age=31536000, immutable")], b).into_response(),
+        None => AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
+    }
 }
 
 fn static_file(content_type: &'static str, bytes: &'static [u8]) -> Response {

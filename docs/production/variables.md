@@ -25,7 +25,8 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `DISCORD_GUILD_ID` | web, `register-commands` | non | Discord | oui | serveur Discord de la ligue ; le bot en marche ne la lit pas ; `register-commands` ne l'exige pas avec `--clear-global` |
 | `APP_ENV` | web | non | fixée à `production` | non | déjà positionnée par l'image `web` ; active le mode production (cookies `Secure`) |
 | `PORT` | web | non | — | non | défaut `3000` ; ne pas changer (Caddy cible `web:3000`) |
-| `SITE_DOMAIN` | caddy | non | — | oui | |
+| `SITE_DOMAIN` | caddy, bot | non | — | oui | sert aussi à composer `SITE_URL` |
+| `SITE_URL` | bot | non | dérivée | non | composée dans `docker-compose.prod.yml` (`https://${SITE_DOMAIN}`) : liens des réponses du bot |
 | `LEGACY_API_DOMAIN` | caddy | non | — | oui | redirigé vers le site |
 | `MONITORING_DOMAIN` | caddy | non | reprise | oui | |
 | `ACME_EMAIL` | caddy | non | — | oui | |
