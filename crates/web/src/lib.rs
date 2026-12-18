@@ -5,6 +5,7 @@ extern crate self as splat_web;
 pub mod admin;
 mod admin_queue;
 pub mod auth;
+mod closing;
 pub mod config;
 mod legacy;
 mod match_slots;
@@ -81,6 +82,9 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons/{season_id}/semaines", get(admin::semaines))
         .route("/admin/saisons/{season_id}/semaines/{index}", get(admin::semaine).post(admin::semaine_post))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
+        .route("/admin/saisons/{season_id}/cloture", get(closing::show))
+        .route("/admin/saisons/{season_id}/cloture/departage", post(closing::tiebreak_post))
+        .route("/admin/saisons/{season_id}/cloture/clore", post(closing::finish_post))
         .route("/admin/saisons/{season_id}/divisions", post(admin::division_create))
         .route("/admin/saisons/{season_id}/divisions/{division_id}/{action}", post(admin::division_action))
         .merge(legacy::routes())

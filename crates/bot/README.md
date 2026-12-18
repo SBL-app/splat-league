@@ -46,9 +46,10 @@ gestionnaire relit l'état en base : le payload ne porte que des identifiants.
 | `dispute.opened` `{match_id, dispute_id}` | contestation | Salon staff, avec le motif |
 | `match.staff_decision` `{match_id, reason}` | échéance de semaine | Salon staff, avec la raison |
 | `move.approved` `{move_id}` | transfert validé | Fil du match le plus récent de l'équipe quittée, sinon message privé à ses capitaines |
+| `season.tie_detected` `{season_id, division_id, team_ids}` | rapport de clôture (`season_closing_report`), une fois par groupe à égalité | Salon staff, lien vers `/admin/saisons/{season_id}/cloture` (aucune permission supplémentaire) |
 
 Salon staff : `notify_staff(env, organization_id, division_id, texte)` mentionne les référents de la division
-(`division_staff`), à défaut le rôle `organizations.staff_role_id`, et ajoute le lien `/admin/a-traiter?division=…`.
+(`division_staff`), à défaut le rôle `organizations.staff_role_id`, et ajoute le lien `/admin/a-traiter?division=…` (`notify_staff_at` : autre lien).
 Sans `staff_channel_id` (ou sans `#résultats` pour une annonce), l'événement échoue avec un message explicite
 (`last_error`) et est rejoué selon le délai habituel. Un message privé refusé (MP fermés) est journalisé sans échec.
 

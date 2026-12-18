@@ -44,6 +44,18 @@ fn versus(n: &MatchNotice) -> String {
 /// Message dans le salon staff : mention des référents de la division, à défaut du rôle staff, avec le lien vers la file.
 /// Sans `staff_channel_id`, erreur claire (l'événement échoue et reste visible au diagnostic).
 pub async fn notify_staff<M: Messenger>(env: &Env<M>, org: Uuid, division: Option<Uuid>, text: &str) -> anyhow::Result<()> {
+    let path = division.map_or("/admin/a-traiter".into(), |d| format!("/admin/a-traiter?division={d}"));
+    notify_staff_at(env, org, division, text, &path).await
+}
+
+/// Comme [`notify_staff`], avec un autre lien que la file « À traiter ».
+pub async fn notify_staff_at<M: Messenger>(
+    env: &Env<M>,
+    org: Uuid,
+    division: Option<Uuid>,
+    text: &str,
+    path: &str,
+) -> anyhow::Result<()> {
     let target = notices::staff_target(&env.db, org, division).await?;
     let Some(channel) = target.channel_id else {
         bail!("salon staff non configuré (organisation > salon staff) : notification impossible");
@@ -55,7 +67,7 @@ pub async fn notify_staff<M: Messenger>(env: &Env<M>, org: Uuid, division: Optio
     let mentions: Vec<String> =
         users.iter().filter_map(|u| user_mention(u)).chain(roles.iter().filter_map(|r| role_mention(r))).collect();
     let mut content = format!("{} {text}", mentions.join(" "));
-    if let Some(url) = env.link(&division.map_or("/admin/a-traiter".into(), |d| format!("/admin/a-traiter?division={d}"))) {
+    if let Some(url) = env.link(path) {
         content += &format!("\nÀ traiter : {url}");
     }
     let msg = Message { users, roles, ..Message::new(content.trim_start()) };
@@ -157,6 +169,25 @@ pub async fn handle_move_approved<M: Messenger>(env: &Env<M>, ev: &BotEventRow) 
     Ok(())
 }
 
+/// `season.tie_detected` : égalité persistante à la clôture, lien vers l'écran de clôture de la saison.
+pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let division = payload_id(ev, "division_id")?;
+    let ids: Vec<Uuid> = ev
+        .payload
+        .get("team_ids")
+        .and_then(|v| v.as_array())
+        .context("payload sans team_ids")?
+        .iter()
+        .filter_map(|v| v.as_str()?.parse().ok())
+        .collect();
+    let Some(st) = splat_db::standings::division_standings(&env.db, division).await? else { return Ok(()) };
+    let teams: Vec<String> =
+        st.rows.iter().filter(|l| ids.contains(&l.row.team_id)).map(|l| format!("**{}**", neutralize(&l.team_name))).collect();
+    let text = format!("Égalité persistante en **{}** : {}. Départage à créer.", neutralize(&st.division.name), teams.join(", "));
+    let path = format!("/admin/saisons/{}/cloture", st.division.season_id);
+    notify_staff_at(env, ev.organization_id, Some(division), &text, &path).await
+}
+
 macro_rules! register_all {
     ($registry:expr, $env:expr, $( $kind:literal => $handler:path ),+ $(,)?) => {$(
         let env = $env.clone();
@@ -170,7 +201,7 @@ macro_rules! register_all {
     )+};
 }
 
-/// Enregistre les six gestionnaires dans le registre de la file d'événements.
+/// Enregistre les sept gestionnaires dans le registre de la file d'événements.
 pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
     register_all!(registry, env,
         "match.result_final" => handle_result_final,
@@ -179,5 +210,6 @@ pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>
         "dispute.opened" => handle_dispute_opened,
         "match.staff_decision" => handle_staff_decision,
         "move.approved" => handle_move_approved,
+        "season.tie_detected" => handle_tie_detected,
     );
 }

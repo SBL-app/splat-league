@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod bot_events;
+pub mod closing;
 pub mod crypto;
 mod error;
 pub mod import;

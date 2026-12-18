@@ -21,7 +21,7 @@ use crate::pages::{Viewer, viewer_of};
 use crate::{AppError, AppState, render};
 
 /// Erreur métier du service → message affichable ; introuvable → 404 ; erreur SQL → 500.
-fn svc<T>(r: splat_db::Result<T>) -> Result<Result<T, String>, AppError> {
+pub(crate) fn svc<T>(r: splat_db::Result<T>) -> Result<Result<T, String>, AppError> {
     match r {
         Ok(v) => Ok(Ok(v)),
         Err(Error::Sqlx(e)) => Err(e.into()),
@@ -32,7 +32,7 @@ fn svc<T>(r: splat_db::Result<T>) -> Result<Result<T, String>, AppError> {
     }
 }
 
-fn uuid(raw: &str) -> Result<Uuid, AppError> {
+pub(crate) fn uuid(raw: &str) -> Result<Uuid, AppError> {
     raw.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn parent(uri: &Uri, n: usize) -> Uri {
     path.join("/").parse().expect("chemin valide")
 }
 
-fn page(status: StatusCode, t: &impl Template) -> Response {
+pub(crate) fn page(status: StatusCode, t: &impl Template) -> Response {
     (status, render(t)).into_response()
 }
 

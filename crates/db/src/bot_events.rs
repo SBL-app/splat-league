@@ -17,6 +17,7 @@ pub const KINDS: &[&str] = &[
     "dispute.opened",
     "match.staff_decision",
     "move.approved",
+    "season.tie_detected",
 ];
 
 /// Tentatives avant abandon (`failed_at`).
