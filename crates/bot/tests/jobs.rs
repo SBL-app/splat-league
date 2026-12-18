@@ -92,6 +92,12 @@ async fn match_in_week(db: &PgPool, season_status: &str, status: &str, week_ends
     let mut tx = db.begin().await.unwrap();
     sqlx::query("set local session_replication_role = replica").execute(&mut *tx).await.unwrap();
     let (org, season, division, week) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    // Vraie organisation : les services enfilent des événements du bot, qui référencent `organizations`.
+    sqlx::query("insert into organizations (id, discord_guild_id, name) values ($1, $1::text, 'O')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query(
         "insert into seasons (id, organization_id, league_id, name, status, first_monday)
          values ($1, $2, gen_random_uuid(), 'S', $3::season_status, '2027-01-04')",
