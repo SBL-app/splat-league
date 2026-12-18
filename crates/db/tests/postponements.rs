@@ -231,3 +231,50 @@ async fn echeance_planifie_rattrapage_playoff(db: PgPool) {
     // statut terminal : sans effet
     assert_eq!(apply_deadline(&w.s.db, m3, now).await.unwrap(), None);
 }
+
+#[sqlx::test]
+async fn demandes_restantes_rejetees_au_deplacement(db: PgPool) {
+    let w = world(db).await;
+    let now = at(NOW);
+    // deux demandes sur le même match ; le staff en approuve une
+    let pa = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
+    let pb = request_postponement(&w.s.db, w.m, w.cap_b, now).await.unwrap();
+    respond_to_postponement(&w.s.db, pa, w.cap_b, true).await.unwrap();
+    respond_to_postponement(&w.s.db, pb, w.cap_a, true).await.unwrap();
+    decide_postponement(&w.s.db, pa, Uuid::new_v4(), true, now).await.unwrap();
+    assert_eq!(team_postpone_ctx(&w.s.db, w.b).await.unwrap().pending, 0);
+    assert_eq!(team_postpone_ctx(&w.s.db, w.b).await.unwrap().used, 0);
+    assert!(matches!(decide_postponement(&w.s.db, pb, Uuid::new_v4(), true, now).await, Err(Error::PostponementWrongState)));
+}
+
+#[sqlx::test]
+async fn demande_obsolete_rejetee_a_la_validation(db: PgPool) {
+    let w = world(db).await;
+    let now = at(NOW);
+    let p = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
+    respond_to_postponement(&w.s.db, p, w.cap_b, true).await.unwrap();
+    sqlx::query("update matches set week_id = $2 where id = $1").bind(w.m).bind(w.catchup).execute(&w.s.db).await.unwrap();
+    decide_postponement(&w.s.db, p, Uuid::new_v4(), true, now).await.unwrap();
+    let ps = postponements_of_match(&w.s.db, w.m).await.unwrap();
+    assert_eq!(ps[0].status, PostponementStatus::Rejected);
+    assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().pending, 0);
+}
+
+#[sqlx::test]
+async fn demandes_simultanees_une_seule_en_attente(db: PgPool) {
+    let w = world(db).await;
+    let m2 = insert_match(&w.s, w.division, w.week, w.a, w.b, "regular").await;
+    let now = at(NOW);
+    let (r1, r2) =
+        tokio::join!(request_postponement(&w.s.db, w.m, w.cap_a, now), request_postponement(&w.s.db, m2, w.cap_a, now));
+    assert_eq!([r1.is_ok(), r2.is_ok()].iter().filter(|b| **b).count(), 1);
+    assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().pending, 1);
+}
+
+#[sqlx::test]
+async fn echeance_pas_avant_la_derniere_milliseconde(db: PgPool) {
+    let w = world(db).await;
+    let ends = at("2027-01-10T23:59:59Z");
+    assert_eq!(apply_deadline(&w.s.db, w.m, ends).await.unwrap(), None);
+    assert!(apply_deadline(&w.s.db, w.m, ends + std::time::Duration::from_millis(1)).await.unwrap().is_some());
+}

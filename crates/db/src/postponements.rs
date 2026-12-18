@@ -1,4 +1,6 @@
 //! Reports : demande, accord adverse, validation staff, traitement à l'échéance (SPEC §8).
+//!
+//! Contrat : le rôle staff de `staff_user_id` est contrôlé par l'appelant (comme `admin.rs`), pas ici.
 
 use jiff::Timestamp;
 use splat_core::Side;
@@ -35,6 +37,15 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow>
     .ok_or(Error::MatchNotFound)
 }
 
+/// Verrouille les équipes (ids triés, pas d'interblocage) : le quota est propre à l'équipe, pas au match.
+async fn lock_teams(conn: &mut PgConnection, mut ids: Vec<Uuid>) -> Result<()> {
+    ids.sort();
+    for id in ids {
+        sqlx::query_scalar!("select id from season_teams where id = $1 for update", id).fetch_optional(&mut *conn).await?;
+    }
+    Ok(())
+}
+
 async fn ctx(conn: &mut PgConnection, season_team_id: Uuid) -> Result<TeamPostponeCtx> {
     let r = sqlx::query!(
         r#"select count(*) as "used!",
@@ -64,6 +75,7 @@ pub async fn request_postponement(db: &Db, match_id: Uuid, by_user_id: Uuid, _no
         return Err(Error::AlreadyInCatchup);
     }
     let team = if side == Side::A { m.team_a_id } else { m.team_b_id };
+    lock_teams(&mut tx, vec![team]).await?;
     if !can_request_postpone(ctx(&mut tx, team).await?, m.kind.to_core()) {
         return Err(Error::PostponeQuota);
     }
@@ -132,15 +144,15 @@ pub async fn decide_postponement(
     if p.status != PostponementStatus::PendingStaff {
         return Err(Error::PostponementWrongState);
     }
+    let mut approve = approve;
     if approve {
         let m = lock_match(&mut tx, p.match_id).await?;
-        if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
-            return Err(Error::MatchNotPostponable);
+        // Match déjà déplacé ou terminé entre-temps : la demande devient sans objet, on la rejette.
+        if matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) && m.week_kind != WeekKind::Catchup {
+            move_to_catchup(&mut tx, p.match_id, m.division_id).await?;
+        } else {
+            approve = false;
         }
-        if m.week_kind == WeekKind::Catchup {
-            return Err(Error::AlreadyInCatchup);
-        }
-        move_to_catchup(&mut tx, p.match_id, m.division_id).await?;
     }
     set_status(&mut tx, postponement_id, if approve { PostponementStatus::Approved } else { PostponementStatus::Rejected })
         .await?;
@@ -161,22 +173,30 @@ async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: U
         .execute(&mut *conn)
         .await?;
     sqlx::query!("update slot_proposals set status = 'withdrawn' where match_id = $1 and status = 'open'", match_id)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
+    // Les autres demandes en attente sur ce match n'ont plus d'objet (sinon elles bloquent le quota).
+    sqlx::query!(
+        "update postponements set status = 'rejected' where match_id = $1 and status in ('pending_team', 'pending_staff')",
+        match_id
+    )
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
 /// Traite un match à l'échéance de sa semaine. `None` : rien à faire (statut terminal, ou semaine actuelle pas
-/// encore échue à `now` : garde d'idempotence, un match reporté change de semaine). L'appelant (#93) décide
+/// encore échue : `now` <= `ends_at`, borne inclusive : garde d'idempotence, un match reporté change de semaine). L'appelant (#93) décide
 /// du moment.
 pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<Option<DeadlineOutcome>> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress)
-        || now < m.week_ends_at.to_jiff()
+        || now <= m.week_ends_at.to_jiff()
     {
         return Ok(None);
     }
+    lock_teams(&mut tx, vec![m.team_a_id, m.team_b_id]).await?;
     let outcome = resolve_deadline(DeadlineInput {
         kind: m.kind.to_core(),
         scheduled: m.status != MatchStatus::Unscheduled,
