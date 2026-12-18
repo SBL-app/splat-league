@@ -1,0 +1,221 @@
+//! Boutons et modales (composants Discord) : routage par `custom_id`, gestionnaires testables hors Discord.
+//!
+//! `custom_id` = `v1:<domaine>:<action>:<uuid>` (100 caractères au plus, limite Discord). Le préfixe de version change
+//! si le format change : un bouton d'un ancien message reçoit alors « bouton obsolète » au lieu d'une action au hasard.
+
+use std::collections::HashMap;
+
+use jiff::Timestamp;
+use poise::serenity_prelude as serenity;
+use splat_db::Db;
+use uuid::Uuid;
+
+use crate::messages::{SerenityMessenger, ThreadMessenger};
+use crate::{FAILURE, slots};
+
+pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
+
+/// Une action par `custom_id` : ajouter une variante ici, sa clé dans `key_and_id` et `parse`, sa branche dans
+/// [`handle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Bouton « Proposer un créneau » du premier message (uuid du match) : ouvre la modale.
+    ProposeSlot(Uuid),
+    /// Modale de proposition validée (uuid du match).
+    SlotModal(Uuid),
+    AcceptSlot(Uuid),
+    WithdrawSlot(Uuid),
+}
+
+impl Action {
+    fn key_and_id(self) -> (&'static str, Uuid) {
+        match self {
+            Action::ProposeSlot(id) => ("slot:propose", id),
+            Action::SlotModal(id) => ("slot:modal", id),
+            Action::AcceptSlot(id) => ("slot:accept", id),
+            Action::WithdrawSlot(id) => ("slot:withdraw", id),
+        }
+    }
+
+    pub fn custom_id(self) -> String {
+        let (key, id) = self.key_and_id();
+        format!("v1:{key}:{id}")
+    }
+
+    pub fn parse(custom_id: &str) -> Option<Action> {
+        let (key, id) = custom_id.strip_prefix("v1:")?.rsplit_once(':')?;
+        let id = id.parse().ok()?;
+        Some(match key {
+            "slot:propose" => Action::ProposeSlot(id),
+            "slot:modal" => Action::SlotModal(id),
+            "slot:accept" => Action::AcceptSlot(id),
+            "slot:withdraw" => Action::WithdrawSlot(id),
+            _ => return None,
+        })
+    }
+
+    /// Une modale doit être la première réponse : pas d'accusé de réception avant le gestionnaire.
+    fn opens_modal(self) -> bool {
+        matches!(self, Action::ProposeSlot(_))
+    }
+}
+
+/// Ce que Discord transmet d'une interaction, réduit à ce dont les gestionnaires ont besoin.
+#[derive(Debug, Clone)]
+pub struct Input {
+    pub action: Action,
+    pub discord_id: String,
+    pub discord_username: String,
+    /// Champs d'une modale, par `custom_id` ; vide pour un bouton.
+    pub fields: HashMap<String, String>,
+    pub now: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Modal(Modal),
+    /// Réponse visible du seul auteur (erreur, refus).
+    Ephemeral(String),
+    /// Rien à dire : l'effet est visible dans le fil.
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Modal {
+    pub custom_id: String,
+    pub title: &'static str,
+    pub fields: Vec<ModalField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModalField {
+    pub custom_id: &'static str,
+    pub label: &'static str,
+    pub placeholder: &'static str,
+}
+
+/// Gestionnaire d'une interaction ; les messages du fil passent par `gw`.
+pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyhow::Result<Reply> {
+    let user = splat_db::standings::upsert_discord_user(db, &input.discord_id, &input.discord_username).await?;
+    match input.action {
+        Action::ProposeSlot(m) => slots::propose_button(db, user, m).await,
+        Action::SlotModal(m) => slots::propose_submit(db, gw, user, m, &input.fields, input.now).await,
+        Action::AcceptSlot(s) => slots::accept(db, gw, user, s, input.now).await,
+        Action::WithdrawSlot(s) => slots::withdraw(db, gw, user, s).await,
+    }
+}
+
+/// Erreur métier en phrase : « Pas capitaine de l'équipe. »
+pub fn sentence(e: &splat_db::Error) -> String {
+    let text = e.to_string();
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| format!("{}{}.", c.to_uppercase(), chars.as_str()))
+}
+
+enum Source<'a> {
+    Component(&'a serenity::ComponentInteraction),
+    Modal(&'a serenity::ModalInteraction),
+}
+
+impl Source<'_> {
+    async fn respond(&self, http: &serenity::Http, r: serenity::CreateInteractionResponse) -> serenity::Result<()> {
+        match self {
+            Source::Component(c) => c.create_response(http, r).await,
+            Source::Modal(m) => m.create_response(http, r).await,
+        }
+    }
+    async fn followup(&self, http: &serenity::Http, f: serenity::CreateInteractionResponseFollowup) -> serenity::Result<()> {
+        match self {
+            Source::Component(c) => c.create_followup(http, f).await.map(drop),
+            Source::Modal(m) => m.create_followup(http, f).await.map(drop),
+        }
+    }
+}
+
+fn modal_fields(m: &serenity::ModalInteraction) -> HashMap<String, String> {
+    m.data
+        .components
+        .iter()
+        .flat_map(|row| &row.components)
+        .filter_map(|c| match c {
+            serenity::ActionRowComponent::InputText(t) => Some((t.custom_id.clone(), t.value.clone().unwrap_or_default())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ephemeral(text: &str) -> serenity::CreateInteractionResponse {
+    serenity::CreateInteractionResponse::Message(serenity::CreateInteractionResponseMessage::new().content(text).ephemeral(true))
+}
+
+/// Câblage serenity : boutons et modales. Les commandes slash restent à poise.
+pub async fn on_interaction(ctx: &serenity::Context, db: &Db, interaction: &serenity::Interaction) -> anyhow::Result<()> {
+    let (source, custom_id, user, fields) = match interaction {
+        serenity::Interaction::Component(c) => (Source::Component(c), &c.data.custom_id, &c.user, HashMap::new()),
+        serenity::Interaction::Modal(m) => (Source::Modal(m), &m.data.custom_id, &m.user, modal_fields(m)),
+        _ => return Ok(()),
+    };
+    let http = &ctx.http;
+    let Some(action) = Action::parse(custom_id) else {
+        source.respond(http, ephemeral(OBSOLETE)).await?;
+        return Ok(());
+    };
+    // Discord exige une réponse sous 3 s : accusé de réception d'abord, sauf pour ouvrir une modale.
+    let deferred = !action.opens_modal();
+    if deferred {
+        source.respond(http, serenity::CreateInteractionResponse::Acknowledge).await?;
+    }
+    let input =
+        Input { action, discord_id: user.id.to_string(), discord_username: user.name.clone(), fields, now: Timestamp::now() };
+    let reply = handle(db, &SerenityMessenger(http.clone()), &input).await.unwrap_or_else(|e| {
+        tracing::error!("interaction {custom_id} : {e:#}");
+        Reply::Ephemeral(FAILURE.into())
+    });
+    match reply {
+        Reply::Modal(m) => {
+            let rows = m
+                .fields
+                .iter()
+                .map(|f| {
+                    serenity::CreateActionRow::InputText(
+                        serenity::CreateInputText::new(serenity::InputTextStyle::Short, f.label, f.custom_id)
+                            .placeholder(f.placeholder),
+                    )
+                })
+                .collect();
+            let modal = serenity::CreateModal::new(m.custom_id, m.title).components(rows);
+            source.respond(http, serenity::CreateInteractionResponse::Modal(modal)).await?;
+        }
+        Reply::Ephemeral(text) if deferred => {
+            source.followup(http, serenity::CreateInteractionResponseFollowup::new().content(text).ephemeral(true)).await?;
+        }
+        Reply::Ephemeral(text) => source.respond(http, ephemeral(&text)).await?,
+        Reply::Done if deferred => {}
+        Reply::Done => source.respond(http, serenity::CreateInteractionResponse::Acknowledge).await?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_id_aller_retour_et_borne() {
+        let id = Uuid::new_v4();
+        for a in [Action::ProposeSlot(id), Action::SlotModal(id), Action::AcceptSlot(id), Action::WithdrawSlot(id)] {
+            let s = a.custom_id();
+            assert!(s.len() <= 100, "{s}");
+            assert_eq!(Action::parse(&s), Some(a));
+        }
+        assert_eq!(Action::AcceptSlot(id).custom_id(), format!("v1:slot:accept:{id}"));
+        assert_eq!(Action::parse(&format!("v2:slot:accept:{id}")), None);
+        assert_eq!(Action::parse(&format!("v1:slot:inconnu:{id}")), None);
+        assert_eq!(Action::parse("v1:slot:accept:pas-un-uuid"), None);
+    }
+
+    #[test]
+    fn erreur_en_phrase() {
+        assert_eq!(sentence(&splat_db::Error::NotCaptain), "Pas capitaine de l'équipe.");
+    }
+}

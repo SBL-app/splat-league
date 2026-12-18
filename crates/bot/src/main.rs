@@ -19,7 +19,7 @@ async fn main() -> anyhow::Result<()> {
         .options(poise::FrameworkOptions {
             commands: commands(),
             on_error: |err| Box::pin(on_error(err)),
-            event_handler: |framework, event| Box::pin(unknown_command(framework, event)),
+            event_handler: |framework, event| Box::pin(on_event(framework, event)),
             ..Default::default()
         })
         .setup(|ctx, ready, _| {
@@ -79,15 +79,17 @@ async fn on_error(err: poise::FrameworkError<'_, Data, Error>) {
     }
 }
 
-/// Commande enregistrée côté Discord mais inconnue de ce binaire (liste obsolète).
-async fn unknown_command(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) -> Result<(), Error> {
-    if let serenity::FullEvent::InteractionCreate { interaction: serenity::Interaction::Command(cmd) } = event
-        && !framework.options.commands.iter().any(|c| c.name == cmd.data.name)
-    {
-        let msg = serenity::CreateInteractionResponseMessage::new().content(UNKNOWN_COMMAND).ephemeral(true);
-        cmd.create_response(framework.serenity_context, serenity::CreateInteractionResponse::Message(msg)).await?;
+/// Boutons et modales (`interactions`) ; commande enregistrée côté Discord mais inconnue de ce binaire (liste obsolète).
+async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) -> Result<(), Error> {
+    let serenity::FullEvent::InteractionCreate { interaction } = event else { return Ok(()) };
+    if let serenity::Interaction::Command(cmd) = interaction {
+        if !framework.options.commands.iter().any(|c| c.name == cmd.data.name) {
+            let msg = serenity::CreateInteractionResponseMessage::new().content(UNKNOWN_COMMAND).ephemeral(true);
+            cmd.create_response(framework.serenity_context, serenity::CreateInteractionResponse::Message(msg)).await?;
+        }
+        return Ok(());
     }
-    Ok(())
+    splat_bot::interactions::on_interaction(framework.serenity_context, &framework.user_data.db, interaction).await
 }
 
 async fn shutdown_signal() {

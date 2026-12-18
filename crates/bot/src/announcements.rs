@@ -28,7 +28,7 @@ impl<M> Env<M> {
     }
 }
 
-fn payload_id(ev: &BotEventRow, key: &str) -> anyhow::Result<Uuid> {
+pub(crate) fn payload_id(ev: &BotEventRow, key: &str) -> anyhow::Result<Uuid> {
     let v = ev.payload.get(key).and_then(|v| v.as_str()).with_context(|| format!("payload sans {key}"))?;
     Ok(v.parse()?)
 }
@@ -205,6 +205,7 @@ macro_rules! register_all {
         );
     )+};
 }
+pub(crate) use register_all;
 
 /// Enregistre les sept gestionnaires dans le registre de la file d'événements.
 pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {

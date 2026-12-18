@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select match_id from slot_proposals where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "match_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4b6a57b41f9b602fcb3f75ee0c90cff590eb8eeb57b477867bcb6563251d9585"
+}

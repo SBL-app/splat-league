@@ -11,6 +11,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_core::Side;
+use splat_db::bot_events::Origin;
 use splat_db::public::MatchPage;
 use splat_db::slots::{SlotView, accept_slot, match_slots, propose_slot, staff_set_schedule, withdraw_slot};
 use splat_db::teams::captain_side;
@@ -177,7 +178,7 @@ pub async fn propose(
     let Some(t) = local_to_timestamp(&f.starts_at, &timezone(&state).await?) else {
         return flash(&state, &jar, id, "Date et heure invalides.".into(), f.starts_at).await;
     };
-    let r = propose_slot(&state.db, id, user.id, t, Timestamp::now()).await.map(drop);
+    let r = propose_slot(&state.db, id, user.id, t, Timestamp::now(), Origin::Site).await.map(drop);
     finish(&state, &jar, id, f.starts_at, r).await
 }
 
@@ -190,7 +191,7 @@ pub async fn accept(
 ) -> Result<Response, AppError> {
     let user = require_user(&state, &jar, &uri).await?;
     let (id, slot) = (parse_id(&id, "Match")?, parse_id(&slot, "Créneau")?);
-    let r = accept_slot(&state.db, slot, user.id, Timestamp::now()).await;
+    let r = accept_slot(&state.db, slot, user.id, Timestamp::now(), Origin::Site).await;
     finish(&state, &jar, id, String::new(), r).await
 }
 

@@ -18,7 +18,27 @@ pub const KINDS: &[&str] = &[
     "match.staff_decision",
     "move.approved",
     "season.tie_detected",
+    "slot.proposed",
+    "slot.accepted",
+    "match.scheduled_by_staff",
 ];
+
+/// D'où vient une action de capitaine : le bot a déjà écrit dans le fil, le gestionnaire de l'événement ne le refait pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Bot,
+    Site,
+}
+
+impl Origin {
+    /// Valeur du champ `origin` des charges utiles.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Bot => "bot",
+            Origin::Site => "site",
+        }
+    }
+}
 
 /// Tentatives avant abandon (`failed_at`).
 pub const MAX_ATTEMPTS: i32 = 5;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select sp.id, sp.match_id, sp.proposed_by, u.discord_username as proposer_name,\n                  t.id as \"team_id?\", t.name as \"team_name?\",\n                  sp.starts_at as \"starts_at: Ts\", sp.status as \"status: SlotStatus\", sp.created_at as \"created_at: Ts\"\n           from slot_proposals sp\n           join matches m on m.id = sp.match_id\n           join users u on u.id = sp.proposed_by\n           left join roster_entries re on re.user_id = sp.proposed_by and re.left_at is null and re.is_captain\n                and re.season_team_id in (m.team_a_id, m.team_b_id)\n           left join season_teams st on st.id = re.season_team_id\n           left join teams t on t.id = st.team_id\n           where sp.match_id = $1\n           order by sp.created_at desc, sp.id",
+  "query": "select sp.id, sp.match_id, sp.proposed_by, u.discord_username as proposer_name,\n                  t.id as \"team_id?\", t.name as \"team_name?\",\n                  sp.starts_at as \"starts_at: Ts\", sp.status as \"status: SlotStatus\", sp.created_at as \"created_at: Ts\",\n                  sp.discord_message_id\n           from slot_proposals sp\n           join matches m on m.id = sp.match_id\n           join users u on u.id = sp.proposed_by\n           left join roster_entries re on re.user_id = sp.proposed_by and re.left_at is null and re.is_captain\n                and re.season_team_id in (m.team_a_id, m.team_b_id)\n           left join season_teams st on st.id = re.season_team_id\n           left join teams t on t.id = st.team_id\n           where sp.match_id = $1\n           order by sp.created_at desc, sp.id",
   "describe": {
     "columns": [
       {
@@ -112,6 +112,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "discord_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "discord_message_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -128,8 +139,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "e51425befae7ae1a14c4bfbf0b95c8271ff55caadfb592538e3d633f53da1caa"
+  "hash": "b08d1075a6e0b54a8307dcb25854a6519d04a734e6031b42557254e75b0450d3"
 }

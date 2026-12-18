@@ -14,6 +14,24 @@ pub struct Message {
     pub content: String,
     pub users: Vec<String>,
     pub roles: Vec<String>,
+    /// Une rangée de boutons (5 au plus), sous le message.
+    pub buttons: Vec<Button>,
+}
+
+/// Bouton d'un message ; `custom_id` suit les conventions de [`crate::interactions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub custom_id: String,
+    pub label: &'static str,
+    pub style: ButtonStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
 }
 
 impl Message {
@@ -26,6 +44,15 @@ pub trait Messenger: Send + Sync {
     /// Salon, fil compris ; les identifiants sont des snowflakes en texte (comme en base).
     fn post_to_channel(&self, channel_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn send_dm(&self, user_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
+}
+
+/// Messages qu'on modifie ensuite (fil de match) : on garde leur identifiant.
+pub trait ThreadMessenger: Messenger {
+    /// Comme `post_to_channel`, renvoie l'identifiant du message.
+    fn post_message(&self, channel_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<String>> + Send;
+    /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide.
+    fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
+    fn pin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 /// Nom d'utilisateur (équipe, joueur, motif) inoffensif dans un message : plus de mention, de lien ni de mise en forme.
@@ -64,12 +91,35 @@ fn snowflake(id: &str) -> Option<u64> {
 /// Câblage serenity : volontairement sans logique.
 pub struct SerenityMessenger(pub Arc<serenity::Http>);
 
-fn builder(msg: &Message) -> serenity::CreateMessage {
+fn allowed_mentions(msg: &Message) -> serenity::CreateAllowedMentions {
     let users: Vec<serenity::UserId> = msg.users.iter().filter_map(|u| snowflake(u)).map(serenity::UserId::new).collect();
     let roles: Vec<serenity::RoleId> = msg.roles.iter().filter_map(|r| snowflake(r)).map(serenity::RoleId::new).collect();
-    serenity::CreateMessage::new()
-        .content(&msg.content)
-        .allowed_mentions(serenity::CreateAllowedMentions::new().users(users).roles(roles))
+    serenity::CreateAllowedMentions::new().users(users).roles(roles)
+}
+
+/// Rangée de boutons serenity ; aucune rangée si la liste est vide (boutons retirés).
+pub fn action_rows(buttons: &[Button]) -> Vec<serenity::CreateActionRow> {
+    if buttons.is_empty() {
+        return vec![];
+    }
+    let row = buttons
+        .iter()
+        .map(|b| {
+            let style = match b.style {
+                ButtonStyle::Primary => serenity::ButtonStyle::Primary,
+                ButtonStyle::Secondary => serenity::ButtonStyle::Secondary,
+                ButtonStyle::Success => serenity::ButtonStyle::Success,
+                ButtonStyle::Danger => serenity::ButtonStyle::Danger,
+            };
+            serenity::CreateButton::new(&b.custom_id).label(b.label).style(style)
+        })
+        .collect();
+    vec![serenity::CreateActionRow::Buttons(row)]
+}
+
+fn builder(msg: &Message) -> serenity::CreateMessage {
+    let b = serenity::CreateMessage::new().content(&msg.content).allowed_mentions(allowed_mentions(msg));
+    if msg.buttons.is_empty() { b } else { b.components(action_rows(&msg.buttons)) }
 }
 
 impl Messenger for SerenityMessenger {
@@ -80,6 +130,25 @@ impl Messenger for SerenityMessenger {
     async fn send_dm(&self, user_id: &str, msg: &Message) -> anyhow::Result<()> {
         let dm = serenity::UserId::new(user_id.parse()?).create_dm_channel(&self.0).await?;
         dm.id.send_message(&self.0, builder(msg)).await?;
+        Ok(())
+    }
+}
+
+impl ThreadMessenger for SerenityMessenger {
+    async fn post_message(&self, channel_id: &str, msg: &Message) -> anyhow::Result<String> {
+        Ok(serenity::ChannelId::new(channel_id.parse()?).send_message(&self.0, builder(msg)).await?.id.to_string())
+    }
+    async fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> anyhow::Result<()> {
+        let mut b = serenity::EditMessage::new().components(action_rows(&msg.buttons)).allowed_mentions(allowed_mentions(msg));
+        if !msg.content.is_empty() {
+            b = b.content(&msg.content);
+        }
+        let id = serenity::MessageId::new(message_id.parse()?);
+        serenity::ChannelId::new(channel_id.parse()?).edit_message(&self.0, id, b).await?;
+        Ok(())
+    }
+    async fn pin_message(&self, channel_id: &str, message_id: &str) -> anyhow::Result<()> {
+        serenity::ChannelId::new(channel_id.parse()?).pin(&self.0, serenity::MessageId::new(message_id.parse()?)).await?;
         Ok(())
     }
 }

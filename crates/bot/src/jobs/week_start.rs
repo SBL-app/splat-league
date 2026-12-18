@@ -10,17 +10,18 @@ use poise::serenity_prelude as serenity;
 use splat_core::splatoon::stage_name;
 use splat_db::week_config::{WeekConfig, week_config};
 use splat_db::week_start::{
-    WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_match_thread, week_matches,
-    weeks_to_announce,
+    WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_first_message,
+    set_match_thread, week_matches, weeks_to_announce,
 };
 use splat_db::{Db, Ts, WeekKind};
 use uuid::Uuid;
 
 use super::JobCtx;
-use crate::messages::{Message, Messenger, SerenityMessenger, neutralize};
+use crate::match_thread::first_message_buttons;
+use crate::messages::{Message, SerenityMessenger, ThreadMessenger, neutralize};
 
 /// Fils privés en plus des messages ; les identifiants sont des snowflakes en texte (comme en base).
-pub trait ThreadGateway: Messenger {
+pub trait ThreadGateway: ThreadMessenger {
     /// Fil privé dans `channel_id`, où seul le staff peut inviter ; renvoie son identifiant.
     fn create_private_thread(&self, channel_id: &str, name: &str) -> impl Future<Output = anyhow::Result<String>> + Send;
     /// Sans effet si l'utilisateur est déjà membre ; erreur s'il n'est pas sur le serveur.
@@ -108,8 +109,12 @@ async fn announce_week<G: ThreadGateway>(
                 let t = gw.create_private_thread(channel, &thread_name(m, w.index)).await?;
                 set_match_thread(db, m.match_id, &t).await?;
                 add_members(db, gw, m.match_id, &t).await?;
-                let first = first_message(w, &dates, config.as_ref(), link(site_url, m.match_id));
-                gw.post_to_channel(&t, &Message::new(first)).await?;
+                let first = Message {
+                    buttons: first_message_buttons(m.match_id, m.status),
+                    ..Message::new(first_message(w, &dates, config.as_ref(), link(site_url, m.match_id)))
+                };
+                let id = gw.post_message(&t, &first).await?;
+                set_first_message(db, m.match_id, &id).await?;
                 t
             }
         };
@@ -205,7 +210,7 @@ fn config_text(config: Option<&WeekConfig>) -> String {
     }
 }
 
-fn zoned(t: Ts, tz: &TimeZone) -> ZonedDateTime {
+pub(crate) fn zoned(t: Ts, tz: &TimeZone) -> ZonedDateTime {
     t.to_jiff().to_zoned_datetime(tz.clone())
 }
 
@@ -220,7 +225,7 @@ fn day(z: &ZonedDateTime) -> String {
 }
 
 /// « lundi 4 janvier à 21h00 ».
-fn at(z: &ZonedDateTime) -> String {
+pub(crate) fn at(z: &ZonedDateTime) -> String {
     format!("{} à {}h{:02}", day(z), z.hour(), z.minute())
 }
 

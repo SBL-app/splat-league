@@ -108,3 +108,58 @@ Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseaso
 - `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
   si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
   précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.
+
+## Planification dans le fil de match (#87)
+
+Le premier message du fil porte le bouton **Proposer un créneau** tant que le match est `unscheduled`. Il ouvre une
+modale (date `JJ/MM`, heure `21h`, `21h30` ou `21:00`, lues dans le fuseau de l'organisation, année déduite de la semaine
+du match : `slots::parse_slot`) → `propose_slot`. Le bot poste alors dans le fil « **Équipe** propose le … à … » avec
+**Accepter** (`accept_slot`) et **Retirer** (`withdraw_slot`, auteur seulement). À l'acceptation : « Match fixé au … »
+épinglé, boutons des autres créneaux retirés (« Retiré. »), bouton du premier message retiré. Refus du service
+(`NotCaptain`, même équipe, hors semaine…) : réponse éphémère. Code : `crates/bot/src/slots.rs`.
+
+Événements enfilés par `crates/db/src/slots.rs`, dans la transaction :
+
+| Événement | Émis par | Effet |
+|---|---|---|
+| `slot.proposed` `{match_id, slot_id, origin}` | `propose_slot` | Message du créneau dans le fil, si `origin = "site"` |
+| `slot.accepted` `{match_id, slot_id, origin}` | `accept_slot` | « Match fixé au … » épinglé, etc., si `origin = "site"` |
+| `match.scheduled_by_staff` `{match_id}` | `staff_set_schedule` (site) | Idem |
+
+Une action faite dans le fil y écrit immédiatement ; son événement porte `origin: "bot"` et le gestionnaire ne fait rien
+(jamais deux messages). Rejeu de `slot.proposed` : rien si le créneau a déjà son message (`slot_proposals.discord_message_id`).
+Les identifiants des messages modifiés ensuite sont en base (migration `0013`) : `matches.discord_first_message_id`,
+`slot_proposals.discord_message_id`. Épinglage et modifications sont au mieux (échec journalisé, sans rejeu).
+
+Limites connues : un créneau retiré sur le site garde ses boutons dans le fil (le clic répond « Créneau plus ouvert ») ;
+une nouvelle heure fixée par le staff s'épingle sans désépingler l'ancienne ; un fil créé avant cette version n'a pas de
+premier message connu, donc pas de bouton.
+
+Permission Discord ajoutée : **Épingler des messages** (`PIN_MESSAGES`, `1 << 51` ; avant 2026, « Gérer les messages »
+suffisait). Modifier ses propres messages et répondre aux interactions n'en demandent aucune.
+Total : `permissions=2252143411072016`.
+
+## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
+
+**Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status)`,
+seule source de la rangée de boutons (5 au plus). Après tout changement d'état du match, appeler
+`match_thread::refresh_first_message(db, gw, match_id)` : il réécrit les boutons d'après l'état courant sans toucher au
+texte (`edit_message` avec un contenu vide).
+
+**Ajouter un `custom_id`** (`crates/bot/src/interactions.rs`) : une variante de `Action` (un uuid), sa clé dans
+`key_and_id` et `parse` (format `v1:<domaine>:<action>:<uuid>`, 100 caractères au plus ; changer de format = passer à
+`v2`), sa branche dans `handle`. Une action qui ouvre une modale se déclare dans `opens_modal` (la modale doit être la
+première réponse ; les autres reçoivent d'abord un accusé de réception, Discord laissant 3 s). Un `custom_id` inconnu
+répond « Ce bouton n'est plus valable. ».
+
+**Écrire le gestionnaire** : `async fn(db, gw, user, …) -> anyhow::Result<Reply>` dans le module du domaine
+(`slots.rs` pour modèle), testable avec un faux `ThreadMessenger` (`crates/bot/tests/slots.rs`). `Reply::Modal`,
+`Reply::Ephemeral(texte)` (refus : `interactions::sentence(&erreur)`), `Reply::Done` (effet visible dans le fil).
+Une panne (`Err`) répond « Une erreur est survenue. » et est journalisée.
+
+**Messages du fil** : trait `messages::ThreadMessenger` (`post_message` renvoie l'identifiant, `edit_message`,
+`pin_message`) ; `Message.buttons` porte une rangée de boutons. Mentions : snowflakes seulement, noms via `neutralize`.
+
+**Événement venu du site** : enfiler dans la transaction du service avec `origin: Origin::as_str()` (`bot_events::Origin`),
+ajouter le `kind` à `bot_events::KINDS`, et le gestionnaire au registre (`register` du module, appelé par
+`event_registry` dans `lib.rs`) ; il ne fait rien si `origin = "bot"`.
