@@ -280,11 +280,46 @@ async fn classement_de_division(db: PgPool) {
             .await
             .unwrap();
     }
-    let html = body(send(&app, "/", "").await).await;
+    let html = body(send(&app, "/saisons", "").await).await;
     assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
     let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
-    for expected in ["<h1>Division 1</h1>", "Saison 1", "<th>Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"] {
+    for expected in
+        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"]
+    {
         assert!(html.contains(expected), "{expected} absent de {html}");
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let org: Uuid = sqlx::query_scalar("select id from organizations").fetch_one(&db).await.unwrap();
+    let ids: Vec<(&str, Uuid)> = ["season", "division", "team", "user"].into_iter().map(|e| (e, Uuid::new_v4())).collect();
+    for (entity, new_id) in &ids {
+        sqlx::query("insert into legacy_ids (organization_id, entity, legacy_id, new_id) values ($1, $2, 12, $3)")
+            .bind(org)
+            .bind(entity)
+            .bind(new_id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let cases = [
+        ("/seasons".to_string(), "/saisons".to_string()),
+        ("/events".into(), "/saisons".into()),
+        ("/season/12?x=1".to_string(), format!("/saisons/{}", ids[0].1)),
+        ("/event/3".into(), "/saisons".into()),
+        ("/division/12".into(), format!("/divisions/{}", ids[1].1)),
+        ("/teams".into(), "/equipes".into()),
+        ("/team/12".into(), format!("/equipes/{}", ids[2].1)),
+        ("/player/12".into(), format!("/joueurs/{}", ids[3].1)),
+    ];
+    for (from, to) in cases {
+        let res = send(&app, &from, "").await;
+        assert_eq!((res.status(), location(&res)), (StatusCode::MOVED_PERMANENTLY, to.as_str()), "{from}");
+    }
+    for bad in ["/team/abc", "/team/999", "/season/999", "/division/999", "/player/999", "/event/abc"] {
+        assert_eq!(send(&app, bad, "").await.status(), StatusCode::NOT_FOUND, "{bad}");
     }
 }
 

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} – Splat League{% endblock %}
+{% block head %}<meta name="description" content="{{ name }} ({{ status_label }}) : divisions, podiums et semaines.">{% endblock %}
+{% block content %}
+<nav aria-label="Fil d'Ariane"><a href="/saisons">Saisons</a> › {{ name }}</nav>
+<h1>{{ name }}</h1>
+<p>{{ status_label }}</p>
+{% if let Some(teams) = registered_teams %}
+<section>
+  <h2>Équipes inscrites</h2>
+  {% if teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant</p>{% else %}
+  <ul>{% for t in teams %}<li>{{ t.name }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+{% for d in divisions %}
+<section>
+  <h2><a href="/divisions/{{ d.id }}">{{ d.name }}</a></h2>
+  {% if d.podium.is_empty() %}<p>Pas encore de classement.</p>{% else %}
+  <table>
+    <caption>Podium de {{ d.name }}</caption>
+    <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th></tr></thead>
+    <tbody>{% for l in d.podium %}<tr><th scope="row">{{ l.rank }}</th><td>{{ l.team }}</td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+</section>
+{% endfor %}
+{% if !weeks.is_empty() %}
+<section>
+  <h2>Semaines</h2>
+  <ul>{% for w in weeks %}<li>{{ w.label }} : {{ w.period }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

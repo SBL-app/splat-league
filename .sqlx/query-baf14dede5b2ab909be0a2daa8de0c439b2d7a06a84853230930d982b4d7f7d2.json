@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select season_team_id from roster_entries where user_id = $1 and season_team_id in ($2, $3)\n         order by joined_at desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "season_team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "baf14dede5b2ab909be0a2daa8de0c439b2d7a06a84853230930d982b4d7f7d2"
+}
