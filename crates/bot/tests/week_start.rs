@@ -1,0 +1,256 @@
+use std::sync::{Arc, Mutex};
+
+use jiff::Timestamp;
+use splat_bot::jobs::week_start::{ThreadGateway, announce_due, sync_members};
+use splat_bot::messages::{Message, Messenger};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Log {
+    threads: Vec<(String, String)>,
+    members: Vec<(String, String)>,
+    posts: Vec<(String, String)>,
+}
+
+/// Fils numérotés 900, 901… ; l'utilisateur `absent` est refusé comme un membre hors du serveur.
+#[derive(Clone, Default)]
+struct Fake {
+    log: Arc<Mutex<Log>>,
+    absent: Option<&'static str>,
+}
+
+impl Messenger for Fake {
+    async fn post_to_channel(&self, channel_id: &str, msg: &Message) -> anyhow::Result<()> {
+        self.log.lock().unwrap().posts.push((channel_id.into(), msg.content.clone()));
+        Ok(())
+    }
+    async fn send_dm(&self, _: &str, _: &Message) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+impl ThreadGateway for Fake {
+    async fn create_private_thread(&self, channel_id: &str, name: &str) -> anyhow::Result<String> {
+        let mut log = self.log.lock().unwrap();
+        log.threads.push((channel_id.into(), name.into()));
+        Ok((899 + log.threads.len()).to_string())
+    }
+    async fn add_member(&self, thread_id: &str, user_id: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(self.absent != Some(user_id), "Unknown Member");
+        self.log.lock().unwrap().members.push((thread_id.into(), user_id.into()));
+        Ok(())
+    }
+}
+
+fn at(s: &str) -> Timestamp {
+    s.parse().unwrap()
+}
+
+struct W {
+    db: PgPool,
+    org: Uuid,
+    season: Uuid,
+    teams: [Uuid; 2],
+    weeks: [Uuid; 2],
+    m: Uuid,
+}
+
+async fn user(db: &PgPool, discord_id: &str) -> Uuid {
+    sqlx::query_scalar("insert into users (discord_id, discord_username) values ($1, $1) returning id")
+        .bind(discord_id)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+async fn join(w: &W, team: usize, discord_id: &str) {
+    let u = user(&w.db, discord_id).await;
+    sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)")
+        .bind(w.org)
+        .bind(w.season)
+        .bind(w.teams[team])
+        .bind(u)
+        .execute(&w.db)
+        .await
+        .unwrap();
+}
+
+/// Saison `running` (Europe/Paris), division avec `#matchs-de-la-semaine` = 800 et un référent (99), semaine 1
+/// régulière (lundi 4 janvier 2027, minuit à Paris) et semaine 2 de rattrapage ; un match en semaine 1 entre
+/// « Les Pieuvres » (11, 12) et « Les Calamars » (21).
+async fn world(db: PgPool) -> W {
+    let org: Uuid = sqlx::query_scalar("insert into organizations (discord_guild_id, name) values ('1', 'Org') returning id")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id")
+        .bind(org)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let season: Uuid = sqlx::query_scalar("insert into seasons (organization_id, league_id, name, status, first_monday) values ($1, $2, 'S1', 'running', '2027-01-04') returning id")
+        .bind(org).bind(league).fetch_one(&db).await.unwrap();
+    let division: Uuid = sqlx::query_scalar("insert into divisions (organization_id, season_id, rank, name, weekly_channel_id) values ($1, $2, 1, 'D1', '800') returning id")
+        .bind(org).bind(season).fetch_one(&db).await.unwrap();
+    let mut weeks = [Uuid::nil(); 2];
+    for (i, (start, end, kind)) in
+        [("2027-01-03T23:00:00Z", "2027-01-10T22:59:59Z", "regular"), ("2027-01-10T23:00:00Z", "2027-01-17T22:59:59Z", "catchup")]
+            .into_iter()
+            .enumerate()
+    {
+        weeks[i] = sqlx::query_scalar("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, $3, $4::timestamptz, $5::timestamptz, $6::week_kind) returning id")
+            .bind(org).bind(division).bind(i as i32 + 1).bind(start).bind(end).bind(kind).fetch_one(&db).await.unwrap();
+    }
+    let mut teams = [Uuid::nil(); 2];
+    for (i, name) in ["Les Pieuvres", "Les Calamars"].into_iter().enumerate() {
+        let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+            .bind(org)
+            .bind(name)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        teams[i] = sqlx::query_scalar(
+            "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id",
+        )
+        .bind(org)
+        .bind(season)
+        .bind(t)
+        .bind(division)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    }
+    let m: Uuid = sqlx::query_scalar("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id) values ($1, $2, $3, $3, $4, $5) returning id")
+        .bind(org).bind(division).bind(weeks[0]).bind(teams[0]).bind(teams[1]).fetch_one(&db).await.unwrap();
+    let staff = user(&db, "99").await;
+    sqlx::query("insert into division_staff (organization_id, division_id, user_id) values ($1, $2, $3)")
+        .bind(org)
+        .bind(division)
+        .bind(staff)
+        .execute(&db)
+        .await
+        .unwrap();
+    let w = W { db, org, season, teams, weeks, m };
+    join(&w, 0, "11").await;
+    join(&w, 0, "12").await;
+    join(&w, 1, "21").await;
+    w
+}
+
+async fn announce(w: &W, fake: &Fake, now: &str) -> usize {
+    announce_due(&w.db, fake, "https://ligue.test", at(now)).await.unwrap()
+}
+
+fn members(fake: &Fake) -> Vec<String> {
+    fake.log.lock().unwrap().members.iter().map(|(_, u)| u.clone()).collect()
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_annoncee_une_seule_fois_et_fil_non_recree(db: PgPool) {
+    let w = world(db).await;
+    let fake = Fake::default();
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 1);
+    {
+        let log = fake.log.lock().unwrap();
+        assert_eq!(log.threads, [("800".to_string(), "Les Pieuvres vs Les Calamars — S1".to_string())]);
+        let (thread, first) = &log.posts[0];
+        assert_eq!(thread, "900");
+        assert!(first.starts_with("**Semaine 1**, du lundi 4 janvier au dimanche 10 janvier."), "{first}");
+        assert!(first.contains("Configuration de jeu à venir."), "{first}");
+        assert!(first.ends_with(&format!("https://ligue.test/matchs/{}", w.m)), "{first}");
+        let (channel, annonce) = &log.posts[1];
+        assert_eq!(channel, "800");
+        assert!(annonce.contains("**Les Pieuvres** – **Les Calamars** : à planifier · <#900>"), "{annonce}");
+        assert_eq!(log.posts.len(), 2);
+    }
+    assert_eq!(members(&fake), ["11", "12", "21", "99"], "roster des deux équipes puis référent");
+    let thread: Option<String> =
+        sqlx::query_scalar("select discord_thread_id from matches where id = $1").bind(w.m).fetch_one(&w.db).await.unwrap();
+    assert_eq!(thread.as_deref(), Some("900"));
+
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:01:00Z").await, 0, "deuxième passage");
+    let log = fake.log.lock().unwrap();
+    assert_eq!((log.threads.len(), log.posts.len()), (1, 2));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_pas_commencee_ou_saison_non_running_ignoree(db: PgPool) {
+    let w = world(db).await;
+    let fake = Fake::default();
+    assert_eq!(announce(&w, &fake, "2027-01-03T22:59:59Z").await, 0, "dimanche 23:59:59 à Paris");
+    sqlx::query("update seasons set status = 'finished'").execute(&w.db).await.unwrap();
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 0);
+    let log = fake.log.lock().unwrap();
+    assert!(log.threads.is_empty() && log.posts.is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_reporte_signale_dans_son_fil_existant(db: PgPool) {
+    let w = world(db).await;
+    let fake = Fake::default();
+    announce(&w, &fake, "2027-01-04T08:00:00Z").await;
+    sqlx::query("update matches set week_id = $2, scheduled_at = '2027-01-12T20:00:00Z' where id = $1")
+        .bind(w.m)
+        .bind(w.weeks[1])
+        .execute(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(announce(&w, &fake, "2027-01-11T00:00:00Z").await, 1);
+    let log = fake.log.lock().unwrap();
+    assert_eq!(log.threads.len(), 1, "fil non recréé");
+    let new: Vec<_> = log.posts[2..].to_vec();
+    assert_eq!(new.len(), 2, "{new:?}");
+    assert_eq!(new[0].0, "800");
+    assert!(new[0].1.starts_with("**Rattrapage** (du lundi 11 janvier au dimanche 17 janvier)"), "{}", new[0].1);
+    assert!(new[0].1.contains(": mardi 12 janvier à 21h00 · <#900>"), "{}", new[0].1);
+    assert_eq!(
+        new[1],
+        ("900".into(), "Match reporté en semaine de rattrapage (du lundi 11 janvier au dimanche 17 janvier).".into())
+    );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn membre_absent_du_serveur_ignore_puis_arrivee_ajoutee_par_thread_members(db: PgPool) {
+    let w = world(db).await;
+    let fake = Fake { absent: Some("21"), ..Fake::default() };
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 1, "un refus ne bloque pas l'annonce");
+    assert_eq!(members(&fake), ["11", "12", "99"]);
+
+    join(&w, 1, "22").await;
+    sqlx::query("update roster_entries set left_at = now() where user_id = (select id from users where discord_id = '12')")
+        .execute(&w.db)
+        .await
+        .unwrap();
+    let fake = Fake::default();
+    assert_eq!(sync_members(&w.db, &fake, at("2027-01-06T12:00:00Z")).await.unwrap(), 4);
+    assert_eq!(members(&fake), ["11", "21", "22", "99"], "arrivée ajoutée, départ non réinvité");
+    assert!(fake.log.lock().unwrap().members.iter().all(|(t, _)| t == "900"));
+
+    let fake = Fake::default();
+    assert_eq!(sync_members(&w.db, &fake, at("2027-01-11T12:00:00Z")).await.unwrap(), 0, "semaine terminée");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_ajoute_apres_l_annonce_recoit_son_fil(db: PgPool) {
+    let w = world(db).await;
+    let fake = Fake::default();
+    announce(&w, &fake, "2027-01-04T08:00:00Z").await;
+    // Tour de playoffs créé en cours de semaine (`advance_playoffs`) : même semaine, sans fil.
+    let late: Uuid = sqlx::query_scalar("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id) select organization_id, division_id, week_id, week_id, team_b_id, team_a_id from matches where id = $1 returning id")
+        .bind(w.m).fetch_one(&w.db).await.unwrap();
+    assert_eq!(announce(&w, &fake, "2027-01-06T08:00:00Z").await, 1);
+    {
+        let log = fake.log.lock().unwrap();
+        assert_eq!(log.threads.len(), 2);
+        assert_eq!(log.threads[1].1, "Les Calamars vs Les Pieuvres — S1");
+        let annonce = &log.posts.last().unwrap();
+        assert_eq!(annonce.0, "800");
+        assert!(annonce.1.contains("**Les Calamars** – **Les Pieuvres** : à planifier · <#901>"), "{}", annonce.1);
+        assert!(!annonce.1.contains("<#900>"), "match déjà annoncé non répété : {}", annonce.1);
+    }
+    let thread: Option<String> =
+        sqlx::query_scalar("select discord_thread_id from matches where id = $1").bind(late).fetch_one(&w.db).await.unwrap();
+    assert_eq!(thread.as_deref(), Some("901"));
+    assert_eq!(announce(&w, &fake, "2027-01-06T08:01:00Z").await, 0, "plus rien à faire");
+}

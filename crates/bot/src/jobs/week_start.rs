@@ -1,0 +1,234 @@
+//! Début de semaine (#86) : un fil privé par match dans `#matchs-de-la-semaine`, puis l'annonce des matchs.
+//! `thread-members` (toutes les heures) ajoute aux fils de la semaine les joueurs arrivés depuis.
+
+use std::future::Future;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
+use poise::serenity_prelude as serenity;
+use splat_core::splatoon::stage_name;
+use splat_db::week_config::{WeekConfig, week_config};
+use splat_db::week_start::{
+    WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_match_thread, week_matches,
+    weeks_to_announce,
+};
+use splat_db::{Db, Ts, WeekKind};
+use uuid::Uuid;
+
+use super::JobCtx;
+use crate::messages::{Message, Messenger, SerenityMessenger, neutralize};
+
+/// Fils privés en plus des messages ; les identifiants sont des snowflakes en texte (comme en base).
+pub trait ThreadGateway: Messenger {
+    /// Fil privé dans `channel_id`, où seul le staff peut inviter ; renvoie son identifiant.
+    fn create_private_thread(&self, channel_id: &str, name: &str) -> impl Future<Output = anyhow::Result<String>> + Send;
+    /// Sans effet si l'utilisateur est déjà membre ; erreur s'il n'est pas sur le serveur.
+    fn add_member(&self, thread_id: &str, user_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
+}
+
+fn site_url() -> String {
+    std::env::var("SITE_URL").unwrap_or_default().trim_end_matches('/').to_string()
+}
+
+pub async fn run(ctx: JobCtx) -> anyhow::Result<()> {
+    let Some(http) = ctx.http.clone() else { return Ok(()) };
+    announce_due(&ctx.db, &SerenityMessenger(http), &site_url(), ctx.now).await.map(|_| ())
+}
+
+/// Heure (depuis l'époque) du dernier passage de `thread-members` : un passage par heure, le premier au démarrage.
+static LAST_SYNC_HOUR: AtomicI64 = AtomicI64::new(-1);
+
+pub async fn run_members(ctx: JobCtx) -> anyhow::Result<()> {
+    let Some(http) = ctx.http.clone() else { return Ok(()) };
+    let hour = ctx.now.as_second().div_euclid(3600);
+    if LAST_SYNC_HOUR.swap(hour, Ordering::Relaxed) == hour {
+        return Ok(());
+    }
+    sync_members(&ctx.db, &SerenityMessenger(http), ctx.now).await.map(|_| ())
+}
+
+/// Annonce chaque semaine due. Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.
+pub async fn announce_due<G: ThreadGateway>(db: &Db, gw: &G, site_url: &str, now: jiff::Timestamp) -> anyhow::Result<usize> {
+    let (mut done, mut failed) = (0, 0);
+    for w in weeks_to_announce(db, now).await? {
+        match announce_week(db, gw, site_url, &w, now).await {
+            Ok(true) => done += 1,
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!("semaine {} non annoncée : {e:#}", w.week_id);
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        anyhow::bail!("{failed} semaine(s) en échec");
+    }
+    Ok(done)
+}
+
+/// Ordre choisi pour qu'un rejeu ne duplique rien : fils (enregistrés dès leur création), annonce, `announced_at`,
+/// puis les avis de report. Un crash juste avant `announced_at` peut seulement redoubler l'annonce.
+/// Semaine déjà annoncée : crée seulement les fils manquants et annonce ces matchs-là.
+async fn announce_week<G: ThreadGateway>(
+    db: &Db,
+    gw: &G,
+    site_url: &str,
+    w: &WeekToAnnounce,
+    now: jiff::Timestamp,
+) -> anyhow::Result<bool> {
+    let Some(channel) = &w.weekly_channel_id else {
+        tracing::info!("division {} sans salon #matchs-de-la-semaine : annonce différée", w.division_id);
+        return Ok(false);
+    };
+    let tz = TimeZone::get(&w.timezone).unwrap_or(TimeZone::UTC);
+    let dates = format!("du {} au {}", day(&zoned(w.starts_at, &tz)), day(&zoned(w.ends_at, &tz)));
+    let config = week_config(db, w.week_id).await?;
+    let matches = week_matches(db, w.week_id).await?;
+
+    let mut lines = vec![];
+    let mut postponed = vec![];
+    for m in &matches {
+        let thread = match &m.thread_id {
+            // Semaine déjà annoncée : seuls les matchs arrivés depuis (fil créé ci-dessous) sont annoncés.
+            Some(_) if w.announced => continue,
+            Some(t) => {
+                if m.postponed {
+                    postponed.push(t.clone());
+                }
+                t.clone()
+            }
+            None => {
+                let t = gw.create_private_thread(channel, &thread_name(m, w.index)).await?;
+                set_match_thread(db, m.match_id, &t).await?;
+                add_members(db, gw, m.match_id, &t).await?;
+                let first = first_message(w, &dates, config.as_ref(), link(site_url, m.match_id));
+                gw.post_to_channel(&t, &Message::new(first)).await?;
+                t
+            }
+        };
+        let when = m.scheduled_at.map_or("à planifier".into(), |s| at(&zoned(s, &tz)));
+        lines.push(format!("- **{}** – **{}** : {when} · <#{thread}>", neutralize(&m.team_a), neutralize(&m.team_b)));
+    }
+    if !lines.is_empty() {
+        let text = format!("**{}** ({dates})\n{}", week_title(w), lines.join("\n"));
+        gw.post_to_channel(channel, &Message::new(text)).await?;
+    }
+    if w.announced {
+        return Ok(true);
+    }
+    mark_week_announced(db, w.week_id, now).await?;
+    for t in postponed {
+        let msg = Message::new(format!("Match reporté en semaine de rattrapage ({dates})."));
+        if let Err(e) = gw.post_to_channel(&t, &msg).await {
+            tracing::warn!("avis de report non posté dans le fil {t} : {e:#}");
+        }
+    }
+    Ok(true)
+}
+
+/// Ajoute au fil les membres attendus. Un membre refusé (absent du serveur) est journalisé et ignoré.
+async fn add_members<G: ThreadGateway>(db: &Db, gw: &G, match_id: Uuid, thread: &str) -> anyhow::Result<usize> {
+    let mut added = 0;
+    for user in match_thread_members(db, match_id).await? {
+        match gw.add_member(thread, &user).await {
+            Ok(()) => added += 1,
+            Err(e) => tracing::warn!("utilisateur {user} non ajouté au fil {thread} : {e:#}"),
+        }
+    }
+    Ok(added)
+}
+
+/// Rajoute tous les membres attendus aux fils des semaines en cours ; on ne retire personne.
+/// Renvoie le nombre d'ajouts acceptés.
+// ponytail: tout le monde est réinvité (appel idempotent côté Discord) : lister les membres d'un fil exige l'intent
+// privilégié GUILD_MEMBERS. Si le volume gêne, mémoriser en base les membres déjà ajoutés.
+pub async fn sync_members<G: ThreadGateway>(db: &Db, gw: &G, now: jiff::Timestamp) -> anyhow::Result<usize> {
+    let mut added = 0;
+    for (match_id, thread) in current_match_threads(db, now).await? {
+        added += add_members(db, gw, match_id, &thread).await?;
+    }
+    Ok(added)
+}
+
+fn week_title(w: &WeekToAnnounce) -> String {
+    match w.kind {
+        WeekKind::Catchup => "Rattrapage".into(),
+        WeekKind::Tiebreak => "Barrage".into(),
+        WeekKind::Playoff => "Playoffs".into(),
+        _ => format!("Semaine {}", w.index),
+    }
+}
+
+/// `<A> vs <B> — S<index>`, 100 caractères au plus (limite Discord).
+pub fn thread_name(m: &WeekMatch, index: i32) -> String {
+    format!("{} vs {} — S{index}", m.team_a, m.team_b).chars().take(100).collect()
+}
+
+fn link(site_url: &str, match_id: Uuid) -> Option<String> {
+    (!site_url.is_empty()).then(|| format!("{site_url}/matchs/{match_id}"))
+}
+
+fn first_message(w: &WeekToAnnounce, dates: &str, config: Option<&WeekConfig>, link: Option<String>) -> String {
+    let mut text = format!("**{}**, {dates}.\n{}", week_title(w), config_text(config));
+    if let Some(url) = link {
+        text += &format!("\nPage du match : {url}");
+    }
+    text
+}
+
+fn stage(id: &str) -> &str {
+    stage_name(id).unwrap_or(id)
+}
+
+fn config_text(config: Option<&WeekConfig>) -> String {
+    match config {
+        None => "Configuration de jeu à venir.".into(),
+        Some(WeekConfig::Imposed { games }) => {
+            let games: Vec<String> = games.iter().map(|(n, m, s)| format!("{n}. {} — {}", m.name(), stage(s))).collect();
+            format!("Cartes imposées :\n{}", games.join("\n"))
+        }
+        Some(WeekConfig::Pickban { game0_stage, bans_per_turn, games, .. }) => {
+            let games: Vec<String> = games.iter().map(|(n, m)| format!("{n}. {}", m.name())).collect();
+            format!(
+                "Pick/ban, {bans_per_turn} ban(s) par tour ; manche 0 en Guerre de territoire sur {}.\nModes :\n{}",
+                stage(game0_stage),
+                games.join("\n")
+            )
+        }
+    }
+}
+
+fn zoned(t: Ts, tz: &TimeZone) -> ZonedDateTime {
+    t.to_jiff().to_zoned_datetime(tz.clone())
+}
+
+const WEEKDAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const MONTHS: [&str; 12] =
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+/// « lundi 4 janvier ».
+fn day(z: &ZonedDateTime) -> String {
+    let weekday = WEEKDAYS[z.weekday().to_monday_zero_offset() as usize];
+    format!("{weekday} {} {}", z.day(), MONTHS[z.month() as usize - 1])
+}
+
+/// « lundi 4 janvier à 21h00 ».
+fn at(z: &ZonedDateTime) -> String {
+    format!("{} à {}h{:02}", day(z), z.hour(), z.minute())
+}
+
+impl ThreadGateway for SerenityMessenger {
+    async fn create_private_thread(&self, channel_id: &str, name: &str) -> anyhow::Result<String> {
+        let b = serenity::CreateThread::new(name)
+            .kind(serenity::ChannelType::PrivateThread)
+            .invitable(false)
+            .auto_archive_duration(serenity::AutoArchiveDuration::OneWeek);
+        Ok(serenity::ChannelId::new(channel_id.parse()?).create_thread(&self.0, b).await?.id.to_string())
+    }
+    async fn add_member(&self, thread_id: &str, user_id: &str) -> anyhow::Result<()> {
+        let user = serenity::UserId::new(user_id.parse()?);
+        serenity::ChannelId::new(thread_id.parse()?).add_thread_member(&self.0, user).await?;
+        Ok(())
+    }
+}

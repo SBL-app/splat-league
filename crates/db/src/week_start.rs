@@ -1,0 +1,121 @@
+//! Début de semaine côté bot (#86) : semaines à annoncer, matchs et membres des fils privés.
+
+use uuid::Uuid;
+
+use crate::{Db, Result, Ts, WeekKind};
+
+/// Semaine commencée d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
+/// mais encore en cours avec un match sans fil (tour de playoffs créé après l'annonce).
+#[derive(Debug, Clone)]
+pub struct WeekToAnnounce {
+    pub week_id: Uuid,
+    pub division_id: Uuid,
+    pub index: i32,
+    pub kind: WeekKind,
+    pub starts_at: Ts,
+    pub ends_at: Ts,
+    pub weekly_channel_id: Option<String>,
+    pub announced: bool,
+    /// Fuseau IANA de l'organisation, pour les dates des messages.
+    pub timezone: String,
+}
+
+/// De la plus ancienne à la plus récente.
+pub async fn weeks_to_announce(db: &Db, now: jiff::Timestamp) -> Result<Vec<WeekToAnnounce>> {
+    Ok(sqlx::query_as!(
+        WeekToAnnounce,
+        r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", w.starts_at as "starts_at: Ts",
+                  w.ends_at as "ends_at: Ts", d.weekly_channel_id,
+                  (w.announced_at is not null) as "announced!", o.timezone
+           from weeks w
+           join divisions d on d.id = w.division_id
+           join seasons s on s.id = d.season_id
+           join organizations o on o.id = w.organization_id
+           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1
+             and (w.announced_at is null
+                  or (w.ends_at >= $1 and exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null)))
+           order by w.starts_at, w.division_id"#,
+        crate::ts(now) as _
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// À appeler une fois l'annonce envoyée. Idempotent.
+pub async fn mark_week_announced(db: &Db, week_id: Uuid, now: jiff::Timestamp) -> Result<()> {
+    sqlx::query!("update weeks set announced_at = $2 where id = $1 and announced_at is null", week_id, crate::ts(now) as _)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct WeekMatch {
+    pub match_id: Uuid,
+    pub team_a: String,
+    pub team_b: String,
+    pub scheduled_at: Option<Ts>,
+    pub thread_id: Option<String>,
+    /// Match arrivé dans cette semaine par un report (`week_id` ≠ `original_week_id`).
+    pub postponed: bool,
+}
+
+/// Matchs actuellement rattachés à la semaine, reportés compris.
+pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
+    Ok(sqlx::query_as!(
+        WeekMatch,
+        r#"select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as "scheduled_at: Ts",
+                  m.discord_thread_id as thread_id, (m.week_id <> m.original_week_id) as "postponed!"
+           from matches m
+           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
+           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
+           where m.week_id = $1
+           order by m.scheduled_at nulls last, ta.name, m.id"#,
+        week_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Enregistre le fil avant tout message : un crash ensuite ne recrée jamais le fil.
+/// Sans effet si le match a déjà un fil.
+pub async fn set_match_thread(db: &Db, match_id: Uuid, thread_id: &str) -> Result<()> {
+    sqlx::query!("update matches set discord_thread_id = $2 where id = $1 and discord_thread_id is null", match_id, thread_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Identifiants Discord à mettre dans le fil d'un match : roster actif des deux équipes, puis référents de la division.
+pub async fn match_thread_members(db: &Db, match_id: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar!(
+        r#"select u.discord_id as "discord_id!" from (
+             select r.user_id, 0 as ord from matches m
+             join roster_entries r on r.season_team_id in (m.team_a_id, m.team_b_id) and r.left_at is null
+             where m.id = $1
+             union
+             select s.user_id, 1 from matches m join division_staff s on s.division_id = m.division_id where m.id = $1
+           ) x join users u on u.id = x.user_id
+           group by u.discord_id order by min(x.ord), u.discord_id"#,
+        match_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Fils des matchs des semaines en cours (`starts_at` ≤ now ≤ `ends_at`), saisons en cours.
+pub async fn current_match_threads(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid, String)>> {
+    let rows = sqlx::query!(
+        r#"select m.id, m.discord_thread_id as "thread_id!"
+           from matches m
+           join weeks w on w.id = m.week_id
+           join divisions d on d.id = m.division_id
+           join seasons s on s.id = d.season_id
+           where s.status = 'running' and m.discord_thread_id is not null and w.starts_at <= $1 and w.ends_at >= $1
+           order by m.id"#,
+        crate::ts(now) as _
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.thread_id)).collect())
+}
