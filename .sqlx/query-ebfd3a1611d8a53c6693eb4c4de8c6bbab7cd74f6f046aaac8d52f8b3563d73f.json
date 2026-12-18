@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into postponements (organization_id, match_id, season_team_id, automatic, status)\n                     values ($1, $2, $3, true, 'approved')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ebfd3a1611d8a53c6693eb4c4de8c6bbab7cd74f6f046aaac8d52f8b3563d73f"
+}

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(*) as \"used!\",\n                  count(*) filter (where status in ('pending_team', 'pending_staff')) as \"pending!\"\n           from postponements where season_team_id = $1 and status <> 'rejected'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "9e7ba2994c4538ea267c2ad94158fbd8f86e318c7b37116539f7f54c0224a722"
+}
