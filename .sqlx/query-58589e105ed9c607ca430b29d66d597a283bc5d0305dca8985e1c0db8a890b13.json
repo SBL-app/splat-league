@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(distinct w.index) filter (where w.starts_at <= $2) as \"current!\",\n                          count(distinct w.index) as \"total!\"\n                   from weeks w join divisions d on d.id = w.division_id\n                   where d.season_id = $1 and w.kind = 'regular'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "current!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "58589e105ed9c607ca430b29d66d597a283bc5d0305dca8985e1c0db8a890b13"
+}
