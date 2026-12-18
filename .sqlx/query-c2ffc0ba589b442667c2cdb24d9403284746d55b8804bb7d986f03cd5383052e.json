@@ -57,7 +57,8 @@
               "Enum": [
                 "regular",
                 "tiebreak",
-                "playoff"
+                "playoff",
+                "preseason"
               ]
             }
           }
@@ -84,7 +85,8 @@
                 "validated",
                 "disputed",
                 "staff_decision",
-                "forfeit"
+                "forfeit",
+                "not_played"
               ]
             }
           }
@@ -107,7 +109,8 @@
                 "regular",
                 "catchup",
                 "tiebreak",
-                "playoff"
+                "playoff",
+                "preseason"
               ]
             }
           }

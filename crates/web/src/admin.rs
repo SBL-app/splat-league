@@ -651,6 +651,7 @@ fn week_kind_label(k: WeekKind) -> &'static str {
         WeekKind::Catchup => "Rattrapage",
         WeekKind::Tiebreak => "Départage",
         WeekKind::Playoff => "Playoffs",
+        WeekKind::Preseason => "Pré-saison",
     }
 }
 

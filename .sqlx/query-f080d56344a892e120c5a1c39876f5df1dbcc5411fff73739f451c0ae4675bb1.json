@@ -62,7 +62,8 @@
                 "validated",
                 "disputed",
                 "staff_decision",
-                "forfeit"
+                "forfeit",
+                "not_played"
               ]
             }
           }
