@@ -69,6 +69,13 @@ pub fn build_season_weeks(
         .collect())
 }
 
+/// Jeudi 00:00, dans le fuseau, de la semaine qui commence à `week_starts_at` : arithmétique calendaire, donc juste
+/// même si l'heure change entre le lundi et le jeudi.
+pub fn thursday(week_starts_at: Timestamp, tz: &TimeZone) -> Timestamp {
+    let day = week_starts_at.to_zoned_datetime(tz.clone()).date().checked_add(3.days()).expect("date hors bornes");
+    day.to_zoned_datetime(tz.clone()).expect("date hors bornes").timestamp()
+}
+
 pub fn week_containing(weeks: &[WeekBounds], at: Timestamp) -> Option<&WeekBounds> {
     weeks.iter().find(|w| w.starts_at <= at && at <= w.ends_at)
 }
@@ -113,6 +120,20 @@ mod tests {
         assert!(build_season_weeks("2027-01-04", 3, 1, "Mars/Olympus").is_err());
         assert!(build_season_weeks("2027-13-03", 3, 1, "Europe/Paris").is_err());
         assert!(build_season_weeks("2027-1-04", 3, 1, "Europe/Paris").is_err());
+    }
+
+    #[test]
+    fn jeudi_de_la_semaine_du_changement_d_heure_d_octobre() {
+        let paris = TimeZone::get("Europe/Paris").unwrap();
+        let weeks = build_season_weeks("2027-10-25", 2, 0, "Europe/Paris").unwrap();
+        // Heure d'été jusqu'au dimanche 31 octobre : jeudi 28 à 00:00 CEST ; la semaine suivante, 00:00 CET.
+        assert_eq!(iso(thursday(weeks[0].starts_at, &paris)), "2027-10-27T22:00:00.000Z");
+        assert_eq!(iso(thursday(weeks[1].starts_at, &paris)), "2027-11-03T23:00:00.000Z");
+        // Changement en pleine semaine (Téhéran, fin de l'heure d'été le mardi 21 septembre 2021 à minuit) :
+        // jeudi 00:00 +03:30, pas lundi 00:00 +04:30 + 72 h.
+        let tehran = TimeZone::get("Asia/Tehran").unwrap();
+        let monday = "2021-09-19T19:30:00Z".parse().unwrap();
+        assert_eq!(iso(thursday(monday, &tehran)), "2021-09-22T20:30:00.000Z");
     }
 
     #[test]

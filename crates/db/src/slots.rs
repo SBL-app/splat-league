@@ -154,9 +154,16 @@ pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestam
 }
 
 async fn set_schedule(conn: &mut PgConnection, match_id: Uuid, starts_at: Timestamp) -> Result<()> {
-    sqlx::query!("update matches set scheduled_at = $2, status = 'scheduled' where id = $1", match_id, ts(starts_at) as _)
-        .execute(conn)
-        .await?;
+    // Nouvelle heure : rappel à refaire (#94).
+    sqlx::query!(
+        "update matches set scheduled_at = $2, status = 'scheduled',
+                reminder_sent_at = case when scheduled_at is distinct from $2 then null else reminder_sent_at end
+         where id = $1",
+        match_id,
+        ts(starts_at) as _
+    )
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
