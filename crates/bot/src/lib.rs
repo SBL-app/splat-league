@@ -6,6 +6,7 @@ use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
 pub mod events;
+pub mod jobs;
 
 pub struct Data {
     pub db: Db,
