@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use splat_bot::jobs::week_start::{ThreadGateway, announce_due, sync_members};
-use splat_bot::messages::{Message, Messenger};
+use splat_bot::messages::{Message, Messenger, ThreadMessenger};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -11,6 +11,8 @@ struct Log {
     threads: Vec<(String, String)>,
     members: Vec<(String, String)>,
     posts: Vec<(String, String)>,
+    /// Boutons des messages postés avec `post_message`, dans l'ordre.
+    buttons: Vec<Vec<String>>,
 }
 
 /// Fils numérotés 900, 901… ; l'utilisateur `absent` est refusé comme un membre hors du serveur.
@@ -26,6 +28,24 @@ impl Messenger for Fake {
         Ok(())
     }
     async fn send_dm(&self, _: &str, _: &Message) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+impl ThreadMessenger for Fake {
+    async fn post_message(&self, channel_id: &str, msg: &Message) -> anyhow::Result<String> {
+        let mut log = self.log.lock().unwrap();
+        log.posts.push((channel_id.into(), msg.content.clone()));
+        log.buttons.push(msg.buttons.iter().map(|b| b.custom_id.clone()).collect());
+        Ok((499 + log.buttons.len()).to_string())
+    }
+    async fn edit_message(&self, _: &str, _: &str, _: &Message) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn pin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn unpin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
         Ok(())
     }
 }
@@ -163,11 +183,17 @@ async fn semaine_annoncee_une_seule_fois_et_fil_non_recree(db: PgPool) {
         assert_eq!(channel, "800");
         assert!(annonce.contains("**Les Pieuvres** – **Les Calamars** : à planifier · <#900>"), "{annonce}");
         assert_eq!(log.posts.len(), 2);
+        // Seul le premier message porte des boutons : « Proposer un créneau » tant que le match est à planifier.
+        assert_eq!(log.buttons, [vec![format!("v1:slot:propose:{}", w.m)]]);
     }
     assert_eq!(members(&fake), ["11", "12", "21", "99"], "roster des deux équipes puis référent");
-    let thread: Option<String> =
-        sqlx::query_scalar("select discord_thread_id from matches where id = $1").bind(w.m).fetch_one(&w.db).await.unwrap();
-    assert_eq!(thread.as_deref(), Some("900"));
+    let (thread, first): (Option<String>, Option<String>) =
+        sqlx::query_as("select discord_thread_id, discord_first_message_id from matches where id = $1")
+            .bind(w.m)
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    assert_eq!((thread.as_deref(), first.as_deref()), (Some("900"), Some("500")));
 
     assert_eq!(announce(&w, &fake, "2027-01-04T08:01:00Z").await, 0, "deuxième passage");
     let log = fake.log.lock().unwrap();
@@ -254,4 +280,40 @@ async fn match_ajoute_apres_l_annonce_recoit_son_fil(db: PgPool) {
         sqlx::query_scalar("select discord_thread_id from matches where id = $1").bind(late).fetch_one(&w.db).await.unwrap();
     assert_eq!(thread.as_deref(), Some("901"));
     assert_eq!(announce(&w, &fake, "2027-01-06T08:01:00Z").await, 0, "plus rien à faire");
+}
+
+/// Créneau proposé sur le site avant la création du fil (son événement n'a trouvé aucun fil) : posté après le premier
+/// message, avec ses boutons.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn creneau_propose_avant_le_fil_poste_a_sa_creation(db: PgPool) {
+    let w = world(db).await;
+    let captain: Uuid =
+        sqlx::query_scalar("update roster_entries set is_captain = true where user_id = (select id from users where discord_id = '11') returning user_id")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    let slot = splat_db::slots::propose_slot(
+        &w.db,
+        w.m,
+        captain,
+        at("2027-01-06T20:00:00Z"),
+        at("2027-01-02T10:00:00Z"),
+        splat_db::bot_events::Origin::Site,
+    )
+    .await
+    .unwrap();
+    let fake = Fake::default();
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 1);
+    {
+        let log = fake.log.lock().unwrap();
+        assert_eq!(log.posts[1], ("900".into(), "**Les Pieuvres** propose le mercredi 6 janvier à 21h00.".into()));
+        assert_eq!(log.buttons[1], [format!("v1:slot:accept:{slot}"), format!("v1:slot:withdraw:{slot}")]);
+        assert_eq!(log.posts[2].0, "800", "annonce après les messages du fil");
+    }
+    let id: Option<String> = sqlx::query_scalar("select discord_message_id from slot_proposals where id = $1")
+        .bind(slot)
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(id.as_deref(), Some("501"));
 }

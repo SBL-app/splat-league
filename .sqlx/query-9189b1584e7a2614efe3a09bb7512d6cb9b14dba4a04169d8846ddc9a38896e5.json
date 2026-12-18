@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set discord_schedule_message_id = $2, schedule_announced_for = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9189b1584e7a2614efe3a09bb7512d6cb9b14dba4a04169d8846ddc9a38896e5"
+}

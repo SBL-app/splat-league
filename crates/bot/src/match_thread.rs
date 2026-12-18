@@ -1,0 +1,28 @@
+//! Premier message du fil de match (#86) : sa rangée de boutons suit l'état du match.
+
+use splat_db::week_start::match_thread;
+use splat_db::{Db, MatchStatus};
+use uuid::Uuid;
+
+use crate::interactions::Action;
+use crate::messages::{Button, ButtonStyle, Message, ThreadMessenger};
+
+/// Boutons du premier message selon l'état du match ; un ticket qui ajoute un bouton complète cette fonction.
+pub fn first_message_buttons(match_id: Uuid, status: MatchStatus) -> Vec<Button> {
+    let mut buttons = vec![];
+    if status == MatchStatus::Unscheduled {
+        let custom_id = Action::ProposeSlot(match_id).custom_id();
+        buttons.push(Button { custom_id, label: "Proposer un créneau", style: ButtonStyle::Primary });
+    }
+    buttons
+}
+
+/// Remet les boutons du premier message d'après l'état courant : à appeler après chaque changement d'état du match.
+/// Sans fil ou sans premier message connu : rien.
+pub async fn refresh_first_message<G: ThreadMessenger>(db: &Db, gw: &G, match_id: Uuid) -> anyhow::Result<()> {
+    let Some(t) = match_thread(db, match_id).await? else { return Ok(()) };
+    let (Some(thread), Some(message)) = (&t.thread_id, &t.first_message_id) else { return Ok(()) };
+    // Contenu vide : seul le rang de boutons change.
+    let msg = Message { buttons: first_message_buttons(match_id, t.status), ..Default::default() };
+    gw.edit_message(thread, message, &msg).await
+}

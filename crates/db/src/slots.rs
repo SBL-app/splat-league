@@ -5,6 +5,7 @@ use splat_core::Side;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::{Origin, enqueue_bot_event};
 use crate::teams::is_captain;
 use crate::{Db, Error, MatchStatus, Result, SlotStatus, Ts, ts};
 
@@ -17,6 +18,7 @@ async fn side_of(conn: &mut PgConnection, user_id: Uuid, m: &MatchRow) -> Result
 }
 
 struct MatchRow {
+    organization_id: Uuid,
     team_a_id: Uuid,
     team_b_id: Uuid,
     status: MatchStatus,
@@ -34,7 +36,7 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow>
         .ok_or(Error::MatchNotFound)?;
     sqlx::query_as!(
         MatchRow,
-        r#"select m.team_a_id, m.team_b_id, m.status as "status: MatchStatus",
+        r#"select m.organization_id, m.team_a_id, m.team_b_id, m.status as "status: MatchStatus",
                   w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts"
            from matches m join weeks w on w.id = m.week_id
            where m.id = $1"#,
@@ -65,7 +67,15 @@ async fn load_slot(conn: &mut PgConnection, slot_id: Uuid) -> Result<SlotRow> {
 }
 
 /// Un capitaine d'une des deux équipes propose un créneau dans la semaine du match, dans le futur.
-pub async fn propose_slot(db: &Db, match_id: Uuid, by_user_id: Uuid, starts_at: Timestamp, now: Timestamp) -> Result<Uuid> {
+/// Enfile `slot.proposed` `{match_id, slot_id, origin}`.
+pub async fn propose_slot(
+    db: &Db,
+    match_id: Uuid,
+    by_user_id: Uuid,
+    starts_at: Timestamp,
+    now: Timestamp,
+    origin: Origin,
+) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if side_of(&mut tx, by_user_id, &m).await?.is_none() {
@@ -86,6 +96,8 @@ pub async fn propose_slot(db: &Db, match_id: Uuid, by_user_id: Uuid, starts_at: 
     )
     .fetch_one(&mut *tx)
     .await?;
+    let payload = serde_json::json!({ "match_id": match_id, "slot_id": id, "origin": origin.as_str() });
+    enqueue_bot_event(&mut tx, m.organization_id, "slot.proposed", &payload).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -108,7 +120,8 @@ pub async fn withdraw_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid) -> Result<(
 }
 
 /// Le capitaine de l'autre équipe accepte : l'heure est fixée, les autres créneaux ouverts sont retirés.
-pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
+/// Enfile `slot.accepted` `{match_id, slot_id, origin}`.
+pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestamp, origin: Origin) -> Result<()> {
     let mut tx = db.begin().await?;
     let slot = load_slot(&mut tx, slot_id).await?;
     let m = lock_match(&mut tx, slot.match_id).await?;
@@ -134,6 +147,8 @@ pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestam
         .execute(&mut *tx)
         .await?;
     set_schedule(&mut tx, slot.match_id, slot.starts_at.to_jiff()).await?;
+    let payload = serde_json::json!({ "match_id": slot.match_id, "slot_id": slot_id, "origin": origin.as_str() });
+    enqueue_bot_event(&mut tx, m.organization_id, "slot.accepted", &payload).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -153,6 +168,7 @@ async fn set_schedule(conn: &mut PgConnection, match_id: Uuid, starts_at: Timest
 }
 
 /// Le staff fixe ou déplace l'heure d'un match `unscheduled` ou `scheduled`, sans contrainte de semaine.
+/// Enfile `match.scheduled_by_staff` `{match_id}` (toujours depuis le site).
 // ponytail: `staff_user_id` non historisé (aucune colonne, pas de migration) ; à ajouter avec un journal d'audit.
 pub async fn staff_set_schedule(db: &Db, match_id: Uuid, starts_at: Timestamp, _staff_user_id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -164,6 +180,8 @@ pub async fn staff_set_schedule(db: &Db, match_id: Uuid, starts_at: Timestamp, _
         .execute(&mut *tx)
         .await?;
     set_schedule(&mut tx, match_id, starts_at).await?;
+    enqueue_bot_event(&mut tx, m.organization_id, "match.scheduled_by_staff", &serde_json::json!({ "match_id": match_id }))
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -180,6 +198,8 @@ pub struct SlotView {
     pub starts_at: Ts,
     pub status: SlotStatus,
     pub created_at: Ts,
+    /// Message du créneau dans le fil du match, posté par le bot.
+    pub discord_message_id: Option<String>,
 }
 
 /// Créneaux d'un match, du plus récent au plus ancien.
@@ -188,7 +208,8 @@ pub async fn match_slots(db: &Db, match_id: Uuid) -> Result<Vec<SlotView>> {
         SlotView,
         r#"select sp.id, sp.match_id, sp.proposed_by, u.discord_username as proposer_name,
                   t.id as "team_id?", t.name as "team_name?",
-                  sp.starts_at as "starts_at: Ts", sp.status as "status: SlotStatus", sp.created_at as "created_at: Ts"
+                  sp.starts_at as "starts_at: Ts", sp.status as "status: SlotStatus", sp.created_at as "created_at: Ts",
+                  sp.discord_message_id
            from slot_proposals sp
            join matches m on m.id = sp.match_id
            join users u on u.id = sp.proposed_by
@@ -210,7 +231,8 @@ pub async fn open_slots_for_user(db: &Db, user_id: Uuid) -> Result<Vec<SlotView>
         SlotView,
         r#"select sp.id, sp.match_id, sp.proposed_by, u.discord_username as proposer_name,
                   t.id as "team_id?", t.name as "team_name?",
-                  sp.starts_at as "starts_at: Ts", sp.status as "status: SlotStatus", sp.created_at as "created_at: Ts"
+                  sp.starts_at as "starts_at: Ts", sp.status as "status: SlotStatus", sp.created_at as "created_at: Ts",
+                  sp.discord_message_id
            from slot_proposals sp
            join matches m on m.id = sp.match_id and m.status = 'unscheduled'
            join users u on u.id = sp.proposed_by
@@ -226,4 +248,21 @@ pub async fn open_slots_for_user(db: &Db, user_id: Uuid) -> Result<Vec<SlotView>
     )
     .fetch_all(db)
     .await?)
+}
+
+/// Enregistre le message du créneau dans le fil. Sans effet s'il en a déjà un.
+pub async fn set_slot_message(db: &Db, slot_id: Uuid, message_id: &str) -> Result<()> {
+    sqlx::query!(
+        "update slot_proposals set discord_message_id = $2 where id = $1 and discord_message_id is null",
+        slot_id,
+        message_id
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Match d'un créneau.
+pub async fn slot_match_id(db: &Db, slot_id: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar!("select match_id from slot_proposals where id = $1", slot_id).fetch_optional(db).await?)
 }

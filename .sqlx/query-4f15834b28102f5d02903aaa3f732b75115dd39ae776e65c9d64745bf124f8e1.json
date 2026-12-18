@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_thread_id as thread_id, (m.week_id <> m.original_week_id) as \"postponed!\"\n           from matches m\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.week_id = $1\n           order by m.scheduled_at nulls last, ta.name, m.id",
+  "query": "select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_thread_id as thread_id, m.status as \"status: _\", (m.week_id <> m.original_week_id) as \"postponed!\"\n           from matches m\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.week_id = $1\n           order by m.scheduled_at nulls last, ta.name, m.id",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,34 @@
       },
       {
         "ordinal": 5,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit",
+                "not_played"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "postponed!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -76,8 +104,9 @@
       false,
       true,
       true,
+      false,
       null
     ]
   },
-  "hash": "89d0f46ffc7472db6a8197874cc5a1a75a70adee3b5529765236fe03f2daf499"
+  "hash": "4f15834b28102f5d02903aaa3f732b75115dd39ae776e65c9d64745bf124f8e1"
 }

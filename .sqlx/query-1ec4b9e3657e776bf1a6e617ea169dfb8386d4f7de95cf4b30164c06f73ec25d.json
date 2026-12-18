@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update slot_proposals set discord_message_id = $2 where id = $1 and discord_message_id is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ec4b9e3657e776bf1a6e617ea169dfb8386d4f7de95cf4b30164c06f73ec25d"
+}

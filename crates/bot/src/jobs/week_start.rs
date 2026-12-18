@@ -10,17 +10,18 @@ use poise::serenity_prelude as serenity;
 use splat_core::splatoon::stage_name;
 use splat_db::week_config::{WeekConfig, week_config};
 use splat_db::week_start::{
-    WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_match_thread, week_matches,
-    weeks_to_announce,
+    WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_first_message,
+    set_match_thread, week_matches, weeks_to_announce,
 };
-use splat_db::{Db, Ts, WeekKind};
+use splat_db::{Db, SlotStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use super::JobCtx;
-use crate::messages::{Message, Messenger, SerenityMessenger, neutralize};
+use crate::match_thread::first_message_buttons;
+use crate::messages::{Message, SerenityMessenger, ThreadMessenger, neutralize};
 
 /// Fils privés en plus des messages ; les identifiants sont des snowflakes en texte (comme en base).
-pub trait ThreadGateway: Messenger {
+pub trait ThreadGateway: ThreadMessenger {
     /// Fil privé dans `channel_id`, où seul le staff peut inviter ; renvoie son identifiant.
     fn create_private_thread(&self, channel_id: &str, name: &str) -> impl Future<Output = anyhow::Result<String>> + Send;
     /// Sans effet si l'utilisateur est déjà membre ; erreur s'il n'est pas sur le serveur.
@@ -108,8 +109,13 @@ async fn announce_week<G: ThreadGateway>(
                 let t = gw.create_private_thread(channel, &thread_name(m, w.index)).await?;
                 set_match_thread(db, m.match_id, &t).await?;
                 add_members(db, gw, m.match_id, &t).await?;
-                let first = first_message(w, &dates, config.as_ref(), link(site_url, m.match_id));
-                gw.post_to_channel(&t, &Message::new(first)).await?;
+                let first = Message {
+                    buttons: first_message_buttons(m.match_id, m.status),
+                    ..Message::new(first_message(w, &dates, config.as_ref(), link(site_url, m.match_id)))
+                };
+                let id = gw.post_message(&t, &first).await?;
+                set_first_message(db, m.match_id, &id).await?;
+                post_open_slots(db, gw, m.match_id).await;
                 t
             }
         };
@@ -131,6 +137,21 @@ async fn announce_week<G: ThreadGateway>(
         }
     }
     Ok(true)
+}
+
+/// Créneaux proposés sur le site avant la création du fil : postés à la suite du premier message.
+/// Un échec est journalisé (le fil existe déjà, la semaine ne doit pas être rejouée pour si peu).
+async fn post_open_slots<G: ThreadGateway>(db: &Db, gw: &G, match_id: Uuid) {
+    let slots = match splat_db::slots::match_slots(db, match_id).await {
+        Ok(slots) => slots,
+        Err(e) => return tracing::warn!("créneaux du match {match_id} illisibles : {e:#}"),
+    };
+    // `match_slots` va du plus récent au plus ancien : on poste dans l'ordre des propositions.
+    for s in slots.iter().rev().filter(|s| s.status == SlotStatus::Open && s.discord_message_id.is_none()) {
+        if let Err(e) = crate::slots::post_slot(db, gw, match_id, s.id).await {
+            tracing::warn!("créneau {} non posté dans le fil : {e:#}", s.id);
+        }
+    }
 }
 
 /// Ajoute au fil les membres attendus. Un membre refusé (absent du serveur) est journalisé et ignoré.

@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::{Db, Result, Ts, WeekKind};
+use crate::{Db, MatchStatus, Result, Ts, WeekKind};
 
 /// Semaine en cours d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
 /// avec un match sans fil (tour de playoffs créé après l'annonce). Une semaine finie n'est jamais rattrapée : un
@@ -57,6 +57,7 @@ pub struct WeekMatch {
     pub team_b: String,
     pub scheduled_at: Option<Ts>,
     pub thread_id: Option<String>,
+    pub status: MatchStatus,
     /// Match arrivé dans cette semaine par un report (`week_id` ≠ `original_week_id`).
     pub postponed: bool,
 }
@@ -66,7 +67,7 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
     Ok(sqlx::query_as!(
         WeekMatch,
         r#"select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as "scheduled_at: Ts",
-                  m.discord_thread_id as thread_id, (m.week_id <> m.original_week_id) as "postponed!"
+                  m.discord_thread_id as thread_id, m.status as "status: _", (m.week_id <> m.original_week_id) as "postponed!"
            from matches m
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
@@ -119,4 +120,64 @@ pub async fn current_match_threads(db: &Db, now: jiff::Timestamp) -> Result<Vec<
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(|r| (r.id, r.thread_id)).collect())
+}
+
+/// Enregistre le premier message du fil (celui qui porte les boutons). Sans effet s'il est déjà connu.
+pub async fn set_first_message(db: &Db, match_id: Uuid, message_id: &str) -> Result<()> {
+    sqlx::query!(
+        "update matches set discord_first_message_id = $2 where id = $1 and discord_first_message_id is null",
+        match_id,
+        message_id
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Ce que le bot doit savoir d'un match pour écrire dans son fil.
+#[derive(Debug, Clone)]
+pub struct MatchThread {
+    pub match_id: Uuid,
+    pub team_a_id: Uuid,
+    pub team_b_id: Uuid,
+    pub status: MatchStatus,
+    pub thread_id: Option<String>,
+    pub first_message_id: Option<String>,
+    pub scheduled_at: Option<Ts>,
+    /// Dernier message « Match fixé » et l'heure qu'il annonce.
+    pub schedule_message_id: Option<String>,
+    pub schedule_announced_for: Option<Ts>,
+    pub week_starts_at: Ts,
+    pub week_ends_at: Ts,
+    /// Fuseau IANA de l'organisation.
+    pub timezone: String,
+}
+
+pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>> {
+    Ok(sqlx::query_as!(
+        MatchThread,
+        r#"select m.id as match_id, m.team_a_id, m.team_b_id, m.status as "status: _", m.discord_thread_id as thread_id,
+                  m.discord_first_message_id as first_message_id, m.scheduled_at as "scheduled_at: Ts",
+                  m.discord_schedule_message_id as schedule_message_id,
+                  m.schedule_announced_for as "schedule_announced_for: Ts",
+                  w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts", o.timezone
+           from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id
+           where m.id = $1"#,
+        match_id
+    )
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Enregistre le message « Match fixé » et l'heure annoncée.
+pub async fn set_schedule_message(db: &Db, match_id: Uuid, message_id: &str, announced_for: Ts) -> Result<()> {
+    sqlx::query!(
+        "update matches set discord_schedule_message_id = $2, schedule_announced_for = $3 where id = $1",
+        match_id,
+        message_id,
+        announced_for as _
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
