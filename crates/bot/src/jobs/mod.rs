@@ -6,6 +6,7 @@
 mod preseason;
 mod score_auto_validation;
 mod week_deadline;
+pub mod week_start;
 pub mod weekly_standings;
 
 use std::future::Future;
@@ -54,6 +55,9 @@ pub fn registry() -> Vec<Job> {
         Job::new("preseason-deadline", preseason::deadline),
         Job::new("preseason-round", preseason::round),
         Job::new("week-deadline", week_deadline::run),
+        // Après `week-deadline` : les matchs reportés ont rejoint le rattrapage avant son annonce.
+        Job::new("week-start", week_start::run),
+        Job::new("thread-members", week_start::run_members),
         Job::new("weekly-standings", weekly_standings::run),
     ]
 }

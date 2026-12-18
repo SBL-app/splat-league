@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_thread_id as thread_id, (m.week_id <> m.original_week_id) as \"postponed!\"\n           from matches m\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.week_id = $1\n           order by m.scheduled_at nulls last, ta.name, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scheduled_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "scheduled_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "thread_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "postponed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "89d0f46ffc7472db6a8197874cc5a1a75a70adee3b5529765236fe03f2daf499"
+}
