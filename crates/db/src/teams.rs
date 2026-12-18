@@ -1,8 +1,9 @@
 //! Équipes : création, réinscription, capitaines, roster (SPEC §5).
 
+use base64::Engine;
 use jiff::Timestamp;
 use splat_core::Side;
-use splat_core::roster::{ROSTER_MAX, RosterPhase};
+use splat_core::roster::{LeaveBy, PlayerSeasonCtx, ROSTER_MAX, RosterPhase, SeasonTeamCtx, classify_join, classify_leave};
 use splat_core::time::build_season_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -417,4 +418,161 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
     }
     reregistrable.sort_by(|a, b| a.team_name.cmp(&b.team_name));
     Ok((current, reregistrable))
+}
+
+const INVITE_VALIDITY_SECS: i64 = 7 * 24 * 3600;
+
+async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i64> {
+    Ok(sqlx::query_scalar!(
+        r#"select count(*) as "n!" from roster_entries where season_team_id = $1 and left_at is null"#,
+        season_team_id
+    )
+    .fetch_one(conn)
+    .await?)
+}
+
+async fn season_of_team(conn: &mut PgConnection, season_team_id: Uuid) -> Result<Uuid> {
+    sqlx::query_scalar!("select season_id from season_teams where id = $1 for update", season_team_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(Error::TeamNotFound)
+}
+
+/// Capitaine : crée un lien d'invitation valable 7 jours ; les précédents restent valides.
+pub async fn create_invite(db: &Db, season_team_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<(String, Timestamp)> {
+    let mut tx = db.begin().await?;
+    assert_captain(&mut tx, by_user_id, season_team_id).await?;
+    let season_id = season_of_team(&mut tx, season_team_id).await?;
+    if !matches!(season_roster_phase(&mut tx, season_id, now).await?, Some(RosterPhase::Building | RosterPhase::Locked)) {
+        return Err(Error::RegistrationClosed);
+    }
+    // 32 octets aléatoires (2 UUID v4, CSPRNG du système) en base64url.
+    let bytes = [*Uuid::new_v4().as_bytes(), *Uuid::new_v4().as_bytes()].concat();
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let expires_at = now + jiff::SignedDuration::from_secs(INVITE_VALIDITY_SECS);
+    sqlx::query!(
+        "insert into team_invites (organization_id, season_team_id, token, expires_at)
+         select organization_id, id, $2, $3 from season_teams where id = $1",
+        season_team_id,
+        token,
+        ts(expires_at) as _
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((token, expires_at))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteInfo {
+    pub team: String,
+    pub season: String,
+    pub roster_size: i64,
+    pub expired: bool,
+}
+
+pub async fn invite_info(db: &Db, token: &str, now: Timestamp) -> Result<Option<InviteInfo>> {
+    let mut conn = db.acquire().await?;
+    let Some(i) = sqlx::query!(
+        r#"select i.season_team_id, i.expires_at as "expires_at: Ts", t.name as team, s.name as season
+           from team_invites i join season_teams st on st.id = i.season_team_id
+           join teams t on t.id = st.team_id join seasons s on s.id = st.season_id where i.token = $1"#,
+        token
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let roster_size = roster_size(&mut conn, i.season_team_id).await?;
+    Ok(Some(InviteInfo { team: i.team, season: i.season, roster_size, expired: i.expires_at.to_jiff() <= now }))
+}
+
+/// Le joueur rejoint l'équipe via un jeton ; s'il était actif ailleurs dans la saison, son entrée précédente est close.
+pub async fn accept_invite(db: &Db, token: &str, user_id: Uuid, now: Timestamp) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let invite =
+        sqlx::query!(r#"select season_team_id, expires_at as "expires_at: Ts" from team_invites where token = $1"#, token)
+            .fetch_optional(&mut *tx)
+            .await?
+            .filter(|i| i.expires_at.to_jiff() > now)
+            .ok_or(Error::InvalidInvite)?;
+    if !has_in_game_name(&mut tx, user_id, now).await? {
+        return Err(Error::MissingInGameName);
+    }
+    let season_id = season_of_team(&mut tx, invite.season_team_id).await?;
+    let phase = match season_roster_phase(&mut tx, season_id, now).await? {
+        Some(RosterPhase::InSeason) => return Err(Error::UseRosterMove),
+        Some(p) => p,
+        None => return Err(Error::RegistrationClosed),
+    };
+    let season = load_season(&mut tx, season_id).await?;
+    // Pas de division / quotas avant la semaine 1 : rangs et compteurs sans effet.
+    let target = SeasonTeamCtx {
+        season_team_id: invite.season_team_id,
+        division_rank: 0,
+        roster_size: roster_size(&mut tx, invite.season_team_id).await?,
+        adds_used: 0,
+        transfers_in_used: 0,
+    };
+    let previous = active_season_team_of(&mut tx, season_id, user_id).await?;
+    let player = match previous {
+        Some(id) => {
+            PlayerSeasonCtx::Active { season_team_id: id, division_rank: 0, roster_size: roster_size(&mut tx, id).await? }
+        }
+        None => PlayerSeasonCtx::None,
+    };
+    classify_join(&player, &target, phase, false)?;
+    if previous.is_some() {
+        sqlx::query!(
+            "update roster_entries set left_at = $3 where season_id = $1 and user_id = $2 and left_at is null",
+            season_id,
+            user_id,
+            ts(now) as _
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    insert_entry(&mut tx, &season, invite.season_team_id, user_id, false, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Le joueur quitte son équipe (avant la semaine 1).
+pub async fn leave_team(db: &Db, season_team_id: Uuid, user_id: Uuid, now: Timestamp) -> Result<()> {
+    let mut tx = db.begin().await?;
+    depart(&mut tx, season_team_id, user_id, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Un capitaine retire un membre (avant la semaine 1).
+pub async fn remove_member(db: &Db, season_team_id: Uuid, target_user_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
+    let mut tx = db.begin().await?;
+    assert_captain(&mut tx, by_user_id, season_team_id).await?;
+    depart(&mut tx, season_team_id, target_user_id, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn depart(conn: &mut PgConnection, season_team_id: Uuid, user_id: Uuid, now: Timestamp) -> Result<()> {
+    let season_id = season_of_team(conn, season_team_id).await?;
+    let phase = match season_roster_phase(conn, season_id, now).await? {
+        Some(RosterPhase::InSeason) => return Err(Error::UseRosterMove),
+        Some(p) => p,
+        None => return Err(Error::RegistrationClosed),
+    };
+    let active = sqlx::query!(
+        "select id, user_id, is_captain from roster_entries where season_team_id = $1 and left_at is null",
+        season_team_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let entry = active.iter().find(|e| e.user_id == user_id).ok_or(Error::NotAMember)?;
+    if entry.is_captain && active.len() > 1 && active.iter().filter(|e| e.is_captain).count() == 1 {
+        return Err(Error::LastCaptain);
+    }
+    classify_leave(active.len() as i64, phase, LeaveBy::Member)?;
+    sqlx::query!("update roster_entries set left_at = $2 where id = $1", entry.id, ts(now) as _).execute(conn).await?;
+    Ok(())
 }

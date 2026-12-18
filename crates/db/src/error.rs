@@ -79,6 +79,12 @@ pub enum Error {
     LastCaptain,
     #[error("pas capitaine de l'équipe")]
     NotCaptain,
+    #[error("invitation invalide ou expirée")]
+    InvalidInvite,
+    #[error("en saison, les mouvements de roster passent par une demande validée par le staff")]
+    UseRosterMove,
+    #[error("règle de roster : {0}")]
+    RosterRule(#[from] splat_core::roster::MoveError),
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 

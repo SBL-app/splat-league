@@ -136,3 +136,103 @@ async fn placement(db: PgPool) {
     splat_db::season::generate_division_schedule(&s.db, d1).await.unwrap();
     assert!(matches!(assign_season_teams(&s.db, season, &[(a, None)]).await, Err(Error::ScheduleExists)));
 }
+
+/// Équipe avec capitaine `cap` et `extra` membres `m0..` ; renvoie (saison, season_team, capitaine).
+async fn team_with(s: &Seed, season: uuid::Uuid, name: &str, extra: usize) -> (uuid::Uuid, uuid::Uuid) {
+    let (team, cap) = (s.team(name).await, s.user(&format!("cap-{name}")).await);
+    let st = s.season_team(season, team, None).await;
+    s.roster(season, st, cap, true).await;
+    for i in 0..extra {
+        let m = s.user(&format!("m{i}-{name}")).await;
+        s.roster(season, st, m, false).await;
+    }
+    (st, cap)
+}
+
+#[sqlx::test]
+async fn invitation_acceptee_ou_refusee(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (st, cap) = team_with(&s, season, "A", 0).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let alice = s.user("alice").await;
+    assert!(matches!(create_invite(&s.db, st, alice, now).await, Err(Error::NotCaptain)));
+    let (token, expires) = create_invite(&s.db, st, cap, now).await.unwrap();
+    assert_eq!((token.len(), expires), (43, at("2026-12-27T00:00:00Z")));
+    let (token2, _) = create_invite(&s.db, st, cap, now).await.unwrap();
+    assert_ne!(token, token2);
+    let info = invite_info(&s.db, &token, now).await.unwrap().unwrap();
+    assert_eq!((info.team.as_str(), info.roster_size, info.expired), ("A", 1, false));
+    assert!(invite_info(&s.db, "inconnu", now).await.unwrap().is_none());
+    assert!(invite_info(&s.db, &token, at("2026-12-28T00:00:00Z")).await.unwrap().unwrap().expired);
+
+    let nameless = s.user_without_name("nameless").await;
+    assert!(matches!(accept_invite(&s.db, &token, nameless, now).await, Err(Error::MissingInGameName)));
+    assert!(matches!(accept_invite(&s.db, "inconnu", alice, now).await, Err(Error::InvalidInvite)));
+    assert!(matches!(accept_invite(&s.db, &token, alice, at("2026-12-28T00:00:00Z")).await, Err(Error::InvalidInvite)));
+    accept_invite(&s.db, &token, alice, now).await.unwrap();
+    assert_eq!(team_roster(&s.db, st).await.unwrap().members.len(), 2);
+    assert!(matches!(accept_invite(&s.db, &token2, alice, now).await, Err(Error::RosterRule(_))), "déjà dans l'équipe");
+}
+
+#[sqlx::test]
+async fn invitation_roster_plein_et_changement_d_equipe(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (full, full_cap) = team_with(&s, season, "Pleine", 7).await;
+    let (a, a_cap) = team_with(&s, season, "A", 0).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let (t_full, _) = create_invite(&s.db, full, full_cap, now).await.unwrap();
+    let (t_a, _) = create_invite(&s.db, a, a_cap, now).await.unwrap();
+    let bob = s.user("bob").await;
+    accept_invite(&s.db, &t_a, bob, now).await.unwrap();
+    assert!(matches!(
+        accept_invite(&s.db, &t_full, bob, now).await,
+        Err(Error::RosterRule(splat_core::roster::MoveError::RosterFull))
+    ));
+    let (b, b_cap) = team_with(&s, season, "B", 0).await;
+    let (t_b, _) = create_invite(&s.db, b, b_cap, now).await.unwrap();
+    accept_invite(&s.db, &t_b, bob, at("2026-12-21T00:00:00Z")).await.unwrap();
+    assert_eq!(team_roster(&s.db, a).await.unwrap().members.len(), 1, "ancienne entrée close");
+    assert_eq!(team_roster(&s.db, b).await.unwrap().members.len(), 2);
+}
+
+#[sqlx::test]
+async fn invitation_selon_la_phase(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "running", "2027-01-04").await;
+    let (st, cap) = team_with(&s, season, "A", 0).await;
+    let before = at("2026-12-30T00:00:00Z");
+    let (token, _) = create_invite(&s.db, st, cap, before).await.unwrap();
+    let alice = s.user("alice").await;
+    assert!(matches!(accept_invite(&s.db, &token, alice, at("2027-01-05T00:00:00Z")).await, Err(Error::UseRosterMove)));
+    assert!(matches!(create_invite(&s.db, st, cap, at("2027-01-05T00:00:00Z")).await, Err(Error::RegistrationClosed)));
+    s.set_status(season, "finished").await;
+    assert!(matches!(accept_invite(&s.db, &token, alice, before).await, Err(Error::RegistrationClosed)));
+}
+
+#[sqlx::test]
+async fn departs(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (st, cap) = team_with(&s, season, "A", 2).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let members = team_roster(&s.db, st).await.unwrap().members;
+    let m: Vec<_> = members.iter().filter(|m| !m.is_captain).map(|m| m.user_id).collect();
+    let outsider = s.user("out").await;
+    assert!(matches!(remove_member(&s.db, st, m[0], m[1], now).await, Err(Error::NotCaptain)));
+    assert!(matches!(leave_team(&s.db, st, outsider, now).await, Err(Error::NotAMember)));
+    assert!(matches!(leave_team(&s.db, st, cap, now).await, Err(Error::LastCaptain)));
+    remove_member(&s.db, st, m[0], cap, now).await.unwrap();
+    leave_team(&s.db, st, m[1], now).await.unwrap();
+    leave_team(&s.db, st, cap, now).await.unwrap();
+    assert!(team_roster(&s.db, st).await.unwrap().members.is_empty(), "l'inscription reste, vide");
+
+    // Phase locked : minimum de 4.
+    let season2 = s.season("S2", "running", "2027-06-07").await;
+    let (st2, cap2) = team_with(&s, season2, "B", 3).await;
+    let m2 = team_roster(&s.db, st2).await.unwrap().members.into_iter().find(|m| !m.is_captain).unwrap().user_id;
+    assert!(matches!(leave_team(&s.db, st2, m2, now).await, Err(Error::RosterRule(splat_core::roster::MoveError::RosterMin))));
+    assert!(matches!(remove_member(&s.db, st2, m2, cap2, now).await, Err(Error::RosterRule(_))));
+    assert!(matches!(leave_team(&s.db, st2, m2, at("2027-06-08T00:00:00Z")).await, Err(Error::UseRosterMove)));
+}
