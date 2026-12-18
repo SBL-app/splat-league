@@ -1,12 +1,12 @@
 use askama::Template;
-use axum::extract::{OriginalUri, Path, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Html;
 use axum_extra::extract::CookieJar;
 use splat_db::standings::{DivisionStandings, SeasonWithDivisions, division_standings, list_seasons_with_divisions};
 use uuid::Uuid;
 
-use crate::auth::{Role, current_organization, get_user, require_role};
+use crate::auth::{current_organization, get_user};
 use crate::{AppError, AppState, render};
 
 #[derive(Template)]
@@ -32,12 +32,6 @@ pub struct Division {
     pub standings: DivisionStandings,
 }
 
-#[derive(Template)]
-#[template(path = "admin.html")]
-struct Admin {
-    user: Option<String>,
-}
-
 async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<String>, AppError> {
     Ok(get_user(state, jar).await?.map(|u| u.discord_username))
 }
@@ -55,13 +49,4 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
     };
     let standings = standings.ok_or_else(|| AppError::status(StatusCode::NOT_FOUND, "Division introuvable"))?;
     Ok(render(&Division { user: username(&state, &jar).await?, standings }))
-}
-
-pub async fn admin(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    OriginalUri(uri): OriginalUri,
-) -> Result<Html<String>, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    Ok(render(&Admin { user: Some(user.discord_username) }))
 }
