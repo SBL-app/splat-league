@@ -143,7 +143,11 @@ pub async fn handle_move_approved<M: Messenger>(env: &Env<M>, ev: &BotEventRow) 
     ));
     let target = notices::team_target(&env.db, from).await?;
     if let Some(thread) = target.thread_id {
-        return env.discord.post_to_channel(&thread, &msg).await;
+        match env.discord.post_to_channel(&thread, &msg).await {
+            Ok(()) => return Ok(()),
+            // Fil supprimé, archivé ou inaccessible : repli sur les messages privés.
+            Err(e) => tracing::warn!("fil {thread} inaccessible, repli en message privé : {e:#}"),
+        }
     }
     for captain in &target.captains {
         if let Err(e) = env.discord.send_dm(captain, &msg).await {

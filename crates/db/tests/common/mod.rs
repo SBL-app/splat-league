@@ -206,7 +206,12 @@ impl Seed {
 
     /// Événements du bot enfilés jusqu'ici : `(kind, payload)`, dans l'ordre de création.
     pub async fn events(&self) -> Vec<(String, serde_json::Value)> {
-        sqlx::query_as("select kind, payload from bot_events order by created_at, id").fetch_all(&self.db).await.unwrap()
+        let events: Vec<(String, serde_json::Value)> =
+            sqlx::query_as("select kind, payload from bot_events order by created_at, id").fetch_all(&self.db).await.unwrap();
+        for (kind, _) in &events {
+            assert!(splat_db::bot_events::KINDS.contains(&kind.as_str()), "kind « {kind} » absent de bot_events::KINDS");
+        }
+        events
     }
 
     pub async fn count(&self, sql: &'static str) -> i64 {

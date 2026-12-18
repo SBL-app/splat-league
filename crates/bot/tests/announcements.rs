@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// Discord factice : tout ce qui est envoyé, `(cible, message)`. Les messages privés ont la cible `dm:<id>`.
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<Vec<(String, Message)>>>);
+struct Fake(Arc<Mutex<Vec<(String, Message)>>>, Arc<Mutex<Vec<String>>>);
 
 impl Fake {
     fn sent(&self) -> Vec<(String, Message)> {
@@ -24,6 +24,9 @@ impl Fake {
 
 impl Messenger for Fake {
     async fn post_to_channel(&self, channel_id: &str, msg: &Message) -> anyhow::Result<()> {
+        if self.1.lock().unwrap().iter().any(|c| c == channel_id) {
+            anyhow::bail!("salon inaccessible");
+        }
         self.0.lock().unwrap().push((channel_id.into(), msg.clone()));
         Ok(())
     }
@@ -331,4 +334,37 @@ async fn transfert_valide_previent_l_equipe_quittee(db: PgPool) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, "4242");
     let _ = (w.week, w.cap_a);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn fil_inaccessible_repli_en_message_prive(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "scheduled").await;
+    let player: Uuid =
+        sqlx::query_scalar("insert into users (discord_id, discord_username) values ('3001', 'Joueur') returning id")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    let season: Uuid =
+        sqlx::query_scalar("select season_id from season_teams where id = $1").bind(w.team_a).fetch_one(&w.db).await.unwrap();
+    let mv: Uuid = sqlx::query_scalar(
+        "insert into roster_moves (organization_id, season_id, kind, user_id, from_season_team_id, to_season_team_id, status)
+         values ($1, $2, 'transfer', $3, $4, $5, 'approved') returning id",
+    )
+    .bind(w.org)
+    .bind(season)
+    .bind(player)
+    .bind(w.team_a)
+    .bind(w.team_b)
+    .fetch_one(&w.db)
+    .await
+    .unwrap();
+    sqlx::query("update matches set discord_thread_id = '4242' where id = $1").bind(w.m).execute(&w.db).await.unwrap();
+    enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, "move.approved", &json!({ "move_id": mv })).await.unwrap();
+    let fake = Fake::default();
+    fake.1.lock().unwrap().push("4242".into());
+    drain_with(&w.db, &fake).await;
+    let sent = fake.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "dm:1001");
+    assert_eq!(pending(&w.db).await, 0);
 }
