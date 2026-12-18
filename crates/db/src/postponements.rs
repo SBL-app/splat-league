@@ -251,6 +251,18 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     Ok(Some(outcome))
 }
 
+/// Matchs à traiter par [`apply_deadline`] : non terminés, hors pré-saison (jamais de sanction), semaine échue.
+pub async fn matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select m.id from matches m join weeks w on w.id = m.week_id
+         where m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text <> 'preseason' and w.ends_at < $1
+         order by w.ends_at, m.id",
+        crate::ts(now) as Ts
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 #[derive(Debug, Clone)]
 pub struct PostponementView {
     pub id: Uuid,
