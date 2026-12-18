@@ -4,6 +4,7 @@
 //! L'idempotence repose sur l'état en base : un redémarrage rattrape ce qui a été manqué.
 
 mod preseason;
+pub mod reminders;
 mod score_auto_validation;
 mod week_deadline;
 pub mod week_start;
@@ -59,6 +60,8 @@ pub fn registry() -> Vec<Job> {
         Job::new("week-start", week_start::run),
         Job::new("thread-members", week_start::run_members),
         Job::new("weekly-standings", weekly_standings::run),
+        Job::new("thursday-nudge", reminders::run_nudge),
+        Job::new("match-reminder", reminders::run_reminder),
     ]
 }
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set scheduled_at = $2, status = 'scheduled',\n                reminder_sent_at = case when scheduled_at is distinct from $2 then null else reminder_sent_at end\n         where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ec00a102240c790fc544c222c126fd412b3a040108dba1123e5dba4ad02e44e8"
+}

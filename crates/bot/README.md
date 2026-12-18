@@ -99,6 +99,22 @@ rattrapage) ne reçoit pas l'avis de report dans son fil.
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
 
+## Relance du jeudi et rappel 1 h avant (#94)
+
+Tâches `thursday-nudge` et `match-reminder` (`crates/bot/src/jobs/reminders.rs`, boucle de 60 s), saisons `running`,
+messages dans le fil du match :
+
+- `thursday-nudge` : dès le jeudi 00:00 (fuseau de l'organisation, calculé depuis `weeks.starts_at`) de la semaine
+  actuelle du match, tant qu'elle est en cours, un match `unscheduled` sans `nudge_sent_at` reçoit « Aucun créneau fixé :
+  proposez-en un… » avec la mention des capitaines actuels des deux équipes ; puis `nudge_sent_at`.
+- `match-reminder` : un match `scheduled` dont `scheduled_at − 1 h ≤ maintenant < scheduled_at`, sans `reminder_sent_at`,
+  reçoit un rappel qui mentionne le roster actif des deux équipes (tout de suite s'il a été fixé moins d'une heure avant) ;
+  puis `reminder_sent_at`.
+
+Un match sans fil attend le tour suivant. L'horodatage est écrit après l'envoi : un crash entre les deux peut redoubler
+le message. Le passage en rattrapage (`move_to_catchup`) remet `nudge_sent_at` et `reminder_sent_at` à zéro, une nouvelle
+heure (`set_schedule`) remet `reminder_sent_at` à zéro : relance et rappel sont refaits. Aucune permission supplémentaire.
+
 ## Pré-saison (#27)
 
 Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
