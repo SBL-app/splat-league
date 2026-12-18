@@ -8,8 +8,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
+use splat_db::placement::{self, PlacementRow};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::{Error, League, SeasonStatus, UserRef, season};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
@@ -440,4 +442,122 @@ pub async fn division_action(
         }
         _ => Err(AppError::status(StatusCode::NOT_FOUND, "Page introuvable")),
     }
+}
+
+// ---------- /admin/saisons/{id}/placement ----------
+
+struct PlacementTeam {
+    row: PlacementRow,
+    /// Division choisie (UUID) ou chaîne vide : « À placer ».
+    chosen: String,
+    editable: bool,
+}
+
+struct PlacementColumn {
+    id: Uuid,
+    rank: i32,
+    name: String,
+    has_schedule: bool,
+    teams: Vec<PlacementTeam>,
+}
+
+#[derive(Template)]
+#[template(path = "admin/placement.html")]
+struct PlacementPage {
+    user: Option<String>,
+    overview: SeasonOverview,
+    columns: Vec<PlacementColumn>,
+    unplaced: Vec<PlacementTeam>,
+    /// Divisions sans calendrier : les seules destinations possibles.
+    open_divisions: Vec<(Uuid, String)>,
+    has_editable: bool,
+    error: Option<String>,
+    saved: bool,
+}
+
+async fn placement_page(
+    state: &AppState,
+    user: String,
+    season_id: &str,
+    chosen: &HashMap<Uuid, String>,
+    error: Option<String>,
+    saved: bool,
+) -> Result<Response, AppError> {
+    let overview = overview(state, season_id).await?;
+    let board = svc(placement::placement_board(&state.db, overview.season.id).await)?
+        .map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?;
+    let team = |row: PlacementRow, editable: bool, current: Option<Uuid>| {
+        let chosen =
+            chosen.get(&row.season_team_id).cloned().unwrap_or_else(|| current.map(|d| d.to_string()).unwrap_or_default());
+        PlacementTeam { row, chosen, editable }
+    };
+    let open_divisions = board.divisions.iter().filter(|d| !d.has_schedule).map(|d| (d.id, d.name.clone())).collect();
+    let columns: Vec<PlacementColumn> = board
+        .divisions
+        .into_iter()
+        .map(|d| PlacementColumn {
+            teams: d.teams.into_iter().map(|r| team(r, !d.has_schedule, Some(d.id))).collect(),
+            id: d.id,
+            rank: d.rank,
+            name: d.name,
+            has_schedule: d.has_schedule,
+        })
+        .collect();
+    let unplaced: Vec<PlacementTeam> = board.unplaced.into_iter().map(|r| team(r, true, None)).collect();
+    let has_editable = !unplaced.is_empty() || columns.iter().any(|c| !c.has_schedule && !c.teams.is_empty());
+    let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    let t = PlacementPage { user: Some(user), overview, columns, unplaced, open_divisions, has_editable, error, saved };
+    Ok(page(status, &t))
+}
+
+pub async fn placement(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Query(q): Query<SavedQuery>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    placement_page(&state, user.discord_username, &id, &HashMap::new(), None, q.saved.is_some()).await
+}
+
+/// Champs `team_{season_team_id}` = UUID de division, ou vide pour « À placer ».
+pub async fn placement_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let bad = || AppError::status(StatusCode::BAD_REQUEST, "Affectation invalide");
+    let mut assignments = vec![];
+    let mut chosen = HashMap::new();
+    for (key, value) in fields {
+        let Some(team) = key.strip_prefix("team_") else { continue };
+        let team: Uuid = team.parse().map_err(|_| bad())?;
+        let division = match value.as_str() {
+            "" => None,
+            v => Some(v.parse::<Uuid>().map_err(|_| bad())?),
+        };
+        chosen.insert(team, value);
+        assignments.push((team, division));
+    }
+    let error = match placement::assign_season_teams(&state.db, sid, &assignments).await {
+        Ok(()) => return Ok(Redirect::to(&format!("/admin/saisons/{id}/placement?saved=1")).into_response()),
+        Err(Error::RosterTooSmall { season_team_id, size }) => {
+            let board = placement::placement_board(&state.db, sid).await?;
+            let name = board
+                .divisions
+                .iter()
+                .flat_map(|d| &d.teams)
+                .chain(&board.unplaced)
+                .find(|t| t.season_team_id == season_team_id)
+                .map_or_else(|| season_team_id.to_string(), |t| t.team_name.clone());
+            format!("L'équipe « {name} » n'a que {size} joueur(s) actif(s) : placement impossible (4 minimum).")
+        }
+        Err(e) => svc::<()>(Err(e))?.unwrap_err(),
+    };
+    placement_page(&state, user.discord_username, &id, &chosen, Some(error), false).await
 }

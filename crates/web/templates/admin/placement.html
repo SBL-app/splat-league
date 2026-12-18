@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+{% let sid = overview.season.id %}
+<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › Placement</nav>
+<h1>Placement des équipes — {{ overview.season.name }}</h1>
+{% if saved %}<p role="status">Placement enregistré.</p>{% endif %}
+{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+
+<form method="post" action="/admin/saisons/{{ sid }}/placement">
+  <div class="placement-board">
+    {% for c in columns %}
+    <section class="placement-column" aria-labelledby="col-{{ c.id }}">
+      <h2 id="col-{{ c.id }}">{{ c.rank }}. {{ c.name }}</h2>
+      {% if c.has_schedule %}<p>Calendrier généré : lecture seule.</p>{% endif %}
+      {% if c.teams.is_empty() %}<p>Aucune équipe.</p>{% endif %}
+      <ul>
+        {% for t in c.teams %}{% include "admin/placement_team.html" %}{% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+    <section class="placement-column" aria-labelledby="col-unplaced">
+      <h2 id="col-unplaced">À placer</h2>
+      {% if unplaced.is_empty() %}<p>Aucune équipe à placer.</p>{% endif %}
+      <ul>
+        {% for t in unplaced %}{% include "admin/placement_team.html" %}{% endfor %}
+      </ul>
+    </section>
+  </div>
+  {% if has_editable %}<p><button type="submit">Enregistrer le placement</button></p>{% endif %}
+</form>
+{% endblock %}

@@ -129,6 +129,55 @@ impl Ctx {
     }
 }
 
+impl Ctx {
+    /// Équipe inscrite (division facultative) avec `players` joueurs actifs ; renvoie l'id de `season_teams`.
+    async fn registered(&self, season: Uuid, name: &str, division: Option<Uuid>, players: usize) -> Uuid {
+        let team: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+            .bind(self.org)
+            .bind(name)
+            .fetch_one(&self.db)
+            .await
+            .unwrap();
+        let st: Uuid = sqlx::query_scalar(
+            "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id",
+        )
+        .bind(self.org)
+        .bind(season)
+        .bind(team)
+        .bind(division)
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        for i in 0..players {
+            let user: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ($1, $1) returning id")
+                .bind(format!("{name}-{i}"))
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            sqlx::query(
+                "insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)",
+            )
+            .bind(self.org)
+            .bind(season)
+            .bind(st)
+            .bind(user)
+            .execute(&self.db)
+            .await
+            .unwrap();
+        }
+        st
+    }
+
+    async fn set_status(&self, season: Uuid, status: &str) {
+        sqlx::query("update seasons set status = $2::season_status where id = $1")
+            .bind(season)
+            .bind(status)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+}
+
 async fn read(res: Response<Body>) -> (StatusCode, String) {
     let status = res.status();
     if status.is_redirection() {
@@ -312,4 +361,82 @@ async fn statut_divisions_et_referents(db: PgPool) {
 
     assert_eq!(c.post(&format!("{d}/supprimer"), &c.admin, "").await.0, StatusCode::SEE_OTHER);
     assert_eq!(c.count("divisions").await, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn placement_acces_et_rendu(db: PgPool) {
+    let c = setup(db).await;
+    let (season, divs) = c.season(&["Alpha", "Beta"]).await;
+    c.registered(season, "Placée", Some(divs[0]), 4).await;
+    c.registered(season, "AttendNom", None, 5).await;
+    c.registered(season, "Petite", None, 3).await;
+    let uri = format!("/admin/saisons/{season}/placement");
+
+    assert_eq!(c.get(&uri, &c.staff).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.get(&uri, "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&uri, &c.staff, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&uri, "", "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.get(&format!("/admin/saisons/{}/placement", Uuid::new_v4()), &c.admin).await.0, StatusCode::NOT_FOUND);
+
+    let (st, html) = c.get(&uri, &c.admin).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("1. Alpha") && html.contains("2. Beta") && html.contains("À placer"));
+    assert!(html.contains("Placée") && html.contains("AttendNom") && html.contains("Petite"));
+    assert_eq!(html.matches("<select").count(), 3);
+    assert_eq!(html.matches("placement-small").count(), 1);
+    assert!(html.contains("Enregistrer le placement"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn placement_action(db: PgPool) {
+    let c = setup(db).await;
+    let (season, divs) = c.season(&["Alpha", "Beta"]).await;
+    let ok = c.registered(season, "Prête", None, 4).await;
+    let small = c.registered(season, "Petite", None, 3).await;
+    let uri = format!("/admin/saisons/{season}/placement");
+    let division_of = |st: Uuid| {
+        let db = c.db.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<Uuid>>("select division_id from season_teams where id = $1")
+                .bind(st)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+
+    // Saison en brouillon : refus du service affiché.
+    let form = format!("team_{ok}={}&team_{small}=", divs[0]);
+    let (st, html) = c.post(&uri, &c.admin, &form).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(html.contains("interdit cette modification"));
+
+    c.set_status(season, "registration").await;
+    // Roster trop petit : rien n'est écrit, même pour l'équipe valide.
+    let form = format!("team_{ok}={}&team_{small}={}", divs[0], divs[0]);
+    let (st, html) = c.post(&uri, &c.admin, &form).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(html.contains("« Petite » n&#39;a que 3 joueur(s)") || html.contains("« Petite » n'a que 3 joueur(s)"));
+    assert_eq!((division_of(ok).await, division_of(small).await), (None, None));
+
+    // Placement accepté.
+    let (st, loc) = c.post(&uri, &c.admin, &format!("team_{ok}={}&team_{small}=", divs[1])).await;
+    assert_eq!((st, loc.as_str()), (StatusCode::SEE_OTHER, format!("{uri}?saved=1").as_str()));
+    assert_eq!(division_of(ok).await, Some(divs[1]));
+    assert!(c.get(&format!("{uri}?saved=1"), &c.admin).await.1.contains("Placement enregistré"));
+
+    // Division avec calendrier : lecture seule et refus côté serveur.
+    c.registered(season, "Deuxième", Some(divs[1]), 4).await;
+    assert_eq!(
+        c.post(&format!("/admin/saisons/{season}/divisions/{}/generer", divs[1]), &c.admin, "").await.0,
+        StatusCode::SEE_OTHER
+    );
+    let (_, html) = c.get(&uri, &c.admin).await;
+    assert!(html.contains("lecture seule"));
+    assert_eq!(html.matches("<select").count(), 1); // seule « Petite » reste placable
+    assert!(!html.contains(&format!(r#"value="{}""#, divs[1])));
+    let (st, html) = c.post(&uri, &c.admin, &format!("team_{small}={}", divs[1])).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà un calendrier"));
+
+    assert_eq!(c.post(&uri, &c.admin, "team_nope=").await.0, StatusCode::BAD_REQUEST);
 }
