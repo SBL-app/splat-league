@@ -9,10 +9,16 @@ use uuid::Uuid;
 
 use crate::teams::{captain_side, is_captain};
 use crate::week_config::{WeekConfig, week_config};
-use crate::{Db, DisputeStatus, Error, MapMode, Match, MatchStatus, Result, Ts, match_scores::games_of, ts};
+use crate::{Db, DisputeStatus, Error, MapMode, Match, MatchKind, MatchStatus, Result, Ts, match_scores::games_of, ts};
 
 struct Head {
     organization_id: Uuid,
+    division_id: Uuid,
+    kind: MatchKind,
+    playoff_round: Option<i32>,
+    forfeit_loser: Option<String>,
+    historical_score_a: Option<i32>,
+    historical_score_b: Option<i32>,
     week_id: Uuid,
     team_a_id: Uuid,
     team_b_id: Uuid,
@@ -25,7 +31,9 @@ struct Head {
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     sqlx::query_as!(
         Head,
-        r#"select organization_id, week_id, team_a_id, team_b_id, status as "status: _", reported_by, validation_deadline as "validation_deadline: _"
+        r#"select organization_id, division_id, kind as "kind: _", playoff_round, forfeit_loser,
+                  historical_score_a, historical_score_b,
+                  week_id, team_a_id, team_b_id, status as "status: _", reported_by, validation_deadline as "validation_deadline: _"
            from matches where id = $1 for update"#,
         match_id
     )
@@ -197,6 +205,40 @@ async fn close_dispute(conn: &mut PgConnection, match_id: Uuid, staff_user_id: U
     Ok(())
 }
 
+fn other(s: Side) -> Side {
+    if s == Side::A { Side::B } else { Side::A }
+}
+
+/// Vainqueur actuel du match d'après son état enregistré (`None` : pas encore de résultat).
+async fn current_winner(conn: &mut PgConnection, match_id: Uuid, m: &Head) -> Result<Option<Side>> {
+    if let Some(loser) = m.forfeit_loser.as_deref().and_then(Side::parse) {
+        return Ok(Some(other(loser)));
+    }
+    if let (Some(a), Some(b)) = (m.historical_score_a, m.historical_score_b) {
+        return Ok(Some(if a > b { Side::A } else { Side::B }));
+    }
+    let games = games_of(conn, &[match_id]).await?.remove(&match_id).unwrap_or_default();
+    Ok(compute_score(&games).ok().map(|s| s.winner))
+}
+
+/// Playoffs : une fois le tour suivant créé, on ne change plus le vainqueur du tour courant (tableau incohérent).
+async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &Head, new_winner: Side) -> Result<()> {
+    let (MatchKind::Playoff, Some(round)) = (m.kind, m.playoff_round) else { return Ok(()) };
+    let next = sqlx::query_scalar!(
+        r#"select count(*) as "n!" from matches where division_id = $1 and kind = 'playoff' and playoff_round > $2"#,
+        m.division_id,
+        round
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if next > 0 && current_winner(conn, match_id, m).await? != Some(new_winner) {
+        return Err(Error::InvalidTransition(
+            "le tour suivant des playoffs existe déjà : le vainqueur ne peut plus changer".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Le staff fixe le résultat (saisie, litige, correction d'un match déjà validé ou forfait).
 pub async fn staff_set_result(
     db: &Db,
@@ -211,12 +253,21 @@ pub async fn staff_set_result(
     if m.status == MatchStatus::Unscheduled {
         return Err(Error::InvalidTransition("match non planifié".into()));
     }
+    let resolution = resolution.map(str::trim).filter(|r| !r.is_empty());
+    if m.status == MatchStatus::Disputed && resolution.is_none() {
+        return Err(Error::EmptyReason);
+    }
+    let new_winner = match &outcome {
+        Outcome::Games(games) => compute_score(games)?.winner,
+        Outcome::Forfeit(loser) => other(*loser),
+    };
+    guard_next_playoff_round(&mut tx, match_id, &m, new_winner).await?;
     match &outcome {
         Outcome::Games(games) => {
-            compute_score(games)?;
             replace_games(&mut tx, match_id, m.organization_id, games).await?;
             sqlx::query!(
-                "update matches set status = 'validated', forfeit_loser = null, validation_deadline = null where id = $1",
+                "update matches set status = 'validated', forfeit_loser = null, validation_deadline = null,
+                 historical_score_a = null, historical_score_b = null where id = $1",
                 match_id
             )
             .execute(&mut *tx)
@@ -225,7 +276,8 @@ pub async fn staff_set_result(
         Outcome::Forfeit(loser) => {
             sqlx::query!("delete from games where match_id = $1 and number >= 1", match_id).execute(&mut *tx).await?;
             sqlx::query!(
-                "update matches set status = 'forfeit', forfeit_loser = $2, validation_deadline = null where id = $1",
+                "update matches set status = 'forfeit', forfeit_loser = $2, validation_deadline = null,
+                 historical_score_a = null, historical_score_b = null where id = $1",
                 match_id,
                 loser.code()
             )
@@ -240,6 +292,10 @@ pub async fn staff_set_result(
 
 /// Litige rejeté : le score soumis est validé tel quel.
 pub async fn resolve_dispute_keep_score(db: &Db, match_id: Uuid, staff_user_id: Uuid, resolution: &str) -> Result<()> {
+    let resolution = resolution.trim();
+    if resolution.is_empty() {
+        return Err(Error::EmptyReason);
+    }
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if m.status != MatchStatus::Disputed {

@@ -328,3 +328,8 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid 
 .field label { display: block; font-weight: bold; }
 .form-ok { color: var(--color-success, var(--color-text)); }
 .me-history th, .me-history td { text-align: left; }
+
+/* ==== Back-office : file « à traiter » ==== */
+.queue-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
+.queue-section { margin-bottom: var(--space-5); }
+.queue-section td, .queue-section th { text-align: left; }
