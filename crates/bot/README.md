@@ -67,3 +67,13 @@ commencée dont `weeks.standings_posted_at` est nul, saison `running`, poste le 
 (`SITE_URL` pour le lien). Une division sans `results_channel_id` est ignorée (réessayée ensuite) ; plusieurs semaines
 manquées : seule la plus récente est postée, les anciennes sont marquées sans envoi. `standings_posted_at` est écrit
 après l'envoi réussi. Aucune permission supplémentaire (« Envoyer des messages » dans `#résultats`).
+
+## Pré-saison (#27)
+
+Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
+
+- `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue passe « non joué » (`not_played`),
+  sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
+- `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
+  si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
+  précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.

@@ -364,6 +364,26 @@ pub async fn generate_preseason_round(db: &Db, season_id: Uuid, round: i32, opts
     Ok(out)
 }
 
+/// Rondes de pré-saison dues (saison, ronde) : ronde ≥ 2 commencée (`starts_at` <= `now`), pas encore générée, ronde
+/// précédente générée (sinon la génération échouerait à chaque tour), saison non terminée. Ordre : saison, ronde.
+pub async fn due_preseason_rounds(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid, i32)>> {
+    let rows = sqlx::query!(
+        r#"select d.season_id, w.index from weeks w
+           join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id
+           where w.kind = 'preseason' and d.kind = 'preseason' and s.status <> 'finished' and w.index >= 2 and w.starts_at <= $1
+             and not exists (select 1 from matches where week_id = w.id)
+             and not exists (select 1 from preseason_byes where week_id = w.id)
+             and exists (select 1 from weeks p where p.division_id = w.division_id and p.index = w.index - 1
+                         and (exists (select 1 from matches where week_id = p.id)
+                              or exists (select 1 from preseason_byes where week_id = p.id)))
+           order by d.season_id, w.index"#,
+        ts(now) as crate::Ts
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.season_id, r.index)).collect())
+}
+
 /// Supprime les matchs et le bye de la ronde puis la régénère. Refusée dès qu'un match de la ronde est planifié
 /// ou a quitté l'état « non planifié ». Les rondes suivantes ne sont pas touchées : le staff doit les régénérer
 /// lui-même (leur appariement dépend des résultats de celle-ci).
