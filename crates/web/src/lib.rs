@@ -3,6 +3,7 @@
 extern crate self as splat_web;
 
 pub mod admin;
+mod admin_queue;
 pub mod auth;
 pub mod config;
 mod legacy;
@@ -65,6 +66,11 @@ pub fn router(state: AppState) -> Router {
         .route("/invitations/{token}", get(team::invite_show).post(team::invite_accept))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))
+        .route("/admin/a-traiter", get(admin_queue::queue))
+        .route("/admin/a-traiter/{match_id}", get(admin_queue::match_get))
+        .route("/admin/a-traiter/{match_id}/valider", post(admin_queue::keep_post))
+        .route("/admin/a-traiter/{match_id}/score", post(admin_queue::score_post))
+        .route("/admin/a-traiter/{match_id}/forfait", post(admin_queue::forfeit_post))
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))
