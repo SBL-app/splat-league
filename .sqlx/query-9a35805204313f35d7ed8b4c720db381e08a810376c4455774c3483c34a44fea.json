@@ -1,0 +1,126 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id as match_id, dv.name as division_name, ta.name as team_a, tb.name as team_b,\n                  m.kind as \"kind: MatchKind\", w.kind as \"week_kind: WeekKind\", m.scheduled_at as \"scheduled_at: Ts\"\n           from matches m\n           join weeks w on w.id = m.week_id\n           join divisions dv on dv.id = m.division_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.organization_id = $1 and m.status = 'staff_decision' and ($2::uuid[] is null or m.division_id = any($2))\n           order by m.created_at, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "division_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "team_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind: MatchKind",
+        "type_info": {
+          "Custom": {
+            "name": "match_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "tiebreak",
+                "playoff",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "week_kind: WeekKind",
+        "type_info": {
+          "Custom": {
+            "name": "week_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "catchup",
+                "tiebreak",
+                "playoff",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "scheduled_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "scheduled_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "9a35805204313f35d7ed8b4c720db381e08a810376c4455774c3483c34a44fea"
+}

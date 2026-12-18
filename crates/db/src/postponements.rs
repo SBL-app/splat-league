@@ -212,6 +212,16 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     {
         return Ok(None);
     }
+    // Saison terminée (ou pas lancée) : aucune sanction, même par appel direct.
+    let running = sqlx::query_scalar!(
+        r#"select s.status = 'running' as "running!" from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
+        m.division_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if running != Some(true) {
+        return Ok(None);
+    }
     lock_teams(&mut tx, vec![m.team_a_id, m.team_b_id]).await?;
     let outcome = resolve_deadline(DeadlineInput {
         kind: m.kind.to_core(),
@@ -249,6 +259,19 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     }
     tx.commit().await?;
     Ok(Some(outcome))
+}
+
+/// Matchs à traiter par [`apply_deadline`] : saison en cours, non terminés, hors pré-saison (jamais de sanction), semaine échue.
+pub async fn matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select m.id from matches m join weeks w on w.id = m.week_id
+         join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
+         where s.status = 'running' and m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text <> 'preseason' and w.ends_at < $1
+         order by w.ends_at, m.id",
+        crate::ts(now) as Ts
+    )
+    .fetch_all(db)
+    .await?)
 }
 
 #[derive(Debug, Clone)]
