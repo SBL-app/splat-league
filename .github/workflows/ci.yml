@@ -110,3 +110,7 @@ jobs:
       # Image `backup` : dump, restauration dans une base neuve, comparaison ligne à ligne, rotation, alertes.
       - name: Test de sauvegarde et restauration
         run: deploy/backup/test-restore.sh
+
+      # docker-compose.prod.yml : syntaxe, profils, pile sans profil jusqu'à web healthy, isolation de postgres.
+      - name: Test de la pile de production
+        run: scripts/docker-smoke-compose.sh
