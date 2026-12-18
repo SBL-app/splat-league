@@ -24,7 +24,7 @@ struct MatchRow {
     week_ends_at: Ts,
 }
 
-/// Verrouille le match (et sa semaine actuelle) pour la durée de la transaction.
+/// Verrouille le match pour la durée de la transaction et lit sa semaine actuelle.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow> {
     // Verrou seul d'abord : un `for update of m` sur la jointure ignorerait la ligne si un
     // concurrent change `week_id` (rattrapage), Postgres réévaluant avec l'ancienne semaine.
