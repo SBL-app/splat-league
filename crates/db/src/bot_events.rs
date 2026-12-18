@@ -41,12 +41,12 @@ pub async fn enqueue_bot_event(
     .await?)
 }
 
-/// Événements non traités et non abandonnés, créés avant `now`, du plus ancien au plus récent.
+/// Événements non traités, non abandonnés et disponibles à `now` (délai de reprise écoulé), du plus ancien au plus récent.
 pub async fn claim_bot_events(db: &Db, limit: i64, now: jiff::Timestamp) -> Result<Vec<BotEventRow>> {
     Ok(sqlx::query_as!(
         BotEventRow,
         "select id, organization_id, kind, payload, attempts from bot_events
-         where processed_at is null and failed_at is null and created_at <= $2
+         where processed_at is null and failed_at is null and available_at <= $2
          order by created_at, id limit $1",
         limit,
         ts(now) as Ts
@@ -60,10 +60,12 @@ pub async fn mark_bot_event_done(db: &Db, id: Uuid, now: jiff::Timestamp) -> Res
     Ok(())
 }
 
-/// Une tentative de plus ; à `MAX_ATTEMPTS`, l'événement est abandonné (jamais relu, gardé pour diagnostic).
+/// Une tentative de plus, relance après 30 s × 2^tentatives déjà faites (30 s, 1 min, 2 min, 4 min) ; à `MAX_ATTEMPTS`,
+/// l'événement est abandonné (jamais relu, gardé pour diagnostic).
 pub async fn mark_bot_event_failed(db: &Db, id: Uuid, error: &str, now: jiff::Timestamp) -> Result<()> {
     sqlx::query!(
         "update bot_events set attempts = attempts + 1, last_error = $2,
+                available_at = $3::timestamptz + interval '30 seconds' * power(2, attempts),
                 failed_at = case when attempts + 1 >= $4 then $3::timestamptz end
          where id = $1",
         id,
