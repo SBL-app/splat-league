@@ -1,0 +1,90 @@
+//! File d'événements site -> bot (SPEC §15). Le site écrit dans la transaction métier, le bot consomme.
+
+use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{Db, Result, Ts, ts};
+
+/// Tentatives avant abandon (`failed_at`).
+pub const MAX_ATTEMPTS: i32 = 5;
+
+/// Événements connus. Vide pour l'instant : chaque ticket consommateur y ajoute sa variante.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "payload")]
+pub enum BotEvent {}
+
+/// Ligne de la file, `payload` non typé : le gestionnaire du `kind` le décode.
+#[derive(Debug, Clone)]
+pub struct BotEventRow {
+    pub id: Uuid,
+    pub organization_id: Uuid,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub attempts: i32,
+}
+
+/// À appeler dans la transaction de l'écriture métier : l'événement existe si et seulement si elle a eu lieu.
+pub async fn enqueue_bot_event(
+    tx: &mut PgConnection,
+    organization_id: Uuid,
+    kind: &str,
+    payload: &serde_json::Value,
+) -> Result<Uuid> {
+    Ok(sqlx::query_scalar!(
+        "insert into bot_events (organization_id, kind, payload) values ($1, $2, $3) returning id",
+        organization_id,
+        kind,
+        payload
+    )
+    .fetch_one(tx)
+    .await?)
+}
+
+/// Événements non traités et non abandonnés, créés avant `now`, du plus ancien au plus récent.
+pub async fn claim_bot_events(db: &Db, limit: i64, now: jiff::Timestamp) -> Result<Vec<BotEventRow>> {
+    Ok(sqlx::query_as!(
+        BotEventRow,
+        "select id, organization_id, kind, payload, attempts from bot_events
+         where processed_at is null and failed_at is null and created_at <= $2
+         order by created_at, id limit $1",
+        limit,
+        ts(now) as Ts
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn mark_bot_event_done(db: &Db, id: Uuid, now: jiff::Timestamp) -> Result<()> {
+    sqlx::query!("update bot_events set processed_at = $2 where id = $1", id, ts(now) as Ts).execute(db).await?;
+    Ok(())
+}
+
+/// Une tentative de plus ; à `MAX_ATTEMPTS`, l'événement est abandonné (jamais relu, gardé pour diagnostic).
+pub async fn mark_bot_event_failed(db: &Db, id: Uuid, error: &str, now: jiff::Timestamp) -> Result<()> {
+    sqlx::query!(
+        "update bot_events set attempts = attempts + 1, last_error = $2,
+                failed_at = case when attempts + 1 >= $4 then $3::timestamptz end
+         where id = $1",
+        id,
+        error,
+        ts(now) as Ts,
+        MAX_ATTEMPTS
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Abandon immédiat (pas de gestionnaire : réessayer ne changerait rien).
+pub async fn abandon_bot_event(db: &Db, id: Uuid, error: &str, now: jiff::Timestamp) -> Result<()> {
+    sqlx::query!(
+        "update bot_events set attempts = attempts + 1, last_error = $2, failed_at = $3 where id = $1",
+        id,
+        error,
+        ts(now) as Ts
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update bot_events set attempts = attempts + 1, last_error = $2,\n                failed_at = case when attempts + 1 >= $4 then $3::timestamptz end\n         where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb2b9f8c5afd54bfc86015ee46fd82b6bb5b38c0efc4d01b2bc4a6505a7a0d10"
+}

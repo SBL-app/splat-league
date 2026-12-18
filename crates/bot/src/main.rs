@@ -26,13 +26,19 @@ async fn main() -> anyhow::Result<()> {
         .build();
     let mut client = serenity::ClientBuilder::new(&env.token, serenity::GatewayIntents::GUILDS).framework(framework).await?;
 
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    // Aucun gestionnaire pour l'instant : chaque ticket consommateur enregistre le sien.
+    let events = tokio::spawn(splat_bot::events::run(db.clone(), Default::default(), stop_rx));
+
     let shards = client.shard_manager.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
         tracing::info!("Signal reçu, arrêt.");
+        let _ = stop_tx.send(true);
         shards.shutdown_all().await;
     });
     client.start().await?;
+    events.await?;
     db.close().await;
     Ok(())
 }

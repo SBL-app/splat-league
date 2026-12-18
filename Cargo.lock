@@ -2258,12 +2258,15 @@ name = "splat-bot"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jiff",
  "poise",
+ "serde_json",
  "splat-db",
  "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
