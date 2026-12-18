@@ -1,0 +1,583 @@
+//! Lectures publiques (accueil, saison, calendrier, match, équipes, joueur). Aucune donnée non publique :
+//! ni id Discord, ni jeton, ni `nintendo_links`.
+
+use std::collections::HashMap;
+
+use jiff::Timestamp;
+use splat_core::score::Score;
+use splat_core::standings::StandingRow;
+use splat_core::{Game, Side};
+use uuid::Uuid;
+
+use crate::match_scores::{division_matches, games_of, scores};
+use crate::players::{NameEntry, player_profile};
+use crate::standings::{DivisionLink, StandingLine, division_standings};
+use crate::teams::{RosterMember, team_roster};
+use crate::{Db, Error, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts};
+
+#[derive(Debug, Clone)]
+pub struct TeamName {
+    pub team_id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeasonLine {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RunningSeason {
+    pub id: Uuid,
+    pub name: String,
+    /// Semaines régulières commencées (0 avant la première).
+    pub current_week: i64,
+    pub regular_weeks: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RegistrationSeason {
+    pub id: Uuid,
+    pub name: String,
+    /// Équipes inscrites, par ordre alphabétique (leur nombre = `teams.len()`).
+    pub teams: Vec<TeamName>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HomeSummary {
+    pub running: Option<RunningSeason>,
+    pub registration: Option<RegistrationSeason>,
+    pub finished: Vec<SeasonLine>,
+}
+
+async fn registered_teams(db: &Db, season_id: Uuid) -> Result<Vec<TeamName>> {
+    Ok(sqlx::query_as!(
+        TeamName,
+        "select t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id
+         where st.season_id = $1 order by lower(t.name), t.name",
+        season_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn home_summary(db: &Db, organization_id: Uuid, now: Timestamp) -> Result<HomeSummary> {
+    let latest = |status: SeasonStatus| async move {
+        sqlx::query!(
+            r#"select id, name from seasons where organization_id = $1 and status = $2
+               order by first_monday desc limit 1"#,
+            organization_id,
+            status as SeasonStatus
+        )
+        .fetch_optional(db)
+        .await
+    };
+    let running = match latest(SeasonStatus::Running).await? {
+        Some(s) => {
+            let w = sqlx::query!(
+                r#"select count(distinct w.index) filter (where w.starts_at <= $2) as "current!",
+                          count(distinct w.index) as "total!"
+                   from weeks w join divisions d on d.id = w.division_id
+                   where d.season_id = $1 and w.kind = 'regular'"#,
+                s.id,
+                ts(now) as _
+            )
+            .fetch_one(db)
+            .await?;
+            Some(RunningSeason { id: s.id, name: s.name, current_week: w.current, regular_weeks: w.total })
+        }
+        None => None,
+    };
+    let registration = match latest(SeasonStatus::Registration).await? {
+        Some(s) => Some(RegistrationSeason { teams: registered_teams(db, s.id).await?, id: s.id, name: s.name }),
+        None => None,
+    };
+    let finished = sqlx::query_as!(
+        SeasonLine,
+        "select id, name from seasons where organization_id = $1 and status = 'finished'
+         order by first_monday desc limit 5",
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(HomeSummary { running, registration, finished })
+}
+
+#[derive(Debug, Clone)]
+pub struct DivisionSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub rank: i32,
+    /// Trois premiers du classement.
+    pub top: Vec<StandingLine>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeasonWeek {
+    pub index: i32,
+    pub kind: WeekKind,
+    pub starts_at: Ts,
+    pub ends_at: Ts,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeasonPage {
+    pub id: Uuid,
+    pub name: String,
+    pub status: SeasonStatus,
+    pub first_monday: SqlDate,
+    pub divisions: Vec<DivisionSummary>,
+    /// Semaines de la saison (toutes divisions confondues, dates min/max par index).
+    pub weeks: Vec<SeasonWeek>,
+    /// Équipes inscrites, placées ou non : uniquement pour une saison en inscription.
+    pub registered_teams: Option<Vec<TeamName>>,
+}
+
+pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>> {
+    let Some(s) = sqlx::query!(
+        r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+           from seasons where id = $1 and status <> 'draft'"#,
+        season_id
+    )
+    .fetch_optional(db)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let mut divisions = vec![];
+    for d in
+        sqlx::query!("select id, name, rank from divisions where season_id = $1 order by rank", season_id).fetch_all(db).await?
+    {
+        let top = division_standings(db, d.id).await?.map(|st| st.rows.into_iter().take(3).collect()).unwrap_or_default();
+        divisions.push(DivisionSummary { id: d.id, name: d.name, rank: d.rank, top });
+    }
+    let weeks = sqlx::query_as!(
+        SeasonWeek,
+        r#"select w.index, w.kind as "kind: _", min(w.starts_at) as "starts_at!: _", max(w.ends_at) as "ends_at!: _"
+           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1
+           group by w.index, w.kind order by w.index"#,
+        season_id
+    )
+    .fetch_all(db)
+    .await?;
+    let registered_teams =
+        if s.status == SeasonStatus::Registration { Some(registered_teams(db, season_id).await?) } else { None };
+    Ok(Some(SeasonPage {
+        id: s.id,
+        name: s.name,
+        status: s.status,
+        first_monday: s.first_monday,
+        divisions,
+        weeks,
+        registered_teams,
+    }))
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamRef {
+    pub season_team_id: Uuid,
+    pub team_id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScheduleMatch {
+    pub id: Uuid,
+    pub kind: MatchKind,
+    pub status: MatchStatus,
+    pub team_a: TeamRef,
+    pub team_b: TeamRef,
+    pub scheduled_at: Option<Ts>,
+    /// `None` tant que le match n'est pas terminé.
+    pub score: Option<Score>,
+    /// Reporté : joué (ou à jouer) dans une autre semaine que celle d'origine.
+    pub postponed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScheduleWeek {
+    pub id: Uuid,
+    pub index: i32,
+    pub kind: WeekKind,
+    pub starts_at: Ts,
+    pub ends_at: Ts,
+    pub matches: Vec<ScheduleMatch>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DivisionSchedule {
+    pub division_id: Uuid,
+    pub division_name: String,
+    pub season_id: Uuid,
+    pub season_name: String,
+    pub weeks: Vec<ScheduleWeek>,
+}
+
+async fn division_teams(db: &Db, division_id: Uuid) -> Result<HashMap<Uuid, TeamRef>> {
+    Ok(sqlx::query_as!(
+        TeamRef,
+        "select st.id as season_team_id, t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id
+         where st.division_id = $1",
+        division_id
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|t| (t.season_team_id, t))
+    .collect())
+}
+
+/// Équipe d'un match : connue de la division, sinon (équipe déplacée) lue en base.
+async fn team_ref(db: &Db, known: &HashMap<Uuid, TeamRef>, season_team_id: Uuid) -> Result<TeamRef> {
+    if let Some(t) = known.get(&season_team_id) {
+        return Ok(t.clone());
+    }
+    sqlx::query_as!(
+        TeamRef,
+        "select st.id as season_team_id, t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id
+         where st.id = $1",
+        season_team_id
+    )
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::TeamNotFound)
+}
+
+pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<DivisionSchedule>> {
+    let Some(head) = crate::standings::division_head(db, division_id).await?.filter(|h| h.season_status != SeasonStatus::Draft)
+    else {
+        return Ok(None);
+    };
+    let teams = division_teams(db, division_id).await?;
+    let mut conn = db.acquire().await?;
+    let matches = division_matches(&mut conn, division_id).await?;
+    let by_id = scores(&mut conn, &matches).await?;
+    let originals: HashMap<Uuid, Uuid> =
+        sqlx::query!("select id, original_week_id from matches where division_id = $1", division_id)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .map(|r| (r.id, r.original_week_id))
+            .collect();
+    let mut weeks: Vec<ScheduleWeek> = sqlx::query!(
+        r#"select id, index, kind as "kind: WeekKind", starts_at as "starts_at: Ts", ends_at as "ends_at: Ts"
+           from weeks where division_id = $1 order by index"#,
+        division_id
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|w| ScheduleWeek { id: w.id, index: w.index, kind: w.kind, starts_at: w.starts_at, ends_at: w.ends_at, matches: vec![] })
+    .collect();
+    for m in matches {
+        let item = ScheduleMatch {
+            id: m.id,
+            kind: m.kind,
+            status: m.status,
+            team_a: team_ref(db, &teams, m.team_a_id).await?,
+            team_b: team_ref(db, &teams, m.team_b_id).await?,
+            scheduled_at: m.scheduled_at,
+            score: by_id.get(&m.id).copied(),
+            postponed: originals.get(&m.id) != Some(&m.week_id),
+        };
+        if let Some(w) = weeks.iter_mut().find(|w| w.id == m.week_id) {
+            w.matches.push(item);
+        }
+    }
+    Ok(Some(DivisionSchedule {
+        division_id,
+        division_name: head.name,
+        season_id: head.season_id,
+        season_name: head.season_name,
+        weeks,
+    }))
+}
+
+#[derive(Debug, Clone)]
+pub struct WeekRef {
+    pub index: i32,
+    pub kind: WeekKind,
+    pub starts_at: Ts,
+    pub ends_at: Ts,
+}
+
+#[derive(Debug, Clone)]
+pub struct GameLine {
+    pub game: Game,
+    /// Manche 0 : pick/ban, non comptée dans le score.
+    pub is_pickban: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PickbanLine {
+    pub game_number: i32,
+    pub kind: PickbanKind,
+    pub side: Side,
+    pub stage: Option<String>,
+    pub timed_out: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchPage {
+    pub id: Uuid,
+    pub kind: MatchKind,
+    pub status: MatchStatus,
+    pub division: DivisionLink,
+    pub season: SeasonLine,
+    pub team_a: TeamRef,
+    pub team_b: TeamRef,
+    pub week: WeekRef,
+    pub original_week: WeekRef,
+    pub postponed: bool,
+    pub scheduled_at: Option<Ts>,
+    pub score: Option<Score>,
+    pub games: Vec<GameLine>,
+    /// Bans et picks dans l'ordre (vide hors pick/ban).
+    pub pickban: Vec<PickbanLine>,
+    pub roster_a: Vec<RosterMember>,
+    pub roster_b: Vec<RosterMember>,
+}
+
+async fn week_ref(db: &Db, week_id: Uuid) -> Result<WeekRef> {
+    Ok(sqlx::query_as!(
+        WeekRef,
+        r#"select index, kind as "kind: _", starts_at as "starts_at: _", ends_at as "ends_at: _" from weeks where id = $1"#,
+        week_id
+    )
+    .fetch_one(db)
+    .await?)
+}
+
+pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
+    let Some(orig) =
+        sqlx::query!("select division_id, original_week_id from matches where id = $1", match_id).fetch_optional(db).await?
+    else {
+        return Ok(None);
+    };
+    let mut conn = db.acquire().await?;
+    let all = division_matches(&mut conn, orig.division_id).await?;
+    let Some(m) = all.into_iter().find(|m| m.id == match_id) else { return Ok(None) };
+    let score = scores(&mut conn, std::slice::from_ref(&m)).await?.remove(&m.id);
+    let mut games: Vec<GameLine> = games_of(&mut conn, &[m.id])
+        .await?
+        .remove(&m.id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|game| GameLine { is_pickban: game.number == 0, game })
+        .collect();
+    games.sort_by_key(|g| g.game.number);
+    let pickban = sqlx::query!(
+        r#"select game_number, kind as "kind: PickbanKind", side, stage, timed_out
+           from pickban_actions where match_id = $1 order by at, created_at"#,
+        m.id
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .filter_map(|r| {
+        Some(PickbanLine {
+            game_number: r.game_number,
+            kind: r.kind,
+            side: Side::parse(&r.side)?,
+            stage: r.stage,
+            timed_out: r.timed_out,
+        })
+    })
+    .collect();
+    let head = crate::standings::division_head(db, m.division_id).await?.ok_or(Error::DivisionNotFound)?;
+    if head.season_status == SeasonStatus::Draft {
+        return Ok(None);
+    }
+    let known = HashMap::new();
+    let (roster_a, roster_b) = (team_roster(db, m.team_a_id).await?, team_roster(db, m.team_b_id).await?);
+    Ok(Some(MatchPage {
+        id: m.id,
+        kind: m.kind,
+        status: m.status,
+        division: DivisionLink { id: head.id, name: head.name, rank: head.rank },
+        season: SeasonLine { id: head.season_id, name: head.season_name },
+        team_a: team_ref(db, &known, m.team_a_id).await?,
+        team_b: team_ref(db, &known, m.team_b_id).await?,
+        week: week_ref(db, m.week_id).await?,
+        original_week: week_ref(db, orig.original_week_id).await?,
+        postponed: m.week_id != orig.original_week_id,
+        scheduled_at: m.scheduled_at,
+        score,
+        games,
+        pickban,
+        roster_a: roster_a.members,
+        roster_b: roster_b.members,
+    }))
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub last_season: Option<SeasonLine>,
+    pub last_division: Option<DivisionLink>,
+}
+
+/// Équipes de l'organisation (ordre alphabétique) avec leur dernière saison et leur division dans celle-ci.
+pub async fn teams_directory(db: &Db, organization_id: Uuid) -> Result<Vec<TeamEntry>> {
+    let rows = sqlx::query!(
+        r#"select t.id, t.name, s.id as "season_id?", s.name as "season_name?",
+                  d.id as "division_id?", d.name as "division_name?", d.rank as "division_rank?"
+           from teams t
+           left join lateral (
+               select st.season_id, st.division_id from season_teams st join seasons s on s.id = st.season_id
+               where st.team_id = t.id and s.status <> 'draft' order by s.first_monday desc limit 1
+           ) last on true
+           left join seasons s on s.id = last.season_id
+           left join divisions d on d.id = last.division_id
+           where t.organization_id = $1 order by lower(t.name), t.name"#,
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| TeamEntry {
+            id: r.id,
+            name: r.name,
+            last_season: r.season_id.zip(r.season_name).map(|(id, name)| SeasonLine { id, name }),
+            last_division: r.division_id.zip(r.division_name).zip(r.division_rank).map(|((id, name), rank)| DivisionLink {
+                id,
+                name,
+                rank,
+            }),
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone)]
+pub struct RosterLine {
+    pub user_id: Uuid,
+    pub discord_username: String,
+    pub is_captain: bool,
+    pub left_at: Option<Ts>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamSeason {
+    pub season: SeasonLine,
+    pub season_status: SeasonStatus,
+    pub division: Option<DivisionLink>,
+    /// Rang, bilan V-D, manches et points (final si la saison est terminée, courant sinon) ; `None` sans division.
+    pub standing: Option<StandingRow<Uuid>>,
+    pub roster: Vec<RosterLine>,
+    /// Pseudos Discord des capitaines actifs.
+    pub captains: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamPage {
+    pub id: Uuid,
+    pub name: String,
+    /// Plus récente d'abord.
+    pub seasons: Vec<TeamSeason>,
+}
+
+async fn standing_of(db: &Db, division_id: Option<Uuid>, season_team_id: Uuid) -> Result<Option<StandingRow<Uuid>>> {
+    let Some(division_id) = division_id else { return Ok(None) };
+    Ok(division_standings(db, division_id)
+        .await?
+        .and_then(|s| s.rows.into_iter().find(|l| l.row.team_id == season_team_id).map(|l| l.row)))
+}
+
+async fn division_link(db: &Db, division_id: Option<Uuid>) -> Result<Option<DivisionLink>> {
+    let Some(id) = division_id else { return Ok(None) };
+    Ok(sqlx::query_as!(DivisionLink, "select id, name, rank from divisions where id = $1", id).fetch_optional(db).await?)
+}
+
+pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
+    let Some(name) = sqlx::query_scalar!("select name from teams where id = $1", team_id).fetch_optional(db).await? else {
+        return Ok(None);
+    };
+    let rows = sqlx::query!(
+        r#"select st.id, st.division_id, s.id as season_id, s.name as season_name, s.status as "status: SeasonStatus"
+           from season_teams st join seasons s on s.id = st.season_id
+           where st.team_id = $1 and s.status <> 'draft' order by s.first_monday desc"#,
+        team_id
+    )
+    .fetch_all(db)
+    .await?;
+    let mut seasons = vec![];
+    for r in rows {
+        let roster: Vec<RosterLine> = sqlx::query_as!(
+            RosterLine,
+            r#"select u.id as user_id, u.discord_username, re.is_captain, re.left_at as "left_at: _"
+               from roster_entries re join users u on u.id = re.user_id
+               where re.season_team_id = $1 order by re.joined_at, re.id"#,
+            r.id
+        )
+        .fetch_all(db)
+        .await?;
+        seasons.push(TeamSeason {
+            season: SeasonLine { id: r.season_id, name: r.season_name },
+            season_status: r.status,
+            division: division_link(db, r.division_id).await?,
+            standing: standing_of(db, r.division_id, r.id).await?,
+            captains: roster.iter().filter(|m| m.is_captain && m.left_at.is_none()).map(|m| m.discord_username.clone()).collect(),
+            roster,
+        });
+    }
+    Ok(Some(TeamPage { id: team_id, name, seasons }))
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerSeason {
+    pub season: SeasonLine,
+    pub team: TeamName,
+    pub division: Option<DivisionLink>,
+    /// Bilan de l'équipe dans sa division.
+    pub standing: Option<StandingRow<Uuid>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerPage {
+    pub discord_username: String,
+    pub in_game_name: Option<String>,
+    /// Du plus récent au plus ancien.
+    pub in_game_names: Vec<NameEntry>,
+    /// Plus récente d'abord.
+    pub seasons: Vec<PlayerSeason>,
+}
+
+pub async fn player_page(db: &Db, user_id: Uuid) -> Result<Option<PlayerPage>> {
+    let profile = match player_profile(db, user_id).await {
+        Ok(p) => p,
+        Err(Error::PlayerNotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let rows = sqlx::query!(
+        r#"select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,
+                  t.id as team_id, t.name as team_name
+           from roster_entries re
+           join season_teams st on st.id = re.season_team_id
+           join seasons s on s.id = st.season_id
+           join teams t on t.id = st.team_id
+           where re.user_id = $1 and s.status <> 'draft'
+           group by s.id, s.first_monday, st.id, t.id
+           order by s.first_monday desc, min(re.joined_at) desc, st.id"#,
+        user_id
+    )
+    .fetch_all(db)
+    .await?;
+    let mut seasons = vec![];
+    for r in rows {
+        seasons.push(PlayerSeason {
+            season: SeasonLine { id: r.season_id, name: r.season_name },
+            team: TeamName { team_id: r.team_id, name: r.team_name },
+            division: division_link(db, r.division_id).await?,
+            standing: standing_of(db, r.division_id, r.season_team_id).await?,
+        });
+    }
+    Ok(Some(PlayerPage {
+        discord_username: profile.discord_username,
+        in_game_name: profile.in_game_name,
+        in_game_names: profile.history,
+        seasons,
+    }))
+}

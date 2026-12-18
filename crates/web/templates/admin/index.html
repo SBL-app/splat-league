@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Back-office</h1>
-<p>Connecté en tant que {% if let Some(name) = user %}{{ name }}{% endif %}</p>
+<p>Connecté en tant que {% if let Some(name) = user %}{{ name.name }}{% endif %}</p>
 {% if is_admin %}
 <ul>
   <li><a href="/admin/organisation">Réglages de l'organisation</a></li>
