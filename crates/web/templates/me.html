@@ -35,6 +35,13 @@
 </ul>
 <p><a class="btn btn-primary" href="/mon-equipe/nouvelle">Créer une équipe</a></p>
 
+<h2>Créneaux à traiter</h2>
+{% if slots.is_empty() %}<p>Aucun créneau en attente de ta réponse.</p>{% else %}
+<ul>
+  {% for s in slots %}<li>{{ s.text }} — <a href="/matchs/{{ s.match_id }}">voir le match</a></li>{% endfor %}
+</ul>
+{% endif %}
+
 <h2>Historique</h2>
 {% if history.is_empty() %}<p>Aucun pseudo déclaré pour le moment.</p>{% else %}
 <table class="me-history">

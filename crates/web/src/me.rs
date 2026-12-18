@@ -12,6 +12,7 @@ use serde::Deserialize;
 use splat_db::Error;
 use splat_db::SeasonStatus;
 use splat_db::players::{declare_in_game_name, player_profile};
+use splat_db::slots::open_slots_for_user;
 use splat_db::teams::my_teams;
 use uuid::Uuid;
 
@@ -21,6 +22,11 @@ use crate::roles::safe_return_to;
 use crate::{AppError, AppState, render};
 
 const FORMAT_HELP: &str = "Format attendu : nom#1234 (1 à 10 caractères, puis # et 4 chiffres).";
+
+struct SlotRow {
+    match_id: Uuid,
+    text: String,
+}
 
 struct Row {
     name: String,
@@ -50,6 +56,7 @@ struct Me {
     history: Vec<Row>,
     teams: Vec<TeamRow>,
     reregistrable: Vec<RegisterRow>,
+    slots: Vec<SlotRow>,
     return_to: String,
     value: String,
     error: Option<String>,
@@ -112,6 +119,19 @@ async fn page(
         .collect();
     let history =
         profile.history.iter().map(|h| Row { name: h.name.clone(), since: format_date(h.valid_from.to_jiff(), &tz) }).collect();
+    let slots = open_slots_for_user(&state.db, user.id)
+        .await?
+        .into_iter()
+        .map(|s| SlotRow {
+            match_id: s.match_id,
+            text: format!(
+                "{} ({}) propose {}",
+                s.proposer_name,
+                s.team_name.unwrap_or_default(),
+                format_date(s.starts_at.to_jiff(), &tz)
+            ),
+        })
+        .collect();
     let user_id = user.id;
     Ok(render(&Me {
         user: Some(viewer_of(state, user).await?),
@@ -121,6 +141,7 @@ async fn page(
         history,
         teams,
         reregistrable,
+        slots,
         return_to: safe_return_to(Some(return_to)).unwrap_or_default().to_string(),
         value,
         error,
