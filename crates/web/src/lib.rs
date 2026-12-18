@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod config;
+mod legacy;
 mod me;
 mod pages;
 mod public;
@@ -42,6 +43,7 @@ pub fn router(state: AppState) -> Router {
         .route("/matchs/{match_id}", get(public::match_detail))
         .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(pages::admin))
+        .merge(legacy::routes())
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))

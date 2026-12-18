@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(*) filter (where kind = 'add') as \"adds!\", count(*) filter (where kind = 'transfer') as \"transfers!\"\n           from roster_moves where to_season_team_id = $1 and status = 'approved' and consumes_quota",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "adds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "transfers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "95a5099729c94200c3a36388855855b40b5453da7c3dce66f342b41cbe1a6339"
+}
