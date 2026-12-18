@@ -160,3 +160,26 @@ header form { display: inline; margin: 0; }
   :root:not([data-theme]) .theme-toggle--to-dark { display: inline-flex; }
   :root:not([data-theme]) .theme-toggle--to-light { display: none; }
 }
+
+/* ==== Pages de main (adaptées aux jetons de la charte) ==== */
+.stack { display: grid; gap: var(--space-2); max-width: 30rem; }
+.stack label { display: grid; gap: var(--space-1); }
+.error, button.danger { color: var(--color-danger); }
+.placement-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-2); }
+.placement-column { background: var(--color-surface); border: 1px solid var(--color-border); padding: var(--space-2); }
+.placement-column ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.placement-small { color: var(--color-danger); font-weight: bold; }
+.semaine-form fieldset { margin-bottom: var(--space-2); border: 1px solid var(--color-border); }
+.semaine-stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-1); }
+.semaines-table th, .semaines-table td { text-align: left; }
+caption { text-align: left; font-weight: bold; padding: var(--space-1) 0; }
+nav[aria-label] { margin-bottom: var(--space-2); }
+.division-week-current { border-left: 4px solid var(--color-text); padding-left: var(--space-2); }
+.division-schedule td, .division-schedule th { text-align: left; }
+progress { width: 100%; display: block; }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--color-border-strong); outline-offset: 2px; }
+.banner { margin: 0; padding: var(--space-2) var(--space-3); background: var(--color-surface-hover); border-bottom: 1px solid var(--color-border); }
+.field label { display: block; font-weight: bold; }
+.field-error, .form-error { color: var(--color-danger); }
+.form-ok { color: var(--color-success, var(--color-text)); }
+.me-history th, .me-history td { text-align: left; }

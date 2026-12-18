@@ -35,6 +35,8 @@ FROM runtime AS web
 ENV APP_ENV=production PORT=3000
 COPY --from=build /out/splat-web /usr/local/bin/splat-web
 EXPOSE 3000
+# La sonde est le binaire lui-même : l'image n'a ni curl ni wget.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["splat-web", "healthcheck"]
 CMD ["splat-web"]
 
 # ---- bot (register-commands embarqué : `docker run … register-commands`) ----

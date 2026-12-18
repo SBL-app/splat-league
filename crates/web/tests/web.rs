@@ -280,10 +280,12 @@ async fn classement_de_division(db: PgPool) {
             .await
             .unwrap();
     }
-    let html = body(send(&app, "/", "").await).await;
+    let html = body(send(&app, "/saisons", "").await).await;
     assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
     let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
-    for expected in ["<h1>Division 1</h1>", "Saison 1", "<th>Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"] {
+    for expected in
+        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"]
+    {
         assert!(html.contains(expected), "{expected} absent de {html}");
     }
 }
@@ -356,4 +358,142 @@ async fn polices_et_css_servis(db: PgPool) {
         assert!(css.contains(needle), "{needle}");
     }
     assert!(!css.contains("googleapis") && !css.contains("gstatic"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let org: Uuid = sqlx::query_scalar("select id from organizations").fetch_one(&db).await.unwrap();
+    let ids: Vec<(&str, Uuid)> = ["season", "division", "team", "user"].into_iter().map(|e| (e, Uuid::new_v4())).collect();
+    for (entity, new_id) in &ids {
+        sqlx::query("insert into legacy_ids (organization_id, entity, legacy_id, new_id) values ($1, $2, 12, $3)")
+            .bind(org)
+            .bind(entity)
+            .bind(new_id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let cases = [
+        ("/seasons".to_string(), "/saisons".to_string()),
+        ("/events".into(), "/saisons".into()),
+        ("/season/12?x=1".to_string(), format!("/saisons/{}", ids[0].1)),
+        ("/event/3".into(), "/saisons".into()),
+        ("/division/12".into(), format!("/divisions/{}", ids[1].1)),
+        ("/teams".into(), "/equipes".into()),
+        ("/team/12".into(), format!("/equipes/{}", ids[2].1)),
+        ("/player/12".into(), format!("/joueurs/{}", ids[3].1)),
+    ];
+    for (from, to) in cases {
+        let res = send(&app, &from, "").await;
+        assert_eq!((res.status(), location(&res)), (StatusCode::MOVED_PERMANENTLY, to.as_str()), "{from}");
+    }
+    for bad in ["/team/abc", "/team/999", "/season/999", "/division/999", "/player/999", "/event/abc"] {
+        assert_eq!(send(&app, bad, "").await.status(), StatusCode::NOT_FOUND, "{bad}");
+    }
+}
+
+/// Utilisateur connecté (cookie de session valide, rôles vides).
+async fn alice(db: &PgPool) -> (Uuid, String) {
+    let id: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('d1', 'alice') returning id")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let data = SessionData { user_id: id, roles: Roles::default(), roles_checked_at: jiff::Timestamp::now().as_millisecond() };
+    (id, format!("__session={}", sign(&secrets(), &data)))
+}
+
+async fn post_form(app: &Router, uri: &str, cookie: &str, form: &str) -> Response<Body> {
+    let req = Request::post(uri)
+        .header("cookie", cookie)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(form.to_string()))
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap()
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn moi_exige_une_session(db: PgPool) {
+    let app = app(&db, true, None).await;
+    assert_eq!(location(&send(&app, "/moi", "").await), "/auth/discord?returnTo=%2Fmoi");
+    assert_eq!(location(&post_form(&app, "/moi", "", "in_game_name=Ink%231234").await), "/auth/discord?returnTo=%2Fmoi");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn moi_rendu_et_bandeau(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (id, cookie) = alice(&db).await;
+    let html = body(send(&app, "/moi", &cookie).await).await;
+    for expected in [
+        "Mon espace",
+        "non déclaré",
+        "nom#1234",
+        "Déclare ton pseudo en jeu pour rejoindre une équipe",
+        "href=\"/moi\">alice",
+        &format!("href=\"/joueurs/{id}\""),
+    ] {
+        assert!(html.contains(expected), "{expected} absent de {html}");
+    }
+    // Le bandeau disparaît une fois le pseudo déclaré.
+    post_form(&app, "/moi", &cookie, "in_game_name=Ink%231234").await;
+    let html = body(send(&app, "/", &cookie).await).await;
+    assert!(!html.contains("Déclare ton pseudo"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn moi_declaration_valide_puis_inchangee(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (id, cookie) = alice(&db).await;
+    let res = post_form(&app, "/moi", &cookie, "in_game_name=+Ink%231234+").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = body(res).await;
+    assert!(html.contains("Pseudo en jeu enregistré.") && html.contains("<td>Ink#1234</td>"), "{html}");
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("select name from in_game_names where user_id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        "Ink#1234"
+    );
+
+    let html = body(post_form(&app, "/moi", &cookie, "in_game_name=Ink%231234").await).await;
+    assert!(html.contains("Pseudo en jeu inchangé."));
+    let n: i64 = sqlx::query_scalar("select count(*) from in_game_names").fetch_one(&db).await.unwrap();
+    assert_eq!(n, 1);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn moi_format_invalide(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (_, cookie) = alice(&db).await;
+    let res = post_form(&app, "/moi", &cookie, "in_game_name=Ink1234").await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let html = body(res).await;
+    assert!(
+        html.contains("Pseudo en jeu invalide.")
+            && html.contains("value=\"Ink1234\"")
+            && html.contains("aria-describedby=\"in_game_name_help in_game_name_error\""),
+        "{html}"
+    );
+    let n: i64 = sqlx::query_scalar("select count(*) from in_game_names").fetch_one(&db).await.unwrap();
+    assert_eq!(n, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn moi_return_to(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let (_, cookie) = alice(&db).await;
+    let html = body(send(&app, "/moi?returnTo=%2Finvitations%2Fabc", &cookie).await).await;
+    assert!(html.contains("name=\"returnTo\" value=\"/invitations/abc\""));
+    let res = post_form(&app, "/moi", &cookie, "in_game_name=Ink%231234&returnTo=%2Finvitations%2Fabc").await;
+    assert_eq!(location(&res), "/invitations/abc");
+    // Cible absolue ou protocol-relative : ignorée, on reste sur /moi.
+    for bad in ["https%3A%2F%2Fevil.com", "%2F%2Fevil.com"] {
+        let res = post_form(&app, "/moi", &cookie, &format!("in_game_name=Zed%235678&returnTo={bad}")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    let html = body(send(&app, "/moi?returnTo=https%3A%2F%2Fevil.com", &cookie).await).await;
+    // (le formulaire de bascule de thème reprend l'URL courante dans `next`, assaini côté serveur)
+    assert!(!html.contains("name=\"returnTo\""));
 }

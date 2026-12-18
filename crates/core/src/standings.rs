@@ -13,6 +13,7 @@ pub enum MatchKind {
     Regular,
     Tiebreak,
     Playoff,
+    Preseason,
 }
 
 #[derive(Debug, Clone)]
@@ -255,7 +256,86 @@ mod tests {
     }
 
     #[test]
+    fn preseason_hors_classement() {
+        let pre = PlayedMatch { kind: MatchKind::Preseason, team_a: "B", team_b: "A", score_a: 4, score_b: 0 };
+        let rows = compute_standings(&["A", "B"], &[reg("A", "B", 4, 3), pre]).unwrap();
+        assert_eq!((rows[0].team_id, rows[0].played, rows[0].points, rows[0].games_won, rows[0].rank), ("A", 1, 3, 4, 1));
+        assert_eq!((rows[1].team_id, rows[1].played, rows[1].points, rows[1].games_won, rows[1].rank), ("B", 1, 0, 3, 2));
+    }
+
+    #[test]
     fn equipe_inconnue() {
         assert_eq!(compute_standings(&["A"], &[reg("A", "X", 4, 0)]), Err(UnknownTeam));
+    }
+
+    mod equivalence {
+        use super::*;
+        use crate::Mode;
+        use crate::score::{ConcludedMatch, ConcludedStatus, Game, Side, compute_score, forfeit_score, match_score};
+
+        fn games(w: &str) -> Vec<Game> {
+            w.chars()
+                .enumerate()
+                .map(|(i, c)| Game {
+                    number: i as i32 + 1,
+                    mode: Mode::SZ,
+                    stage: "s1".into(),
+                    winner: if c == 'A' { Side::A } else { Side::B },
+                })
+                .collect()
+        }
+
+        /// (type, équipe A, équipe B, manches, perdant du forfait)
+        fn fixture() -> Vec<(MatchKind, &'static str, &'static str, &'static str, Option<Side>)> {
+            use MatchKind::*;
+            vec![
+                (Regular, "A", "B", "ABABABA", None),
+                (Regular, "A", "C", "AAAA", None),
+                (Regular, "B", "C", "", Some(Side::B)),
+                (Regular, "D", "A", "BABBAB", None),
+                (Regular, "B", "D", "BBBB", None),
+                (Regular, "C", "D", "AAAA", None),
+                (Tiebreak, "A", "B", "AAAA", None),
+            ]
+        }
+
+        fn standings(f: impl Fn(&ConcludedMatch, &[Game]) -> (i32, i32)) -> Vec<StandingRow<&'static str>> {
+            let ms: Vec<_> = fixture()
+                .into_iter()
+                .map(|(kind, a, b, w, loser)| {
+                    let status = if loser.is_some() { ConcludedStatus::Forfeit } else { ConcludedStatus::Validated };
+                    let (score_a, score_b) =
+                        f(&ConcludedMatch { status, forfeit_loser: loser, historical_score: None }, &games(w));
+                    PlayedMatch { kind, team_a: a, team_b: b, score_a, score_b }
+                })
+                .collect();
+            compute_standings(&["A", "B", "C", "D"], &ms).unwrap()
+        }
+
+        #[test]
+        fn avant_apres_et_historique_equivalent_aux_manches() {
+            let before = standings(|m, g| {
+                let s = if m.status == ConcludedStatus::Forfeit {
+                    forfeit_score(m.forfeit_loser.unwrap())
+                } else {
+                    compute_score(g).unwrap()
+                };
+                (s.a, s.b)
+            });
+            let after = standings(|m, g| {
+                let s = match_score(m, g).unwrap();
+                (s.a, s.b)
+            });
+            assert_eq!(before, after);
+            let historical = standings(|m, g| {
+                let h = match m.status {
+                    ConcludedStatus::Forfeit => None,
+                    ConcludedStatus::Validated => compute_score(g).ok().map(|s| (s.a, s.b)),
+                };
+                let s = match_score(&ConcludedMatch { historical_score: h, ..*m }, if h.is_some() { &[] } else { g }).unwrap();
+                (s.a, s.b)
+            });
+            assert_eq!(before, historical);
+        }
     }
 }

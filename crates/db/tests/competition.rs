@@ -198,3 +198,19 @@ async fn playoffs_refus(db: PgPool) {
     assert!(matches!(start_playoffs(&s.db, div).await, Err(Error::Playoffs(PlayoffsError::RegularSeasonNotOver))));
     assert_eq!(s.count("select count(*) from weeks where kind = 'playoff'").await, 0);
 }
+
+#[sqlx::test]
+async fn playoffs_sur_scores_historiques(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (div, st) = finished_division(&s).await;
+    sqlx::query("delete from games").execute(&s.db).await.unwrap();
+    sqlx::query("update matches set historical_score_a = 4, historical_score_b = 0").execute(&s.db).await.unwrap();
+    set_division_playoffs(&s.db, div, Some(4)).await.unwrap();
+    assert_eq!(start_playoffs(&s.db, div).await.unwrap(), (2, 2));
+    let pairs: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("select team_a_id, team_b_id from matches where kind = 'playoff' order by playoff_position")
+            .fetch_all(&s.db)
+            .await
+            .unwrap();
+    assert_eq!(pairs, [(st[0], st[3]), (st[1], st[2])]);
+}

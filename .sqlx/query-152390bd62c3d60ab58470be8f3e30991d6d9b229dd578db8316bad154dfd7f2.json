@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select season_team_id, expires_at as \"expires_at: Ts\" from team_invites where token = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_invites",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expires_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "team_invites",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "152390bd62c3d60ab58470be8f3e30991d6d9b229dd578db8316bad154dfd7f2"
+}
