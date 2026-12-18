@@ -344,6 +344,9 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid 
 .queue-section { margin-bottom: var(--space-5); }
 .queue-section td, .queue-section th { text-align: left; }
 
+/* Deuxième colonne alignée à gauche par défaut (match, semaine admin…). */
+th:nth-child(2), td:nth-child(2) { text-align: left; }
+
 /* ==== Pages publiques (.page-<nom>) ==== */
 .page-home-grid, .page-seasons-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); }
 .page-home h2, .page-seasons h2, .page-team h2, .page-season h2 { margin-top: 0; font-size: 1.25rem; }

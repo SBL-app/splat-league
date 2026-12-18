@@ -21,7 +21,7 @@
   {% let cap = format!("Podium de {}", d.name) %}
   {% call data::table(cap.as_str()) %}
     <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th></tr></thead>
-    <tbody>{% for l in d.podium %}<tr class="{{ splat_web::ui::podium_row_class(*l.rank) }}"><td>{% call data::rank_badge(l.rank) %}{% endcall %}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for l in d.podium %}<tr class="{{ splat_web::ui::podium_row_class(*l.rank) }}"><th scope="row">{% call data::rank_badge(l.rank) %}{% endcall %}</th><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
   {% endcall %}
   {% endif %}
 </section>
