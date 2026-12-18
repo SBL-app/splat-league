@@ -382,3 +382,13 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .match-rosters h3 { margin-top: 0; }
 .match-score form + form { margin-top: var(--space-4); }
 .match-score textarea { width: 100%; }
+
+/* ==== ModeIcon (.mode-icon) : pictogramme d'un mode, nom à droite en option ==== */
+.mode-icon { display: inline-flex; align-items: center; gap: var(--space-2); vertical-align: middle; }
+.mode-icon svg { flex: none; }
+
+/* ==== StageImage (.stage-image) : vignette de carte ou fond de manche ==== */
+.stage-image-thumb { display: block; width: 160px; height: 90px; object-fit: cover; border-radius: var(--radius-control); background: var(--color-surface); }
+.stage-image-banner { position: relative; display: block; overflow: hidden; }
+.stage-image-banner img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+.stage-image-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--color-bg), transparent); pointer-events: none; }
