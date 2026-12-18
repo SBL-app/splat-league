@@ -8,7 +8,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let env = read_bot_env(&std::env::vars().collect()).map_err(anyhow::Error::msg)?;
     let db = splat_db::connect(&env.database_url).await?;
-    let data = Data { db: db.clone(), version: env.version };
+    let data = Data { db: db.clone(), version: env.version, site_url: env.site_url };
 
     // Un seul signal d'arrêt pour les tâches planifiées et la file d'événements.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
