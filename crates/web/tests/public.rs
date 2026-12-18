@@ -230,3 +230,20 @@ async fn ids_inconnus_404(db: PgPool) {
         }
     }
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn saison_brouillon_masquee(db: PgPool) {
+    let w = world(db).await;
+    let season = w.season("Secrète", "draft").await;
+    let div = id(
+        &w.db,
+        "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'D') returning id",
+        &[&w.org, &season],
+    )
+    .await;
+    let (st, html) = w.get("/saisons").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!html.contains("Secrète"));
+    assert_eq!(w.get(&format!("/saisons/{season}")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.get(&format!("/divisions/{div}")).await.0, StatusCode::NOT_FOUND);
+}

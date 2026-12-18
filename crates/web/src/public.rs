@@ -114,8 +114,12 @@ struct Seasons {
 
 pub async fn seasons(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
     let org = current_organization(&state).await?;
-    let seasons =
-        list_seasons_with_divisions(&state.db, org.id).await?.into_iter().map(|s| (s.status.label(), s)).map(|(l, s)| (s, l));
+    let seasons = list_seasons_with_divisions(&state.db, org.id)
+        .await?
+        .into_iter()
+        .filter(|s| s.status != SeasonStatus::Draft)
+        .map(|s| (s.status.label(), s))
+        .map(|(l, s)| (s, l));
     Ok(render(&Seasons { user: username(&state, &jar).await?, seasons: seasons.collect() }))
 }
 
@@ -151,7 +155,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
     let id = parse_id(&id, "Saison")?;
     let (_, tz) = timezone(&state).await?;
     let SeasonPage { name, status, divisions, weeks, registered_teams, .. } =
-        season_page(&state.db, id).await?.ok_or_else(|| not_found("Saison"))?;
+        season_page(&state.db, id).await?.filter(|s| s.status != SeasonStatus::Draft).ok_or_else(|| not_found("Saison"))?;
     let divisions = divisions
         .into_iter()
         .map(|d| DivisionView {
@@ -220,7 +224,10 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
 pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Division")?;
     let (_, tz) = timezone(&state).await?;
-    let standings = division_standings(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
+    let standings = division_standings(&state.db, id)
+        .await?
+        .filter(|s| s.division.season_status != SeasonStatus::Draft)
+        .ok_or_else(|| not_found("Division"))?;
     let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
     let now = Timestamp::now();
     let weeks = schedule
