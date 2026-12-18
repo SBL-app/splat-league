@@ -339,3 +339,49 @@ pub async fn postponements_of_match(db: &Db, match_id: Uuid) -> Result<Vec<Postp
     .fetch_all(db)
     .await?)
 }
+
+/// Report en attente du staff, vu par la file `/admin/a-traiter`.
+#[derive(Debug, Clone)]
+pub struct QueuePostponement {
+    pub id: Uuid,
+    pub match_id: Uuid,
+    pub division_name: String,
+    pub team_a: String,
+    pub team_b: String,
+    /// Équipe qui a demandé le report.
+    pub requested_by: String,
+    pub created_at: Ts,
+    /// Semaine de rattrapage de destination (la première de la division), si elle existe.
+    pub catchup_index: Option<i32>,
+    pub catchup_starts_at: Option<Ts>,
+    pub catchup_ends_at: Option<Ts>,
+}
+
+/// Reports `pending_staff` de l'organisation ; `divisions` : `None` = toutes.
+pub async fn queue_postponements(db: &Db, organization_id: Uuid, divisions: Option<&[Uuid]>) -> Result<Vec<QueuePostponement>> {
+    Ok(sqlx::query_as!(
+        QueuePostponement,
+        r#"select p.id, p.match_id, dv.name as division_name, ta.name as team_a, tb.name as team_b, t.name as requested_by,
+                  p.created_at as "created_at: Ts", cw.index as "catchup_index?",
+                  cw.starts_at as "catchup_starts_at?: Ts", cw.ends_at as "catchup_ends_at?: Ts"
+           from postponements p
+           join matches m on m.id = p.match_id
+           join divisions dv on dv.id = m.division_id
+           join season_teams st on st.id = p.season_team_id join teams t on t.id = st.team_id
+           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
+           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
+           left join lateral (select index, starts_at, ends_at from weeks
+                              where division_id = m.division_id and kind = 'catchup' order by index limit 1) cw on true
+           where p.organization_id = $1 and p.status = 'pending_staff' and ($2::uuid[] is null or m.division_id = any($2))
+           order by p.created_at, p.id"#,
+        organization_id,
+        divisions
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Organisation d'un report (cloisonnement par l'appelant) ; `None` s'il n'existe pas.
+pub async fn postponement_organization(db: &Db, postponement_id: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar!("select organization_id from postponements where id = $1", postponement_id).fetch_optional(db).await?)
+}
