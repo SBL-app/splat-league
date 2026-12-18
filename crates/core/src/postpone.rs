@@ -13,9 +13,11 @@ pub struct TeamPostponeCtx {
     pub pending: i32,
 }
 
-/// Aucun report possible en playoffs.
+/// Aucun report possible en playoffs ni en pré-saison.
 pub fn can_request_postpone(team: TeamPostponeCtx, kind: MatchKind) -> bool {
-    kind != MatchKind::Playoff && team.used < POSTPONE_QUOTA && team.pending < POSTPONE_MAX_PENDING
+    !matches!(kind, MatchKind::Playoff | MatchKind::Preseason)
+        && team.used < POSTPONE_QUOTA
+        && team.pending < POSTPONE_MAX_PENDING
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub enum DeadlineOutcome {
     StaffDecision {
         reason: StaffReason,
     },
+    /// Match de pré-saison non joué à la deadline : aucun forfait, aucune sanction, aucun report.
+    NotPlayed,
 }
 
 pub struct DeadlineInput {
@@ -50,6 +54,9 @@ pub struct DeadlineInput {
 pub fn resolve_deadline(i: DeadlineInput) -> DeadlineOutcome {
     use DeadlineOutcome::*;
     let staff = |reason| StaffDecision { reason };
+    if i.kind == MatchKind::Preseason {
+        return NotPlayed;
+    }
     if i.kind == MatchKind::Playoff {
         return staff(StaffReason::PlayoffNotPlayed);
     }
@@ -79,6 +86,15 @@ mod tests {
         assert!(!can_request_postpone(OVER, MatchKind::Regular));
         assert!(can_request_postpone(TeamPostponeCtx { used: 1, pending: 0 }, MatchKind::Regular));
         assert!(!can_request_postpone(OK, MatchKind::Playoff));
+        assert!(!can_request_postpone(OK, MatchKind::Preseason));
+    }
+
+    #[test]
+    fn deadline_preseason() {
+        let base = DeadlineInput { kind: MatchKind::Preseason, scheduled: false, in_catchup: false, a: OK, b: OK };
+        assert_eq!(resolve_deadline(DeadlineInput { ..base }), DeadlineOutcome::NotPlayed);
+        assert_eq!(resolve_deadline(DeadlineInput { scheduled: true, ..base }), DeadlineOutcome::NotPlayed);
+        assert_eq!(resolve_deadline(DeadlineInput { in_catchup: true, a: OVER, b: OVER, ..base }), DeadlineOutcome::NotPlayed);
     }
 
     #[test]
