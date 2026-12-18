@@ -1,6 +1,7 @@
 //! Classement des rondes suisses de pré-saison.
 
 pub mod eligibility;
+pub mod pairing;
 pub mod placement;
 pub mod seeding;
 
