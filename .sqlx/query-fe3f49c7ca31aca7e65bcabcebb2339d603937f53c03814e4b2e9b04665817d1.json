@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id from matches m join weeks w on w.id = m.week_id\n         join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id\n         where s.status = 'running' and m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text not in ('preseason', 'tiebreak') and w.ends_at < $1\n         order by w.ends_at, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fe3f49c7ca31aca7e65bcabcebb2339d603937f53c03814e4b2e9b04665817d1"
+}

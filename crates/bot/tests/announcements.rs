@@ -368,3 +368,35 @@ async fn fil_inaccessible_repli_en_message_prive(db: PgPool) {
     assert_eq!(sent[0].0, "dm:1001");
     assert_eq!(pending(&w.db).await, 0);
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn egalite_persistante_notifie_le_staff_avec_le_lien_de_cloture(db: PgPool) {
+    let w = world(db, "@everyone Pieuvres", "validated").await;
+    let season: Uuid =
+        sqlx::query_scalar("select season_id from divisions where id = $1").bind(w.division).fetch_one(&w.db).await.unwrap();
+    let mut conn = w.db.acquire().await.unwrap();
+    let payload = json!({ "season_id": season, "division_id": w.division, "team_ids": [w.team_a, w.team_b] });
+    enqueue_bot_event(&mut conn, w.org, "season.tie_detected", &payload).await.unwrap();
+    drop(conn);
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "900");
+    let c = &sent[0].1.content;
+    assert!(c.starts_with("<@&800> Égalité persistante en **D1** : "), "{c}");
+    assert!(c.contains("**Les Calamars**") && c.contains("Départage à créer."), "{c}");
+    assert!(!c.contains("@everyone"), "{c}");
+    assert!(c.ends_with(&format!("https://ligue.test/admin/saisons/{season}/cloture")), "{c}");
+    assert_eq!(sent[0].1.roles, ["800"]);
+    assert_eq!(pending(&w.db).await, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn egalite_sans_equipe_lisible_ne_poste_rien(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "validated").await;
+    let mut conn = w.db.acquire().await.unwrap();
+    let payload = json!({ "season_id": Uuid::nil(), "division_id": w.division, "team_ids": ["pas-un-uuid", Uuid::new_v4()] });
+    enqueue_bot_event(&mut conn, w.org, "season.tie_detected", &payload).await.unwrap();
+    drop(conn);
+    assert!(drain(&w.db).await.sent().is_empty());
+    assert_eq!(pending(&w.db).await, 0, "traité sans échec");
+}

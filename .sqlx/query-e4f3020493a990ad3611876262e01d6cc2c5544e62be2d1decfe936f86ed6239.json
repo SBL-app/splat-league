@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set status = 'finished' where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4f3020493a990ad3611876262e01d6cc2c5544e62be2d1decfe936f86ed6239"
+}

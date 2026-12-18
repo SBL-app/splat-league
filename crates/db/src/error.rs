@@ -41,6 +41,12 @@ pub enum Error {
     InvalidTransition(String),
     #[error("saison pas prête : {}", .0.join(" ; "))]
     SeasonNotReady(Vec<String>),
+    #[error("matchs non terminés : {}", .0.join(" ; "))]
+    SeasonNotFinished(Vec<String>),
+    #[error("seules des équipes d'un même groupe encore à égalité peuvent se départager")]
+    NotTied,
+    #[error("ces matchs de départage existent déjà et ne sont pas terminés")]
+    TiebreakExists,
     #[error("le statut « {0:?} » de la saison interdit cette modification")]
     SeasonNotEditable(SeasonStatus),
 

@@ -360,3 +360,11 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .page-teams .table td, .page-teams .table th, .page-player .table td, .page-player .table th { text-align: left; }
 .page-admin .card ul { padding-left: var(--space-4); }
 .queue-actions, .match-postpone-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* ==== Clôture de saison (/admin/saisons/{id}/cloture) ==== */
+.cloture-division { margin-bottom: var(--space-4); }
+.cloture-tie { margin: var(--space-3) 0; }
+.cloture-form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 36rem; }
+.cloture-form fieldset { display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
+.cloture-notice { padding: var(--space-3) var(--space-4); background: var(--color-surface-hover); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
+.cloture-tied { color: var(--color-text-muted); }

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% block title %}Clôture – {{ season_name }} – Admin{% endblock %}
+{% block content %}
+{% call ui::page_header("Clôture de la saison", season_name.as_str(), crumbs) %}{% endcall %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+{% if !running %}<p class="cloture-notice" role="status">Saison « {{ status_label }} » : seule une saison en cours peut être close.</p>{% endif %}
+
+{% for d in divisions %}
+<section class="cloture-division" aria-labelledby="div-{{ d.id }}">
+<h2 id="div-{{ d.id }}">{{ d.name }}</h2>
+
+{% if d.pending.is_empty() %}
+<p>Tous les matchs sont terminés.</p>
+{% else %}
+{% call data::table(caption="Matchs non terminés") %}
+<thead><tr><th scope="col">Semaine</th><th scope="col">Match</th><th scope="col">Statut</th><th scope="col">Détail</th></tr></thead>
+<tbody>
+  {% for m in d.pending %}
+  <tr>
+    <td>{{ m.week_index }}</td><td>{{ m.team_a }} – {{ m.team_b }}</td>
+    <td>{% call data::match_status_badge(m.status) %}{% endcall %}</td>
+    <td><a href="/matchs/{{ m.id }}">Voir</a></td>
+  </tr>
+  {% endfor %}
+</tbody>
+{% endcall %}
+{% endif %}
+
+{% for t in d.ties %}
+{% call ui::card(accent=true, class="cloture-tie") %}
+<div role="alert">
+  <h3>Égalité persistante au rang {{ t.rank }}</h3>
+  <p>{{ t.names }}. Départage à créer, ou rang partagé si la saison est close sans départage.</p>
+</div>
+{% if running %}
+<form method="post" action="/admin/saisons/{{ season_id }}/cloture/departage" class="cloture-form">
+  <input type="hidden" name="division_id" value="{{ d.id }}">
+  <fieldset>
+    <legend>Matchs de départage (Bo7)</legend>
+    {% for (value, label) in t.pairs %}
+    <label><input type="checkbox" name="pair" value="{{ value }}" checked> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  {% let fid = format!("starts-{}-{}", d.id, t.rank) %}
+  {% call ui::field("Semaine de départage (lundi)", fid.as_str(), "Semaine du lundi au dimanche, dans le fuseau de l'organisation.") %}
+  <input id="{{ fid }}" name="starts_on" type="date" required aria-describedby="{{ fid }}-hint">
+  {% endcall %}
+  {% call ui::button() %}Créer les matchs de départage{% endcall %}
+</form>
+{% endif %}
+{% endcall %}
+{% endfor %}
+
+{% call data::table(caption="Classement") %}
+<thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th><th scope="col">Différence</th></tr></thead>
+<tbody>
+  {% for r in d.rows %}
+  {% let l = r.line %}
+  <tr class="{{ splat_web::ui::podium_row_class(r.rank.clone()) }}">
+    <td>{% call data::rank_badge(r.rank) %}{% endcall %}{% if l.row.tied_needs_staff %} <span class="cloture-tied">(égalité)</span>{% endif %}</td>
+    <td>{{ l.team_name }}</td><td>{{ l.row.points }}</td><td>{{ l.row.game_diff }}</td>
+  </tr>
+  {% endfor %}
+</tbody>
+{% endcall %}
+</section>
+{% endfor %}
+
+{% if running %}
+<form method="post" action="/admin/saisons/{{ season_id }}/cloture/clore" class="cloture-form">
+  <label><input type="checkbox" name="confirm" value="1" required> Je confirme la clôture : la saison passe en « terminée », les égalités restantes deviennent des rangs partagés.</label>
+  {% call ui::button(variant="danger") %}Clore la saison{% endcall %}
+</form>
+{% endif %}
+{% endblock %}

@@ -1,6 +1,7 @@
 //! Classement, organisation et utilisateurs vus par le site et le bot.
 
 use splat_core::standings::{PlayedMatch, StandingRow, compute_standings};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::match_scores::{division_matches, scores};
@@ -31,32 +32,40 @@ pub struct DivisionStandings {
 }
 
 pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<DivisionHead>> {
+    division_head_on(&mut *db.acquire().await?, division_id).await
+}
+
+async fn division_head_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionHead>> {
     Ok(sqlx::query_as!(
         DivisionHead,
         r#"select d.id, d.name, d.rank, s.id as season_id, s.name as season_name, s.status as "season_status: _"
            from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
         division_id
     )
-    .fetch_optional(db)
+    .fetch_optional(conn)
     .await?)
 }
 
 /// Classement d'une division (saison régulière et départage ; playoffs et pré-saison exclus), `None` si elle n'existe pas.
 pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
-    let Some(division) = division_head(db, division_id).await? else { return Ok(None) };
+    division_standings_on(&mut *db.acquire().await?, division_id).await
+}
+
+/// Comme [`division_standings`], sur une connexion donnée (utilisable dans une transaction).
+pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
+    let Some(division) = division_head_on(conn, division_id).await? else { return Ok(None) };
     let members = sqlx::query!(
         "select st.id, st.team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
         division_id
     )
-    .fetch_all(db)
+    .fetch_all(&mut *conn)
     .await?;
-    let mut conn = db.acquire().await?;
-    let counted: Vec<_> = division_matches(&mut conn, division_id)
+    let counted: Vec<_> = division_matches(&mut *conn, division_id)
         .await?
         .into_iter()
         .filter(|m| matches!(m.kind, crate::MatchKind::Regular | crate::MatchKind::Tiebreak) && m.is_concluded())
         .collect();
-    let by_id = scores(&mut conn, &counted).await?;
+    let by_id = scores(conn, &counted).await?;
     let played: Vec<_> = counted
         .iter()
         .map(|m| PlayedMatch {
