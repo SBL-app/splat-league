@@ -80,40 +80,58 @@ async fn run_s_arrete_sur_signal_d_arret(db: PgPool) {
     tokio::time::timeout(std::time::Duration::from_secs(5), task).await.expect("la boucle doit s'arrêter").unwrap();
 }
 
-/// Match avec sa semaine (clés étrangères ignorées : seuls statut, type et fin de semaine comptent ici).
-async fn match_in_week(db: &PgPool, status: &str, kind: &str, week_ends_at: &str) -> Uuid {
-    let mut conn = db.acquire().await.unwrap();
-    sqlx::query("set session_replication_role = replica").execute(&mut *conn).await.unwrap();
-    let (org, division, week) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+/// Match avec sa semaine, sa division et sa saison de statut `season_status` (autres clés étrangères ignorées :
+/// `set local` s'annule tout seul à la fin de la transaction, même si le test échoue).
+async fn match_in_week(db: &PgPool, season_status: &str, status: &str, week_ends_at: &str) -> Uuid {
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("set local session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    let (org, season, division, week) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "insert into seasons (id, organization_id, league_id, name, status, first_monday)
+         values ($1, $2, gen_random_uuid(), 'S', $3::season_status, '2027-01-04')",
+    )
+    .bind(season)
+    .bind(org)
+    .bind(season_status)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("insert into divisions (id, organization_id, season_id, rank, name) values ($1, $2, $3, 1, 'D1')")
+        .bind(division)
+        .bind(org)
+        .bind(season)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("insert into weeks (id, organization_id, division_id, index, starts_at, ends_at) values ($1, $2, $3, 1, $4, $4)")
         .bind(week)
         .bind(org)
         .bind(division)
         .bind(splat_db::ts(at(week_ends_at)))
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await
         .unwrap();
     let id = sqlx::query_scalar(
-        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, kind, playoff_round, playoff_position)
-         values ($1, $2, $3, $3, gen_random_uuid(), gen_random_uuid(), $4::match_status, $5::match_kind, null, null) returning id",
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status)
+         values ($1, $2, $3, $3, gen_random_uuid(), gen_random_uuid(), $4::match_status) returning id",
     )
     .bind(org)
     .bind(division)
     .bind(week)
     .bind(status)
-    .bind(kind)
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await
     .unwrap();
-    sqlx::query("set session_replication_role = origin").execute(&mut *conn).await.unwrap();
+    tx.commit().await.unwrap();
     id
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn echeance_de_semaine_staff_apres_la_fin_et_idempotente(db: PgPool) {
-    let planifie = match_in_week(&db, "scheduled", "regular", "2027-01-10T21:59:59Z").await;
-    let en_cours = match_in_week(&db, "in_progress", "regular", "2027-01-17T21:59:59Z").await;
-    let valide = match_in_week(&db, "validated", "regular", "2027-01-10T21:59:59Z").await;
+    let planifie = match_in_week(&db, "running", "scheduled", "2027-01-10T21:59:59Z").await;
+    let en_cours = match_in_week(&db, "running", "in_progress", "2027-01-17T21:59:59Z").await;
+    let valide = match_in_week(&db, "running", "validated", "2027-01-10T21:59:59Z").await;
+    let saison_finie = match_in_week(&db, "finished", "scheduled", "2027-01-10T21:59:59Z").await;
     let jobs = registry();
     // Borne incluse : à la seconde exacte de fin de semaine, rien ne bouge.
     assert!(run_tick(&jobs, &ctx(&db, "2027-01-10T21:59:59Z")).await.is_empty());
@@ -123,5 +141,6 @@ async fn echeance_de_semaine_staff_apres_la_fin_et_idempotente(db: PgPool) {
         assert_eq!(status(&db, planifie).await, "staff_decision");
         assert_eq!(status(&db, en_cours).await, "in_progress", "semaine pas échue");
         assert_eq!(status(&db, valide).await, "validated");
+        assert_eq!(status(&db, saison_finie).await, "scheduled", "saison terminée : aucune sanction");
     }
 }
