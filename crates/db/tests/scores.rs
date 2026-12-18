@@ -214,3 +214,24 @@ async fn auteur_plus_capitaine_et_echeance(db: PgPool) {
     assert!(matches!(contest_score(&c.s.db, c.m, c.cap_b, "non", late).await, Err(Error::InvalidTransition(_))));
     confirm_score(&c.s.db, c.m, c.cap_b, at("2027-01-07T20:59:59Z")).await.unwrap();
 }
+
+#[sqlx::test]
+async fn correction_staff_conserve_manche_0(db: PgPool) {
+    let c = ctx(db, "pickban").await;
+    let now = at("2027-01-06T21:00:00Z");
+    sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, 0, 'TW', 'scorch-gorge', 'A')")
+        .bind(c.s.org)
+        .bind(c.m)
+        .execute(&c.s.db)
+        .await
+        .unwrap();
+    for outcome in [Outcome::Games(four_zero()), Outcome::Forfeit(A)] {
+        staff_set_result(&c.s.db, c.m, c.staff, outcome, None, now).await.unwrap();
+        let n: i64 = sqlx::query_scalar("select count(*) from games where match_id = $1 and number = 0")
+            .bind(c.m)
+            .fetch_one(&c.s.db)
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+}
