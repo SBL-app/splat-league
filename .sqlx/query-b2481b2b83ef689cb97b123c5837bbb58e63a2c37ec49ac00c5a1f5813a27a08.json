@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select game_number, kind as \"kind: PickbanKind\", side, stage, timed_out\n           from pickban_actions where match_id = $1 order by at, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "game_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "game_number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: PickbanKind",
+        "type_info": {
+          "Custom": {
+            "name": "pickban_kind",
+            "kind": {
+              "Enum": [
+                "ban",
+                "pick"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "side",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "side"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "stage",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "stage"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "timed_out",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pickban_actions",
+            "name": "timed_out"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "b2481b2b83ef689cb97b123c5837bbb58e63a2c37ec49ac00c5a1f5813a27a08"
+}

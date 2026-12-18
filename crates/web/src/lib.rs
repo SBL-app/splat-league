@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 mod legacy;
+mod me;
 mod pages;
 pub mod roles;
 pub mod session;
@@ -36,6 +37,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::home))
         .route("/divisions/{division_id}", get(pages::division))
+        .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(pages::admin))
         .merge(legacy::routes())
         .route("/auth/discord", get(auth::start))

@@ -9,7 +9,7 @@
 |---|---|
 | **v1** | Organisations, ligues, saisons, divisions, équipes, rosters, mouvements de joueurs, calendrier round-robin, planification, reports, pick/ban, saisie manuelle des scores, classement, site public, bot Discord, back-office staff. |
 | **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels. |
-| Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo. |
+| Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo, recherche globale (v1), application installable (PWA) et notifications push du navigateur, calendrier aller-retour. |
 
 ## 2. Modèle du domaine
 
@@ -86,7 +86,8 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 - **Match non planifié à la deadline** → report automatique, compté pour **les deux équipes** :
   - une équipe hors quota (2 reports utilisés ou 1 déjà en attente) → **forfait pour elle** ;
   - les deux hors quota → **décision staff**.
-- **Match planifié mais non joué** → décision staff : report ou forfait d'une équipe.
+- **Deadline** = fin de la semaine actuelle du match : **dimanche 23:59** dans le fuseau de l'organisation (semaine de rattrapage comprise). Pas de jour butoir configurable, pas d'horaire imposé par défaut.
+- **Match planifié mais non joué** → décision staff : report ou forfait d'une équipe. **Un report décidé par le staff ne compte dans le quota d'aucune équipe.**
 - **Match non joué à la fin du rattrapage** → décision staff.
 
 ## 9. Format de match
@@ -122,7 +123,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 ## 11. Bot Discord
 
 À la création d'une division, le bot crée une **catégorie** contenant :
-- `#résultats` (annonce des résultats validés),
+- `#résultats` (annonce des résultats validés ; **classement de la division chaque lundi**, à partir de la semaine 2),
 - `#matchs-de-la-semaine` (annonce des matchs de la semaine qui commence),
 - `#discussion` (général),
 - un **fil privé par match** (membres des deux équipes + staff référent) : planification, pick/ban, saisie des scores, rappels, report, contestation.
@@ -131,9 +132,13 @@ Salons visibles par tout le serveur ; seuls les fils de match sont privés.
 Commandes slash : inscription, voir son équipe, classement, changement de pseudo en jeu.
 Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
+**Tâches planifiées** : exécutées **dans le processus du bot** — annonce de début de semaine et fils de match, classement du lundi, validation automatique des scores (24 h), échéance de fin de semaine, relance du jeudi et rappel 1 h avant, rondes et échéance de la pré-saison. Chaque tâche est rejouable : un bot redémarré rattrape ce qu'il a manqué.
+
 ## 12. Site web
 
 - Lecture **publique sans connexion** : classements, calendrier, résultats, détail des manches d'un match, pages équipe et joueur.
+- Pendant les inscriptions, **liste publique des équipes inscrites** sur l'accueil et sur la page de la saison.
+- Les adresses de l'ancien site (identifiants numériques) **redirigent** de façon permanente vers les pages équivalentes.
 - Connexion requise pour agir.
 - Back-office admin/staff : configuration des saisons/divisions/semaines (modes, cartes, format), placement des équipes, file « à traiter », validation des mouvements et reports, litiges, corrections.
 - Français uniquement, textes en dur.
@@ -166,7 +171,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
   - `crates/core` : règles métier pures (calendrier, score, classement, pick/ban, playoffs, import)
   - `crates/db` : PostgreSQL via sqlx (requêtes vérifiées à la compilation, cache `.sqlx` hors-ligne), migrations `sqlx migrate`, binaire `migrate`
   - `crates/web` : axum + askama, rendu serveur, fonctionne sans JavaScript
-  - `crates/bot` : serenity + poise, binaire `register-commands`
+  - `crates/bot` : serenity + poise, binaire `register-commands`, et les tâches planifiées de la saison (#56)
   - `crates/worker` : import SplatNet (v2)
 - Hébergement : VPS IONOS 4 vCore / 4 Go RAM / 120 Go NVMe, **docker-compose** + **Caddy** (HTTPS), sauvegarde Postgres quotidienne.
 - **Domaine** : `baguette-league.eu`. Le nom de code du dépôt reste un placeholder.
@@ -174,12 +179,12 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
 - **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
 - **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
-- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8).
+- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8). Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
 
 ## 15. Exploitation
 
-- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md` (à venir, #36).
+- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md`.
 - **Sauvegarde** : dump PostgreSQL quotidien, rétention 7 quotidiens + 4 hebdomadaires, restauration testée automatiquement. Détail : `docs/production/sauvegarde.md` (à venir, #37).
 - **Déploiement** : sur push de `main` et déclenchement manuel uniquement ; un workflow qui lit une clé de déploiement n'est jamais déclenchable par une pull request (le dépôt est public).
-- **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` (à venir, #39) ; aucune valeur dans le dépôt.
+- **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` ; aucune valeur dans le dépôt.
 - **Supervision** : chaque service expose ou pousse un signal de santé ; la version déployée est lisible publiquement.
