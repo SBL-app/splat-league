@@ -33,8 +33,8 @@
 <h2>Rosters</h2>
 {% for r in rosters %}
 <section>
-  <h3>{{ r.team }}</h3>
-  <ul>{% for (name, captain) in r.players %}<li>{{ name }}{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
+  <h3><a href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
+  <ul>{% for (uid, name, captain) in r.players %}<li><a href="/joueurs/{{ uid }}">{{ name }}</a>{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
 </section>
 {% endfor %}
 {% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Équipes{% endblock %}
+{% block head %}<meta name="description" content="Annuaire des équipes de la ligue.">{% endblock %}
+{% block content %}
+<h1>Équipes</h1>
+{% if teams.is_empty() %}<p>Aucune équipe pour le moment.</p>{% else %}
+<table>
+  <caption>Équipes de la ligue</caption>
+  <thead><tr><th scope="col">Équipe</th><th scope="col">Dernière saison</th><th scope="col">Division</th></tr></thead>
+  <tbody>
+    {% for t in teams %}
+    <tr>
+      <td><a href="/equipes/{{ t.id }}">{{ t.name }}</a></td>
+      <td>{% if let Some(s) = t.last_season %}<a href="/saisons/{{ s.id }}">{{ s.name }}</a>{% else %}–{% endif %}</td>
+      <td>{% if let Some(d) = t.last_division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}–{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -198,7 +198,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "Passage Turbot",
         "Pont Esturgeon",
         "Bans et picks",
-        "joueurAlpha (capitaine)",
+        "joueurAlpha</a> (capitaine)",
         "Ban",
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
@@ -246,4 +246,51 @@ async fn saison_brouillon_masquee(db: PgPool) {
     assert!(!html.contains("Secrète"));
     assert_eq!(w.get(&format!("/saisons/{season}")).await.0, StatusCode::NOT_FOUND);
     assert_eq!(w.get(&format!("/divisions/{div}")).await.0, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipes_et_joueurs_publics_sans_brouillon_ni_id_discord(db: PgPool) {
+    let w = world(db).await;
+    let (run, draft) = (w.season("Hiver", "running").await, w.season("Secrète", "draft").await);
+    let div = id(&w.db, "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'Division 1') returning id", &[&w.org, &run]).await.to_string();
+    let team = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, 'Alpha') returning id", &[&w.org])
+        .await
+        .to_string();
+    let hidden = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, 'Fantômes') returning id", &[&w.org])
+        .await
+        .to_string();
+    let user =
+        id(&w.db, "insert into users (discord_id, discord_username) values ('SECRET-DISCORD-1', 'capitaine') returning id", &[])
+            .await
+            .to_string();
+    for (season, t, d) in [(&run, &team, Some(&div)), (&draft, &hidden, None)] {
+        let st = id(&w.db, "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid) returning id", &[&w.org, season, t, d.unwrap_or(&div)]).await.to_string();
+        sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, true, '2020-01-01T00:00:00Z')")
+            .bind(&w.org).bind(season).bind(&st).bind(&user).execute(&w.db).await.unwrap();
+    }
+    let (st, html) = w.get("/equipes").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains(&format!("/equipes/{team}")) && html.contains("Hiver") && html.contains("Division 1"), "{html}");
+    assert!(!html.contains("Secrète"));
+    let (st, html) = w.get(&format!("/equipes/{team}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("capitaine") && html.contains(&format!("/joueurs/{user}")) && !html.contains("SECRET-DISCORD"));
+    let (_, html) = w.get(&format!("/equipes/{hidden}")).await;
+    assert!(!html.contains("Secrète"));
+    let (st, html) = w.get(&format!("/joueurs/{user}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        html.contains("Hiver")
+            && html.contains(&format!("/equipes/{team}"))
+            && !html.contains("Secrète")
+            && !html.contains("SECRET-DISCORD")
+    );
+    // Liens depuis la division.
+    let (_, html) = w.get(&format!("/divisions/{div}")).await;
+    assert!(html.contains(&format!("/equipes/{team}")), "{html}");
+    for p in ["equipes", "joueurs"] {
+        for bad in [Uuid::new_v4().to_string(), "pas-un-uuid".into()] {
+            assert_eq!(w.get(&format!("/{p}/{bad}")).await.0, StatusCode::NOT_FOUND, "/{p}/{bad}");
+        }
+    }
 }

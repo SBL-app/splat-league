@@ -10,7 +10,8 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::public::{
-    HomeSummary, MatchPage, ScheduleMatch, SeasonPage, TeamName, division_schedule, home_summary, match_page, season_page,
+    HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, division_schedule,
+    home_summary, match_page, player_page, season_page, team_page, teams_directory,
 };
 use splat_db::standings::{DivisionStandings, SeasonWithDivisions, division_standings, list_seasons_with_divisions};
 use splat_db::{MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
@@ -126,6 +127,7 @@ pub async fn seasons(State(state): State<AppState>, jar: CookieJar) -> Result<Ht
 struct PodiumLine {
     rank: usize,
     team: String,
+    team_id: Uuid,
     points: i32,
 }
 
@@ -161,7 +163,11 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         .map(|d| DivisionView {
             id: d.id,
             name: d.name,
-            podium: d.top.into_iter().map(|l| PodiumLine { rank: l.row.rank, team: l.team_name, points: l.row.points }).collect(),
+            podium: d
+                .top
+                .into_iter()
+                .map(|l| PodiumLine { rank: l.row.rank, team: l.team_name, team_id: l.team_id, points: l.row.points })
+                .collect(),
         })
         .collect();
     let weeks = weeks
@@ -186,7 +192,9 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
 struct ScheduleRow {
     id: Uuid,
     team_a: String,
+    team_a_id: Uuid,
     team_b: String,
+    team_b_id: Uuid,
     when: String,
     score: String,
     status: &'static str,
@@ -213,7 +221,9 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
     ScheduleRow {
         id: m.id,
         team_a: m.team_a.name,
+        team_a_id: m.team_a.team_id,
         team_b: m.team_b.name,
+        team_b_id: m.team_b.team_id,
         when: m.scheduled_at.map(|t| fmt_datetime(&t, tz)).unwrap_or_else(|| "à planifier".into()),
         score: m.score.map(|s| format!("{} – {}", s.a, s.b)).unwrap_or_else(|| "–".into()),
         status: match_status_label(m.status),
@@ -262,7 +272,8 @@ struct PickbanView {
 
 struct RosterView {
     team: String,
-    players: Vec<(String, bool)>,
+    team_id: Uuid,
+    players: Vec<(Uuid, String, bool)>,
 }
 
 #[derive(Template)]
@@ -291,9 +302,13 @@ pub async fn match_detail(
     let (_, tz) = timezone(&state).await?;
     let m = match_page(&state.db, id).await?.ok_or_else(|| not_found("Match"))?;
     let team = |s: Side| if s == Side::A { m.team_a.name.clone() } else { m.team_b.name.clone() };
-    let roster = |name: &str, r: &[splat_db::teams::RosterMember]| RosterView {
-        team: name.to_string(),
-        players: r.iter().map(|p| (p.in_game_name.clone().unwrap_or_else(|| p.discord_username.clone()), p.is_captain)).collect(),
+    let roster = |t: &splat_db::public::TeamRef, r: &[splat_db::teams::RosterMember]| RosterView {
+        team: t.name.clone(),
+        team_id: t.team_id,
+        players: r
+            .iter()
+            .map(|p| (p.user_id, p.in_game_name.clone().unwrap_or_else(|| p.discord_username.clone()), p.is_captain))
+            .collect(),
     };
     let view = MatchDetail {
         user: username(&state, &jar).await?,
@@ -329,8 +344,55 @@ pub async fn match_detail(
                 },
             })
             .collect(),
-        rosters: vec![roster(&m.team_a.name, &m.roster_a), roster(&m.team_b.name, &m.roster_b)],
+        rosters: vec![roster(&m.team_a, &m.roster_a), roster(&m.team_b, &m.roster_b)],
         m,
     };
     Ok(render(&view))
+}
+
+// ---------- Équipes ----------
+
+#[derive(Template)]
+#[template(path = "public/teams.html")]
+struct Teams {
+    user: Option<Viewer>,
+    teams: Vec<TeamEntry>,
+}
+
+pub async fn teams(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
+    let org = current_organization(&state).await?;
+    let teams = teams_directory(&state.db, org.id).await?;
+    Ok(render(&Teams { user: username(&state, &jar).await?, teams }))
+}
+
+#[derive(Template)]
+#[template(path = "public/team.html")]
+struct Team {
+    user: Option<Viewer>,
+    t: TeamPage,
+}
+
+pub async fn team(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
+    let id = parse_id(&id, "Équipe")?;
+    let t = team_page(&state.db, id).await?.ok_or_else(|| not_found("Équipe"))?;
+    Ok(render(&Team { user: username(&state, &jar).await?, t }))
+}
+
+// ---------- Joueur ----------
+
+#[derive(Template)]
+#[template(path = "public/player.html")]
+struct Player {
+    user: Option<Viewer>,
+    p: PlayerPage,
+    /// (pseudo, depuis)
+    history: Vec<(String, String)>,
+}
+
+pub async fn player(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
+    let id = parse_id(&id, "Joueur")?;
+    let (_, tz) = timezone(&state).await?;
+    let p = player_page(&state.db, id).await?.ok_or_else(|| not_found("Joueur"))?;
+    let history = p.in_game_names.iter().map(|h| (h.name.clone(), fmt_date(&h.valid_from, &tz))).collect();
+    Ok(render(&Player { user: username(&state, &jar).await?, p, history }))
 }
