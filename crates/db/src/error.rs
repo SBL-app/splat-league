@@ -82,6 +82,17 @@ pub enum Error {
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 
+    #[error("report introuvable")]
+    PostponementNotFound,
+    #[error("ce report n'est pas dans l'état attendu")]
+    PostponementWrongState,
+    #[error("seul un match non planifié ou planifié peut être reporté")]
+    MatchNotPostponable,
+    #[error("le match est déjà en semaine de rattrapage")]
+    AlreadyInCatchup,
+    #[error("quota de reports atteint ou report déjà en attente")]
+    PostponeQuota,
+
     #[error("configuration de semaine invalide : {0}")]
     InvalidWeekConfig(String),
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]

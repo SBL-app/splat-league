@@ -1,0 +1,260 @@
+//! Reports : demande, accord adverse, validation staff, traitement à l'échéance (SPEC §8).
+
+use jiff::Timestamp;
+use splat_core::Side;
+use splat_core::postpone::{DeadlineInput, DeadlineOutcome, TeamPostponeCtx, can_request_postpone, resolve_deadline};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::teams::{assert_captain, captain_side};
+use crate::{Db, Error, MatchKind, MatchStatus, PostponementStatus, Result, Ts, WeekKind};
+
+struct MatchRow {
+    organization_id: Uuid,
+    division_id: Uuid,
+    team_a_id: Uuid,
+    team_b_id: Uuid,
+    kind: MatchKind,
+    status: MatchStatus,
+    week_kind: WeekKind,
+    week_ends_at: Ts,
+}
+
+/// Verrouille le match pour la durée de la transaction.
+async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow> {
+    sqlx::query_as!(
+        MatchRow,
+        r#"select m.organization_id, m.division_id, m.team_a_id, m.team_b_id, m.kind as "kind: MatchKind",
+                  m.status as "status: MatchStatus", w.kind as "week_kind: WeekKind", w.ends_at as "week_ends_at: Ts"
+           from matches m join weeks w on w.id = m.week_id
+           where m.id = $1 for update of m"#,
+        match_id
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::MatchNotFound)
+}
+
+async fn ctx(conn: &mut PgConnection, season_team_id: Uuid) -> Result<TeamPostponeCtx> {
+    let r = sqlx::query!(
+        r#"select count(*) as "used!",
+                  count(*) filter (where status in ('pending_team', 'pending_staff')) as "pending!"
+           from postponements where season_team_id = $1 and status <> 'rejected'"#,
+        season_team_id
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(TeamPostponeCtx { used: r.used as i32, pending: r.pending as i32 })
+}
+
+/// `used` : reports en attente ou approuvés de l'équipe ; `pending` : ceux encore en attente.
+pub async fn team_postpone_ctx(db: &Db, season_team_id: Uuid) -> Result<TeamPostponeCtx> {
+    ctx(&mut *db.acquire().await?, season_team_id).await
+}
+
+/// Un capitaine d'une des deux équipes demande le report ; l'autre équipe doit ensuite répondre.
+pub async fn request_postponement(db: &Db, match_id: Uuid, by_user_id: Uuid, _now: Timestamp) -> Result<Uuid> {
+    let mut tx = db.begin().await?;
+    let m = lock_match(&mut tx, match_id).await?;
+    let side = captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.ok_or(Error::NotCaptain)?;
+    if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
+        return Err(Error::MatchNotPostponable);
+    }
+    if m.week_kind == WeekKind::Catchup {
+        return Err(Error::AlreadyInCatchup);
+    }
+    let team = if side == Side::A { m.team_a_id } else { m.team_b_id };
+    if !can_request_postpone(ctx(&mut tx, team).await?, m.kind.to_core()) {
+        return Err(Error::PostponeQuota);
+    }
+    let id = sqlx::query_scalar!(
+        "insert into postponements (organization_id, match_id, season_team_id) values ($1, $2, $3) returning id",
+        m.organization_id,
+        match_id,
+        team
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+struct PostponementRow {
+    match_id: Uuid,
+    season_team_id: Uuid,
+    status: PostponementStatus,
+}
+
+async fn lock_postponement(conn: &mut PgConnection, id: Uuid) -> Result<PostponementRow> {
+    sqlx::query_as!(
+        PostponementRow,
+        r#"select match_id, season_team_id, status as "status: PostponementStatus"
+           from postponements where id = $1 for update"#,
+        id
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::PostponementNotFound)
+}
+
+async fn set_status(conn: &mut PgConnection, id: Uuid, status: PostponementStatus) -> Result<()> {
+    sqlx::query!("update postponements set status = $2 where id = $1", id, status as _).execute(conn).await?;
+    Ok(())
+}
+
+/// Le capitaine de l'autre équipe accepte (`pending_staff`) ou refuse (`rejected`).
+pub async fn respond_to_postponement(db: &Db, postponement_id: Uuid, by_user_id: Uuid, accept: bool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let p = lock_postponement(&mut tx, postponement_id).await?;
+    if p.status != PostponementStatus::PendingTeam {
+        return Err(Error::PostponementWrongState);
+    }
+    let m = lock_match(&mut tx, p.match_id).await?;
+    let other = if p.season_team_id == m.team_a_id { m.team_b_id } else { m.team_a_id };
+    assert_captain(&mut tx, by_user_id, other).await?;
+    set_status(&mut tx, postponement_id, if accept { PostponementStatus::PendingStaff } else { PostponementStatus::Rejected })
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Le staff valide (match déplacé en rattrapage) ou refuse.
+// ponytail: `staff_user_id` non historisé (aucune colonne, pas de migration) ; à ajouter avec un journal d'audit.
+pub async fn decide_postponement(
+    db: &Db,
+    postponement_id: Uuid,
+    _staff_user_id: Uuid,
+    approve: bool,
+    _now: Timestamp,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let p = lock_postponement(&mut tx, postponement_id).await?;
+    if p.status != PostponementStatus::PendingStaff {
+        return Err(Error::PostponementWrongState);
+    }
+    if approve {
+        let m = lock_match(&mut tx, p.match_id).await?;
+        if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
+            return Err(Error::MatchNotPostponable);
+        }
+        if m.week_kind == WeekKind::Catchup {
+            return Err(Error::AlreadyInCatchup);
+        }
+        move_to_catchup(&mut tx, p.match_id, m.division_id).await?;
+    }
+    set_status(&mut tx, postponement_id, if approve { PostponementStatus::Approved } else { PostponementStatus::Rejected })
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Première semaine de rattrapage de la division ; `original_week_id` ne change pas.
+async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: Uuid) -> Result<()> {
+    let week = sqlx::query_scalar!(
+        "select id from weeks where division_id = $1 and kind = 'catchup' order by index limit 1",
+        division_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Error::WeekNotFound)?;
+    sqlx::query!("update matches set week_id = $2, status = 'unscheduled', scheduled_at = null where id = $1", match_id, week)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query!("update slot_proposals set status = 'withdrawn' where match_id = $1 and status = 'open'", match_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Traite un match à l'échéance de sa semaine. `None` : rien à faire (statut terminal, ou semaine actuelle pas
+/// encore échue à `now` : garde d'idempotence, un match reporté change de semaine). L'appelant (#93) décide
+/// du moment.
+pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<Option<DeadlineOutcome>> {
+    let mut tx = db.begin().await?;
+    let m = lock_match(&mut tx, match_id).await?;
+    if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress)
+        || now < m.week_ends_at.to_jiff()
+    {
+        return Ok(None);
+    }
+    let outcome = resolve_deadline(DeadlineInput {
+        kind: m.kind.to_core(),
+        scheduled: m.status != MatchStatus::Unscheduled,
+        in_catchup: m.week_kind == WeekKind::Catchup,
+        a: ctx(&mut tx, m.team_a_id).await?,
+        b: ctx(&mut tx, m.team_b_id).await?,
+    });
+    match outcome {
+        DeadlineOutcome::AutoPostpone => {
+            for team in [m.team_a_id, m.team_b_id] {
+                sqlx::query!(
+                    "insert into postponements (organization_id, match_id, season_team_id, automatic, status)
+                     values ($1, $2, $3, true, 'approved')",
+                    m.organization_id,
+                    match_id,
+                    team
+                )
+                .execute(&mut *tx)
+                .await?;
+            }
+            move_to_catchup(&mut tx, match_id, m.division_id).await?;
+        }
+        DeadlineOutcome::Forfeit { loser } => {
+            let loser = if loser == Side::A { "A" } else { "B" };
+            sqlx::query!("update matches set status = 'forfeit', forfeit_loser = $2 where id = $1", match_id, loser)
+                .execute(&mut *tx)
+                .await?;
+        }
+        DeadlineOutcome::StaffDecision { .. } => {
+            sqlx::query!("update matches set status = 'staff_decision' where id = $1", match_id).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Some(outcome))
+}
+
+#[derive(Debug, Clone)]
+pub struct PostponementView {
+    pub id: Uuid,
+    pub match_id: Uuid,
+    pub season_team_id: Uuid,
+    pub team_name: String,
+    pub automatic: bool,
+    pub status: PostponementStatus,
+    pub created_at: Ts,
+}
+
+/// Reports en attente de validation staff, éventuellement d'une division (pour #80).
+pub async fn pending_postponements(db: &Db, organization_id: Uuid, division_id: Option<Uuid>) -> Result<Vec<PostponementView>> {
+    Ok(sqlx::query_as!(
+        PostponementView,
+        r#"select p.id, p.match_id, p.season_team_id, t.name as team_name, p.automatic,
+                  p.status as "status: PostponementStatus", p.created_at as "created_at: Ts"
+           from postponements p
+           join matches m on m.id = p.match_id
+           join season_teams st on st.id = p.season_team_id
+           join teams t on t.id = st.team_id
+           where p.organization_id = $1 and p.status = 'pending_staff' and ($2::uuid is null or m.division_id = $2)
+           order by p.created_at, p.id"#,
+        organization_id,
+        division_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn postponements_of_match(db: &Db, match_id: Uuid) -> Result<Vec<PostponementView>> {
+    Ok(sqlx::query_as!(
+        PostponementView,
+        r#"select p.id, p.match_id, p.season_team_id, t.name as team_name, p.automatic,
+                  p.status as "status: PostponementStatus", p.created_at as "created_at: Ts"
+           from postponements p
+           join season_teams st on st.id = p.season_team_id
+           join teams t on t.id = st.team_id
+           where p.match_id = $1
+           order by p.created_at, p.id"#,
+        match_id
+    )
+    .fetch_all(db)
+    .await?)
+}
