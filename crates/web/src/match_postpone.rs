@@ -134,7 +134,7 @@ async fn finish(
         Err(Error::PostponementWrongState) => "Ce report a déjà reçu une réponse.".into(),
         Err(e) => return Err(e.into()),
     };
-    let page = match_page_html(state, jar, &match_id.to_string(), None, Some(message)).await?;
+    let page = match_page_html(state, jar, &match_id.to_string(), None, Some(message), None).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 

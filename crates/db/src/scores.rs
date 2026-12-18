@@ -116,14 +116,14 @@ async fn replace_games(conn: &mut PgConnection, match_id: Uuid, org: Uuid, games
     Ok(())
 }
 
-/// Équipe de l'auteur du score, même s'il a quitté l'équipe ou perdu le rôle de capitaine depuis.
-async fn reporter_team(conn: &mut PgConnection, reporter: Uuid, m: &Head) -> Result<Option<Uuid>> {
+/// Équipe de l'auteur du score parmi `team_a` et `team_b`, même s'il a quitté l'équipe ou perdu le rôle de capitaine depuis.
+pub async fn reporter_team(conn: &mut PgConnection, reporter: Uuid, team_a: Uuid, team_b: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select season_team_id from roster_entries where user_id = $1 and season_team_id in ($2, $3)
          order by joined_at desc limit 1",
         reporter,
-        m.team_a_id,
-        m.team_b_id
+        team_a,
+        team_b
     )
     .fetch_optional(conn)
     .await?)
@@ -146,7 +146,7 @@ async fn lock_for_opponent(
         return Err(Error::InvalidTransition("l'échéance de validation est passée".into()));
     }
     let reporter = m.reported_by.ok_or_else(|| Error::InvalidTransition("score sans auteur".into()))?;
-    let reporter_team = reporter_team(&mut tx, reporter, &m).await?;
+    let reporter_team = reporter_team(&mut tx, reporter, m.team_a_id, m.team_b_id).await?;
     let opponent_team = if reporter_team == Some(m.team_a_id) { m.team_b_id } else { m.team_a_id };
     if reporter_team.is_none() || !is_captain(&mut tx, by_user_id, opponent_team).await? {
         return Err(Error::NotOpponentCaptain);

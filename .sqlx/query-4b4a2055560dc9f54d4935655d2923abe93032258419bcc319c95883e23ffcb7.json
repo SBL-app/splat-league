@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select index, kind as \"kind: _\", starts_at as \"starts_at: _\", ends_at as \"ends_at: _\" from weeks where id = $1",
+  "query": "select id, index, kind as \"kind: _\", starts_at as \"starts_at: _\", ends_at as \"ends_at: _\", map_mode as \"map_mode: _\"\n           from weeks where id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "index",
         "type_info": "Int4",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "kind: _",
         "type_info": {
           "Custom": {
@@ -39,7 +50,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "starts_at: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -50,13 +61,34 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "ends_at: _",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "weeks",
             "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "map_mode: _",
+        "type_info": {
+          "Custom": {
+            "name": "map_mode",
+            "kind": {
+              "Enum": [
+                "imposed",
+                "pickban"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "map_mode"
           }
         }
       }
@@ -70,8 +102,10 @@
       false,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "e8c1f3dd11fa830f65952a1dea985783ad7d56206795cbbec4afccee492486af"
+  "hash": "4b4a2055560dc9f54d4935655d2923abe93032258419bcc319c95883e23ffcb7"
 }

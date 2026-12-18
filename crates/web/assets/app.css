@@ -380,6 +380,8 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .page-match .table td, .page-match .table th { text-align: left; }
 .match-rosters { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-4); }
 .match-rosters h3 { margin-top: 0; }
+.match-score form + form { margin-top: var(--space-4); }
+.match-score textarea { width: 100%; }
 
 /* ==== ModeIcon (.mode-icon) : pictogramme d'un mode, nom à droite en option ==== */
 .mode-icon { display: inline-flex; align-items: center; gap: var(--space-2); vertical-align: middle; }
