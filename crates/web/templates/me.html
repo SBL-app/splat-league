@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Mon espace</h1>
+<p>Compte Discord : {{ discord_username }}</p>
+<p>Pseudo en jeu :
+  {% if let Some(c) = current %}<strong>{{ c }}</strong>{% else %}non déclaré{% endif %}
+</p>
+<p><a href="/joueurs/{{ user_id }}">Ma page publique</a></p>
+
+<h2>Déclarer mon pseudo en jeu</h2>
+<form method="post" action="/moi">
+  {% if let Some(n) = notice %}<p class="form-ok" role="status">{{ n }}</p>{% endif %}
+  <div class="field">
+    <label for="in_game_name">Pseudo en jeu</label>
+    <input id="in_game_name" name="in_game_name" value="{{ value }}" required maxlength="15" autocomplete="off" placeholder="nom#1234"
+      aria-describedby="in_game_name_help{% if error.is_some() %} in_game_name_error{% endif %}"{% if error.is_some() %} aria-invalid="true"{% endif %}>
+    <small id="in_game_name_help">{{ format_help }}</small>
+    {% if let Some(e) = error %}<p id="in_game_name_error" class="field-error" role="alert">{{ e }}</p>{% endif %}
+  </div>
+  {% if !return_to.is_empty() %}<input type="hidden" name="returnTo" value="{{ return_to }}">{% endif %}
+  <button type="submit">Déclarer mon pseudo</button>
+</form>
+
+<h2>Historique</h2>
+{% if history.is_empty() %}<p>Aucun pseudo déclaré pour le moment.</p>{% else %}
+<table class="me-history">
+  <thead><tr><th>Pseudo</th><th>Depuis</th></tr></thead>
+  <tbody>
+    {% for h in history %}<tr><td>{{ h.name }}</td><td>{{ h.since }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
