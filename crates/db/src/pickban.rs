@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::scores::mark_awaiting_validation;
 use crate::teams::captain_side;
-use crate::week_config::{WeekConfig, stages_for_mode, week_config};
+use crate::week_config::{WeekConfig, stages_for_mode, week_config_on};
 use crate::{Db, Error, MatchStatus, PickbanKind, Result, Ts, ts};
 
 struct Head {
@@ -35,8 +35,8 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     .ok_or(Error::MatchNotFound)
 }
 
-async fn config_for_week(db: &Db, week_id: Uuid) -> Result<PickBanConfig> {
-    let config = week_config(db, week_id).await?.ok_or(Error::NotPickbanMatch)?;
+async fn config_for_week(conn: &mut PgConnection, week_id: Uuid) -> Result<PickBanConfig> {
+    let config = week_config_on(conn, week_id).await?.ok_or(Error::NotPickbanMatch)?;
     let WeekConfig::Pickban { game0_stage, bans_per_turn, games, .. } = &config else { return Err(Error::NotPickbanMatch) };
     // `games` est trié par numéro de manche (1..7).
     let modes: Vec<Mode> = games.iter().map(|g| g.1).collect();
@@ -51,11 +51,15 @@ async fn config_for_week(db: &Db, week_id: Uuid) -> Result<PickBanConfig> {
 
 /// Configuration du pick/ban d'après la semaine actuelle du match.
 pub async fn pickban_config_for_match(db: &Db, match_id: Uuid) -> Result<PickBanConfig> {
+    config_for_match(&mut *db.acquire().await?, match_id).await
+}
+
+async fn config_for_match(conn: &mut PgConnection, match_id: Uuid) -> Result<PickBanConfig> {
     let week_id = sqlx::query_scalar!("select week_id from matches where id = $1", match_id)
-        .fetch_optional(db)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(Error::MatchNotFound)?;
-    config_for_week(db, week_id).await
+    config_for_week(conn, week_id).await
 }
 
 struct GameRow {
@@ -127,22 +131,26 @@ async fn replay(conn: &mut PgConnection, match_id: Uuid, config: PickBanConfig) 
 
 /// État rejoué du pick/ban et instant de la dernière étape (`None` : aucune étape).
 pub async fn pickban_state(db: &Db, match_id: Uuid) -> Result<(PickBanState, Option<Timestamp>)> {
-    let config = pickban_config_for_match(db, match_id).await?;
     let mut conn = db.acquire().await?;
+    let config = config_for_match(&mut conn, match_id).await?;
     replay(&mut conn, match_id, config).await
 }
 
-/// Un capitaine d'une des deux équipes lance le pick/ban d'un match planifié.
+/// Un capitaine d'une des deux équipes lance le pick/ban d'un match planifié. Le déroulé repart de zéro : un match
+/// passé en rattrapage en plein pick/ban garde ses étapes en base, qui ne valent pas pour sa nouvelle semaine.
 pub async fn start_pickban_match(db: &Db, match_id: Uuid, by_user_id: Uuid, _now: Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if captain_side(&mut tx, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
         return Err(Error::NotCaptain);
     }
-    config_for_week(db, m.week_id).await?;
+    config_for_week(&mut tx, m.week_id).await?;
     if m.status != MatchStatus::Scheduled {
         return Err(Error::InvalidTransition("seul un match planifié peut commencer son pick/ban".into()));
     }
+    // Statut `scheduled` : aucun score validé, les manches stockées sont celles d'un déroulé abandonné.
+    sqlx::query!("delete from pickban_actions where match_id = $1", match_id).execute(&mut *tx).await?;
+    sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *tx).await?;
     sqlx::query!("update matches set status = 'in_progress' where id = $1", match_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -198,7 +206,7 @@ pub async fn record_pickban_step(
         Action::Timeout => return Err(Error::InvalidTransition("un délai dépassé passe par apply_pickban_timeout".into())),
         _ => {}
     }
-    let config = config_for_week(db, m.week_id).await?;
+    let config = config_for_week(&mut tx, m.week_id).await?;
     let (state, _) = replay(&mut tx, match_id, config).await?;
     let next = pickban::apply(&state, action.clone(), || 0.0)?;
     match (&action, &state.phase) {
@@ -248,7 +256,7 @@ pub async fn apply_pickban_timeout(
     if m.status != MatchStatus::InProgress {
         return Ok(None);
     }
-    let config = config_for_week(db, m.week_id).await?;
+    let config = config_for_week(&mut tx, m.week_id).await?;
     let (state, last) = replay(&mut tx, match_id, config).await?;
     let (game, kind, by) = match state.phase {
         Phase::Ban { game, by, .. } => (game, PickbanKind::Ban, by),

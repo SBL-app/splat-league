@@ -201,3 +201,40 @@ async fn demarrage(db: PgPool) {
     assert!(matches!(start_pickban_match(&c.s.db, c.m, c.cap_a, t0()).await, Err(Error::NotPickbanMatch)));
     assert!(matches!(pickban_state(&c.s.db, c.m).await, Err(Error::NotPickbanMatch)));
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn redemarrage_apres_rattrapage_repart_de_zero(db: PgPool) {
+    let c = ctx(db).await;
+    started(&c).await;
+    record_pickban_step(&c.s.db, c.m, c.cap_a, Action::Ban { by: A, stage: POOL[0].into() }, mins(1)).await.unwrap();
+
+    // Passage en rattrapage (comme `move_to_catchup`), sur une semaine aux cartes différentes, puis replanification.
+    let division: Uuid =
+        sqlx::query_scalar("select division_id from matches where id = $1").bind(c.m).fetch_one(&c.s.db).await.unwrap();
+    let catchup = c.s.week(division, 2, "catchup").await;
+    let other = ["mincemeat-metalworks", "inkblot-art-academy", "sturgeon-shipyard"];
+    let config = WeekConfig::Pickban {
+        game0_stage: "scorch-gorge".into(),
+        bans_per_turn: 1,
+        games: (1..=7).map(|n| (n, Mode::SZ)).collect(),
+        pools: vec![WeekPool { mode: Mode::SZ, stages: Some(other.iter().map(|s| s.to_string()).collect()) }],
+    };
+    set_week_config(&c.s.db, catchup, &config).await.unwrap();
+    sqlx::query("update matches set week_id = $2, status = 'unscheduled' where id = $1")
+        .bind(c.m)
+        .bind(catchup)
+        .execute(&c.s.db)
+        .await
+        .unwrap();
+    sqlx::query("update matches set status = 'scheduled' where id = $1").bind(c.m).execute(&c.s.db).await.unwrap();
+
+    start_pickban_match(&c.s.db, c.m, c.cap_a, mins(60)).await.unwrap();
+    let (state, last) = pickban_state(&c.s.db, c.m).await.unwrap();
+    assert_eq!(last, None);
+    assert!(state.games.is_empty() && state.bans.is_empty());
+    assert_eq!(c.s.count("select count(*) from pickban_actions").await + c.s.count("select count(*) from games").await, 0);
+    // Pas de délai dépassé hérité de l'ancien déroulé.
+    assert_eq!(apply_pickban_timeout(&c.s.db, c.m, (1, PickbanKind::Ban), mins(600), || 0.0).await.unwrap(), None);
+    record_pickban_step(&c.s.db, c.m, c.cap_a, Action::Result { winner: A }, mins(61)).await.unwrap();
+    record_pickban_step(&c.s.db, c.m, c.cap_a, Action::Ban { by: A, stage: other[0].into() }, mins(62)).await.unwrap();
+}

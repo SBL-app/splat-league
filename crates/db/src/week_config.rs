@@ -161,9 +161,13 @@ fn config_of(week: &Week, games: &[GameRow], pools: &[PoolRow]) -> Option<WeekCo
 
 /// `None` tant que les 7 manches ne sont pas configurées (ou semaine inconnue).
 pub async fn week_config(db: &Db, week_id: Uuid) -> Result<Option<WeekConfig>> {
-    let mut conn = db.acquire().await?;
-    let Some(week) = load_week(&mut conn, week_id).await? else { return Ok(None) };
-    let (games, pools) = games_and_pools(&mut conn, &[week_id]).await?;
+    week_config_on(&mut *db.acquire().await?, week_id).await
+}
+
+/// Variante de [`week_config`] sur une connexion donnée (typiquement celle d'une transaction en cours).
+pub(crate) async fn week_config_on(conn: &mut PgConnection, week_id: Uuid) -> Result<Option<WeekConfig>> {
+    let Some(week) = load_week(conn, week_id).await? else { return Ok(None) };
+    let (games, pools) = games_and_pools(conn, &[week_id]).await?;
     Ok(config_of(&week, &games, &pools))
 }
 
