@@ -198,7 +198,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "Passage Turbot",
         "Pont Esturgeon",
         "Bans et picks",
-        "joueurAlpha (capitaine)",
+        "joueurAlpha</a> (capitaine)",
         "Ban",
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
@@ -246,4 +246,101 @@ async fn saison_brouillon_masquee(db: PgPool) {
     assert!(!html.contains("Secrète"));
     assert_eq!(w.get(&format!("/saisons/{season}")).await.0, StatusCode::NOT_FOUND);
     assert_eq!(w.get(&format!("/divisions/{div}")).await.0, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipes_et_joueurs_publics_sans_brouillon_ni_id_discord(db: PgPool) {
+    let w = world(db).await;
+    let (run, draft) = (w.season("Hiver", "running").await, w.season("Secrète", "draft").await);
+    let div = id(&w.db, "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'Division 1') returning id", &[&w.org, &run]).await.to_string();
+    let team = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, 'Alpha') returning id", &[&w.org])
+        .await
+        .to_string();
+    let hidden = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, 'Fantômes') returning id", &[&w.org])
+        .await
+        .to_string();
+    let user =
+        id(&w.db, "insert into users (discord_id, discord_username) values ('SECRET-DISCORD-1', 'capitaine') returning id", &[])
+            .await
+            .to_string();
+    let draft_div = id(&w.db, "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'Division secrète') returning id", &[&w.org, &draft]).await.to_string();
+    for (season, t, d) in [(&run, &team, &div), (&draft, &hidden, &draft_div)] {
+        let st = id(&w.db, "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid) returning id", &[&w.org, season, t, d]).await.to_string();
+        sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, true, '2020-01-01T00:00:00Z')")
+            .bind(&w.org).bind(season).bind(&st).bind(&user).execute(&w.db).await.unwrap();
+    }
+    let (st, html) = w.get("/equipes").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains(&format!("/equipes/{team}")) && html.contains("Hiver") && html.contains("Division 1"), "{html}");
+    assert!(!html.contains("Secrète") && !html.contains("Division secrète"));
+    let (st, html) = w.get(&format!("/equipes/{team}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("capitaine") && html.contains(&format!("/joueurs/{user}")) && !html.contains("SECRET-DISCORD"));
+    let (_, html) = w.get(&format!("/equipes/{hidden}")).await;
+    assert!(!html.contains("Secrète"));
+    let (st, html) = w.get(&format!("/joueurs/{user}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        html.contains("Hiver")
+            && html.contains(&format!("/equipes/{team}"))
+            && !html.contains("Secrète")
+            && !html.contains("SECRET-DISCORD")
+    );
+    // Liens depuis la division.
+    let (_, html) = w.get(&format!("/divisions/{div}")).await;
+    assert!(html.contains(&format!("/equipes/{team}")), "{html}");
+    for p in ["equipes", "joueurs"] {
+        for bad in [Uuid::new_v4().to_string(), "pas-un-uuid".into()] {
+            assert_eq!(w.get(&format!("/{p}/{bad}")).await.0, StatusCode::NOT_FOUND, "/{p}/{bad}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn filtre_par_nom_insensible_a_la_casse_et_aux_accents(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("insert into teams (organization_id, name) values ($1::uuid, 'Éclair'), ($1::uuid, 'Alpha')")
+        .bind(&w.org)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    let (_, html) = w.get("/equipes?q=ECLA").await;
+    assert!(html.contains("Éclair") && !html.contains(">Alpha<") && html.contains("value=\"ECLA\""), "{html}");
+    let (_, html) = w.get("/equipes?q=zzz").await;
+    assert!(html.contains("Aucune équipe ne correspond") && !html.contains(">Éclair<"));
+    let (_, html) = w.get("/equipes").await;
+    assert!(html.contains(">Éclair<") && html.contains(">Alpha<"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn joueur_passe_par_deux_equipes(db: PgPool) {
+    let w = world(db).await;
+    let user =
+        id(&w.db, "insert into users (discord_id, discord_username) values ('D1', 'nomade') returning id", &[]).await.to_string();
+    let mut order = vec![];
+    for (i, (name, date, team)) in
+        [("Ancienne", "2026-01-05", "Vieux"), ("Récente", "2027-01-04", "Neuf")].into_iter().enumerate()
+    {
+        let season = id(&w.db, "insert into seasons (organization_id, league_id, name, first_monday, status) values ($1::uuid, $2::uuid, $3, $4::date, 'finished') returning id", &[&w.org, &w.league, name, date]).await.to_string();
+        let t = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, $2) returning id", &[&w.org, team])
+            .await
+            .to_string();
+        let st = id(
+            &w.db,
+            "insert into season_teams (organization_id, season_id, team_id) values ($1::uuid, $2::uuid, $3::uuid) returning id",
+            &[&w.org, &season, &t],
+        )
+        .await
+        .to_string();
+        sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, joined_at) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, '2020-01-01T00:00:00Z')")
+            .bind(&w.org).bind(&season).bind(&st).bind(&user).execute(&w.db).await.unwrap();
+        order.push((i, t));
+    }
+    let (st, html) = w.get(&format!("/joueurs/{user}")).await;
+    assert_eq!(st, StatusCode::OK);
+    for (_, t) in &order {
+        assert!(html.contains(&format!("/equipes/{t}")), "{html}");
+    }
+    // Saison la plus récente d'abord.
+    assert!(html.find(">Récente<").unwrap() < html.find(">Ancienne<").unwrap(), "{html}");
 }
