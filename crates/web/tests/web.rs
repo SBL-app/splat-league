@@ -230,7 +230,9 @@ async fn pages_publiques(db: PgPool) {
     let res = send(&app, "/", "").await;
     assert_eq!(res.status(), StatusCode::OK);
     let html = body(res).await;
-    assert!(html.contains("<h1>Org</h1>") && html.contains("Aucune saison pour le moment.") && html.contains("Se connecter"));
+    assert!(html.contains(">Org</h1>") && html.contains("Aucune saison pour le moment.") && html.contains("Se connecter"));
+
+    assert_eq!(html.matches("<h2").count(), 0);
 
     assert_eq!(send(&app, "/divisions/pas-un-uuid", "").await.status(), StatusCode::NOT_FOUND);
     let res = send(&app, &format!("/divisions/{}", Uuid::new_v4()), "").await;
@@ -283,9 +285,16 @@ async fn classement_de_division(db: PgPool) {
     let html = body(send(&app, "/saisons", "").await).await;
     assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
     let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
-    for expected in
-        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", ">Alpha</a></td>", ">Bravo</a></td>"]
-    {
+    for expected in [
+        ">Division 1</h1>",
+        "Saison 1",
+        "<a href=\"/\">Accueil</a>",
+        "aria-label=\"1er\"",
+        "aria-label=\"Fil d'Ariane\"",
+        "<th scope=\"col\">Manches gagnées</th>",
+        ">Alpha</a></td>",
+        ">Bravo</a></td>",
+    ] {
         assert!(html.contains(expected), "{expected} absent de {html}");
     }
 }
@@ -586,4 +595,31 @@ async fn moi_return_to(db: PgPool) {
     let html = body(send(&app, "/moi?returnTo=https%3A%2F%2Fevil.com", &cookie).await).await;
     // (le formulaire de bascule de thème reprend l'URL courante dans `next`, assaini côté serveur)
     assert!(!html.contains("name=\"returnTo\""));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn accueil_une_carte_par_saison(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let html = body(send(&app, "/", "").await).await;
+    assert!(html.contains("class=\"empty-state\"") && !html.contains("<h2"));
+    let org: Uuid = sqlx::query_scalar("select id from organizations").fetch_one(&db).await.unwrap();
+    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id")
+        .bind(org)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for (name, status, monday) in [("Saison A", "running", "2027-01-04"), ("Saison B", "registration", "2027-06-07")] {
+        sqlx::query("insert into seasons (organization_id, league_id, name, first_monday, status) values ($1, $2, $3, $4::date, $5::season_status)")
+            .bind(org)
+            .bind(league)
+            .bind(name)
+            .bind(monday)
+            .bind(status)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let html = body(send(&app, "/", "").await).await;
+    assert_eq!(html.matches("<h2").count(), 2, "{html}");
+    assert!(html.contains("class=\"card ") && !html.contains("empty-state"));
 }

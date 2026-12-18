@@ -1,12 +1,14 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{{ t.name }}{% endblock %}
 {% block head %}<meta name="description" content="Équipe {{ t.name }} : saisons, classements et rosters.">{% endblock %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/equipes">Équipes</a> › {{ t.name }}</nav>
-<h1>{{ t.name }}</h1>
-{% if t.seasons.is_empty() %}<p>Aucune saison pour cette équipe.</p>{% endif %}
+<div class="page-team">
+{% call ui::page_header(t.name.as_str(), "", crumbs) %}{% endcall %}
+{% if t.seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison pour cette équipe.{% endcall %}{% endif %}
 {% for s in t.seasons %}
-<section>
+{% call ui::card() %}
   <h2><a href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></h2>
   <p>
     {% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}Pas encore de division{% endif %}
@@ -16,6 +18,7 @@
   {% if !s.roster.is_empty() %}
   <ul>{% for p in s.roster %}<li><a href="/joueurs/{{ p.user_id }}">{{ p.discord_username }}</a>{% if p.is_captain %} (capitaine){% endif %}{% if p.left_at.is_some() %} (a quitté l'équipe){% endif %}</li>{% endfor %}</ul>
   {% endif %}
-</section>
+{% endcall %}
 {% endfor %}
+</div>
 {% endblock %}

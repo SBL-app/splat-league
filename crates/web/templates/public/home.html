@@ -1,30 +1,38 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{{ organization }}{% endblock %}
 {% block head %}<meta name="description" content="Classements, calendriers et résultats de {{ organization }}.">{% endblock %}
 {% block content %}
-<h1>{{ organization }}</h1>
-{% if summary.running.is_none() && summary.registration.is_none() && summary.finished.is_empty() %}<p>Aucune saison pour le moment.</p>{% endif %}
+<div class="page-home">
+{% call ui::page_header(organization) %}{% endcall %}
+{% if summary.running.is_none() && summary.registration.is_none() && summary.finished.is_empty() %}
+{% call ui::empty_state() %}Aucune saison pour le moment.{% endcall %}
+{% endif %}
+<div class="page-home-grid">
 {% if let Some(s) = summary.running %}
-<section class="home-running">
+{% call ui::card(accent=true, class="home-running") %}
   <h2>Saison en cours : <a href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
-  <label>Avancement de la saison : semaine {{ s.current_week }} sur {{ s.regular_weeks }}
-    <progress max="{{ s.regular_weeks }}" value="{{ s.current_week }}">{{ s.current_week }} / {{ s.regular_weeks }}</progress></label>
-</section>
+  {% call data::progress_bar(s.current_week, s.regular_weeks, "Avancement de la saison") %}{% endcall %}
+  <p>Semaine {{ s.current_week }} sur {{ s.regular_weeks }}</p>
+{% endcall %}
 {% endif %}
 {% if let Some(s) = summary.registration %}
-<section class="home-registration">
+{% call ui::card(class="home-registration") %}
   <h2>Inscriptions ouvertes : <a href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
   <p>{{ s.teams.len() }} équipe(s) inscrite(s).</p>
   {% if s.teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant.</p>{% else %}
   <ul>{% for t in s.teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>
   {% endif %}
-</section>
+{% endcall %}
 {% endif %}
 {% if !summary.finished.is_empty() %}
-<section>
+{% call ui::card() %}
   <h2>Saisons passées</h2>
   <ul>{% for s in summary.finished %}<li><a href="/saisons/{{ s.id }}">{{ s.name }}</a></li>{% endfor %}</ul>
   <p><a href="/saisons">Toutes les saisons</a> · <a href="/equipes">Toutes les équipes</a></p>
-</section>
+{% endcall %}
 {% endif %}
+</div>
+</div>
 {% endblock %}
