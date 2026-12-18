@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+{% let sid = overview.season.id %}
+<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › <a href="/admin/saisons/{{ sid }}/semaines">Semaines</a> › Semaine {{ week.index }}</nav>
+<h1>Semaine {{ week.index }} — {{ overview.season.name }}</h1>
+<p>{{ week.kind }}, {{ week.starts }} → {{ week.ends }}. La configuration s'applique à toutes les divisions de la saison.</p>
+{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+{% if let Some(i) = info %}<p role="status">{{ i }}</p>{% endif %}
+{% if locked %}<p role="status">Semaine verrouillée : un match a dépassé l'état « planifié », les règles sont figées. Lecture seule.</p>{% endif %}
+
+{% if has_previous && !locked %}
+<form method="get" action="/admin/saisons/{{ sid }}/semaines/{{ week.index }}">
+  <button type="submit" name="copier" value="1">Copier la semaine précédente</button>
+</form>
+{% endif %}
+
+<form method="post" action="/admin/saisons/{{ sid }}/semaines/{{ week.index }}" class="semaine-form">
+  <fieldset{% if locked %} disabled{% endif %}>
+    <legend>Format des cartes</legend>
+    <label><input type="radio" name="map_mode" value="imposed"{% if !pickban %} checked{% endif %}> Cartes imposées</label>
+    <label><input type="radio" name="map_mode" value="pickban"{% if pickban %} checked{% endif %}> Pick/ban</label>
+    <p><small>Cartes imposées : une carte par manche. Pick/ban : la carte de la manche 0, les bans par tour et les listes de cartes ci-dessous s'appliquent ; la colonne « Carte » est ignorée.</small></p>
+  </fieldset>
+
+  <fieldset{% if locked %} disabled{% endif %}>
+    <legend>Manches</legend>
+    <table>
+      <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte (cartes imposées)</th></tr></thead>
+      <tbody>
+        {% for g in games %}
+        <tr>
+          <th scope="row">{{ g.number }}</th>
+          <td><select name="mode_{{ g.number }}" aria-label="Mode de la manche {{ g.number }}">
+            {% for o in g.modes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+          </select></td>
+          <td><select name="stage_{{ g.number }}" aria-label="Carte de la manche {{ g.number }}">
+            <option value="">—</option>
+            {% for o in g.stages %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+          </select></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </fieldset>
+
+  <fieldset{% if locked %} disabled{% endif %}>
+    <legend>Pick/ban</legend>
+    <label>Carte de la manche 0 (Guerre de territoire, ne compte pas au score)
+      <select name="game0_stage">
+        {% for o in stage_options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Bans par tour
+      <select name="bans_per_turn">
+        {% for (n, sel) in bans_options %}<option value="{{ n }}"{% if sel %} selected{% endif %}>{{ n }}</option>{% endfor %}
+      </select>
+    </label>
+    <p><small>Listes de cartes par mode (seuls les modes utilisés par les manches sont enregistrés).</small></p>
+    {% for p in pools %}
+    <fieldset>
+      <legend>{{ p.name }}</legend>
+      <label><input type="checkbox" name="pool_all_{{ p.code }}" value="1"{% if p.all %} checked{% endif %}> Toutes les cartes du jeu</label>
+      <div class="semaine-stages">
+        {% for (id, name, checked) in p.stages %}
+        <label><input type="checkbox" name="pool_stage_{{ p.code }}" value="{{ id }}"{% if checked %} checked{% endif %}> {{ name }}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+  </fieldset>
+
+  {% if !locked %}<p><button type="submit">Enregistrer la configuration</button></p>{% endif %}
+</form>
+{% endblock %}

@@ -7,10 +7,12 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
 use splat_db::placement::{self, PlacementRow};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
-use splat_db::{Error, League, SeasonStatus, UserRef, season};
+use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
+use splat_db::{Error, League, SeasonStatus, UserRef, WeekKind, season};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -579,4 +581,327 @@ pub async fn placement_post(
         Err(e) => svc::<()>(Err(e))?.unwrap_err(),
     };
     placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &chosen, Some(error), false).await
+}
+
+// ---------- /admin/saisons/{id}/semaines ----------
+
+/// `lun. 12/01 à 21:00`, dans le fuseau de l'organisation.
+fn fmt_date(ts: &splat_db::Ts, tz: &str) -> String {
+    const DAYS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
+    let z = match jiff::tz::TimeZone::get(tz) {
+        Ok(tz) => ts.to_jiff().to_zoned_datetime(tz),
+        Err(_) => ts.to_jiff().to_zoned_datetime(jiff::tz::TimeZone::UTC),
+    };
+    let day = DAYS[z.weekday().to_monday_zero_offset() as usize];
+    format!("{day} {:02}/{:02} à {:02}:{:02}", z.day(), z.month(), z.hour(), z.minute())
+}
+
+struct WeekRow {
+    index: i32,
+    starts: String,
+    ends: String,
+    kind: &'static str,
+    state: &'static str,
+    /// Semaine régulière à venir, non configurée.
+    warn: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/semaines.html")]
+struct SemainesPage {
+    user: Option<Viewer>,
+    overview: SeasonOverview,
+    weeks: Vec<WeekRow>,
+    saved: Option<String>,
+}
+
+pub async fn semaines(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Query(q): Query<SavedQuery>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let overview = overview(&state, &id).await?;
+    let tz = current_organization(&state).await?.timezone;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let now = jiff::Timestamp::now();
+    let weeks = status
+        .iter()
+        .map(|w| WeekRow {
+            index: w.index,
+            starts: fmt_date(&w.starts_at, &tz),
+            ends: fmt_date(&w.ends_at, &tz),
+            kind: week_kind_label(w.kind),
+            state: match w.state {
+                WeekConfigState::Configured => "configurée",
+                WeekConfigState::Partial => "partielle",
+                WeekConfigState::Missing => "à faire",
+            },
+            warn: w.kind == WeekKind::Regular && w.state != WeekConfigState::Configured && w.ends_at.to_jiff() > now,
+        })
+        .collect();
+    Ok(page(StatusCode::OK, &SemainesPage { user: Some(viewer_of(&state, user).await?), overview, weeks, saved: q.saved }))
+}
+
+fn week_kind_label(k: WeekKind) -> &'static str {
+    match k {
+        WeekKind::Regular => "Régulière",
+        WeekKind::Catchup => "Rattrapage",
+        WeekKind::Tiebreak => "Départage",
+        WeekKind::Playoff => "Playoffs",
+    }
+}
+
+// ---------- /admin/saisons/{id}/semaines/{index} ----------
+
+struct Opt {
+    value: &'static str,
+    label: &'static str,
+    selected: bool,
+}
+
+struct GameView {
+    number: i32,
+    modes: Vec<Opt>,
+    stages: Vec<Opt>,
+}
+
+struct PoolView {
+    code: &'static str,
+    name: &'static str,
+    all: bool,
+    stages: Vec<(&'static str, &'static str, bool)>,
+}
+
+/// Valeurs du formulaire, telles que saisies ou déduites d'une configuration existante.
+#[derive(Clone)]
+struct WeekForm {
+    pickban: bool,
+    /// (mode, carte) des manches 1 à 7 ; chaînes vides si non choisi.
+    games: Vec<(String, String)>,
+    game0_stage: String,
+    bans: String,
+    pools: Vec<(Mode, bool, Vec<String>)>,
+}
+
+impl WeekForm {
+    fn blank() -> Self {
+        let modes = [Mode::SZ, Mode::TC, Mode::RM, Mode::CB, Mode::SZ, Mode::TC, Mode::RM];
+        WeekForm {
+            pickban: false,
+            games: modes.iter().map(|m| (m.code().to_string(), String::new())).collect(),
+            game0_stage: STAGES[0].id.to_string(),
+            bans: "1".into(),
+            pools: Mode::ALL.iter().map(|m| (*m, true, vec![])).collect(),
+        }
+    }
+
+    fn from_config(c: &WeekConfig) -> Self {
+        let mut f = Self::blank();
+        match c {
+            WeekConfig::Imposed { games } => {
+                f.games = games.iter().map(|g| (g.1.code().to_string(), g.2.clone())).collect();
+            }
+            WeekConfig::Pickban { game0_stage, bans_per_turn, games, pools } => {
+                f.pickban = true;
+                f.game0_stage = game0_stage.clone();
+                f.bans = bans_per_turn.to_string();
+                f.games = games.iter().map(|g| (g.1.code().to_string(), String::new())).collect();
+                for (mode, all, stages) in &mut f.pools {
+                    if let Some(p) = pools.iter().find(|p| p.mode == *mode) {
+                        *all = p.stages.is_none();
+                        *stages = p.stages.clone().unwrap_or_default();
+                    }
+                }
+            }
+        }
+        f
+    }
+
+    fn from_fields(fields: &[(String, String)]) -> Self {
+        let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+        WeekForm {
+            pickban: get("map_mode") == "pickban",
+            games: (1..=7).map(|n| (get(&format!("mode_{n}")), get(&format!("stage_{n}")))).collect(),
+            game0_stage: get("game0_stage"),
+            bans: get("bans_per_turn"),
+            pools: Mode::ALL
+                .iter()
+                .map(|m| {
+                    let stages = fields.iter().filter(|(n, _)| *n == format!("pool_stage_{}", m.code())).map(|f| f.1.clone());
+                    (*m, !get(&format!("pool_all_{}", m.code())).is_empty(), stages.collect())
+                })
+                .collect(),
+        }
+    }
+
+    /// Configuration à enregistrer, ou motif de refus (le service valide le reste : cartes connues, listes vides…).
+    fn to_config(&self) -> Result<WeekConfig, String> {
+        let mut modes = vec![];
+        for (i, (m, _)) in self.games.iter().enumerate() {
+            modes.push(Mode::parse(m).ok_or_else(|| format!("Choisissez un mode pour la manche {}.", i + 1))?);
+        }
+        let numbered = |i: usize| i as i32 + 1;
+        if !self.pickban {
+            let mut games = vec![];
+            for (i, (m, (_, stage))) in modes.iter().zip(&self.games).enumerate() {
+                if stage.is_empty() {
+                    return Err(format!("Choisissez une carte pour la manche {}.", i + 1));
+                }
+                games.push((numbered(i), *m, stage.clone()));
+            }
+            return Ok(WeekConfig::Imposed { games });
+        }
+        let bans_per_turn =
+            self.bans.parse::<i32>().map_err(|_| "Le nombre de bans par tour doit être un entier.".to_string())?;
+        let pools = self
+            .pools
+            .iter()
+            .filter(|(m, ..)| modes.contains(m))
+            .map(|(mode, all, stages)| WeekPool { mode: *mode, stages: (!all).then(|| stages.clone()) })
+            .collect();
+        Ok(WeekConfig::Pickban {
+            game0_stage: self.game0_stage.clone(),
+            bans_per_turn,
+            games: modes.iter().enumerate().map(|(i, m)| (numbered(i), *m)).collect(),
+            pools,
+        })
+    }
+}
+
+#[derive(Template)]
+#[template(path = "admin/semaine.html")]
+struct SemainePage {
+    user: Option<Viewer>,
+    overview: SeasonOverview,
+    week: WeekRow,
+    pickban: bool,
+    games: Vec<GameView>,
+    stage_options: Vec<Opt>,
+    pools: Vec<PoolView>,
+    bans_options: Vec<(i32, bool)>,
+    locked: bool,
+    has_previous: bool,
+    info: Option<String>,
+    error: Option<String>,
+}
+
+async fn semaine_page(
+    state: &AppState,
+    user: Viewer,
+    season_id: &str,
+    index: &str,
+    form: Option<WeekForm>,
+    copy: bool,
+    error: Option<String>,
+) -> Result<Response, AppError> {
+    let overview = overview(state, season_id).await?;
+    let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
+    let index: i32 = index.parse().map_err(|_| not_found())?;
+    let tz = current_organization(state).await?.timezone;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let current = status.iter().find(|w| w.index == index).ok_or_else(not_found)?;
+    let previous = status.iter().find(|w| w.index == index - 1);
+    let locked = week_config::season_week_locked(&state.db, overview.season.id, index).await?;
+    let mut info = None;
+    let form = match form {
+        Some(f) => f,
+        None if copy => {
+            match previous.and_then(|p| p.config.as_ref()) {
+                Some(c) => {
+                    info = Some("Formulaire prérempli avec la semaine précédente : rien n'est enregistré tant que vous n'enregistrez pas.".to_string());
+                    WeekForm::from_config(c)
+                }
+                None => {
+                    info = Some("La semaine précédente n'est pas configurée : rien à copier.".to_string());
+                    current.config.as_ref().map_or_else(WeekForm::blank, WeekForm::from_config)
+                }
+            }
+        }
+        None => current.config.as_ref().map_or_else(WeekForm::blank, WeekForm::from_config),
+    };
+    let opts = |all: Vec<(&'static str, &'static str)>, chosen: &str| {
+        all.into_iter().map(|(value, label)| Opt { value, label, selected: value == chosen }).collect::<Vec<_>>()
+    };
+    let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.code(), m.name())).collect();
+    let stages: Vec<_> = STAGES.iter().map(|s| (s.id, s.name)).collect();
+    let games = form
+        .games
+        .iter()
+        .enumerate()
+        .map(|(i, (m, s))| GameView { number: i as i32 + 1, modes: opts(modes.clone(), m), stages: opts(stages.clone(), s) })
+        .collect();
+    let pools = form
+        .pools
+        .iter()
+        .map(|(m, all, chosen)| PoolView {
+            code: m.code(),
+            name: m.name(),
+            all: *all,
+            stages: STAGES.iter().map(|s| (s.id, s.name, chosen.iter().any(|c| c == s.id))).collect(),
+        })
+        .collect();
+    let week = WeekRow {
+        index,
+        starts: fmt_date(&current.starts_at, &tz),
+        ends: fmt_date(&current.ends_at, &tz),
+        kind: week_kind_label(current.kind),
+        state: "",
+        warn: false,
+    };
+    let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    let t = SemainePage {
+        user: Some(user),
+        overview,
+        week,
+        pickban: form.pickban,
+        games,
+        stage_options: opts(stages, &form.game0_stage),
+        bans_options: (0..=3).map(|n| (n, n.to_string() == form.bans)).collect(),
+        pools,
+        locked,
+        has_previous: previous.is_some(),
+        info,
+        error,
+    };
+    Ok(page(status, &t))
+}
+
+pub async fn semaine(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path((id, index)): Path<(String, String)>,
+    Query(q): Query<CopyQuery>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    semaine_page(&state, viewer_of(&state, user).await?, &id, &index, None, q.copier.is_some(), None).await
+}
+
+#[derive(Deserialize)]
+pub struct CopyQuery {
+    copier: Option<String>,
+}
+
+pub async fn semaine_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path((id, index)): Path<(String, String)>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
+    let form = WeekForm::from_fields(&fields);
+    let result = match form.to_config() {
+        Err(msg) => Err(msg),
+        Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, number, &config).await)?.map(|_| ()),
+    };
+    match result {
+        Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/semaines?saved={number}")).into_response()),
+        Err(msg) => semaine_page(&state, viewer_of(&state, user).await?, &id, &index, Some(form), false, Some(msg)).await,
+    }
 }

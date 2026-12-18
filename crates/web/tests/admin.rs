@@ -441,6 +441,150 @@ async fn placement_action(db: PgPool) {
     assert_eq!(c.post(&uri, &c.admin, "team_nope=").await.0, StatusCode::BAD_REQUEST);
 }
 
+fn imposed_form(stage: &str) -> String {
+    let games: Vec<String> =
+        (1..=7).map(|n| format!("mode_{n}={}&stage_{n}={stage}", if n % 2 == 0 { "RM" } else { "SZ" })).collect();
+    format!("map_mode=imposed&{}", games.join("&"))
+}
+
+fn pickban_form(extra: &str) -> String {
+    let modes: Vec<String> = (1..=7).map(|n| format!("mode_{n}={}", if n % 2 == 0 { "RM" } else { "SZ" })).collect();
+    format!("map_mode=pickban&{}&game0_stage=makomart&{extra}", modes.join("&"))
+}
+
+/// Saison avec deux divisions de deux équipes, calendriers générés (semaines en 2027, donc à venir).
+async fn season_with_calendars(c: &Ctx) -> Uuid {
+    let (season, divs) = c.season(&["Alpha", "Beta"]).await;
+    for (i, d) in divs.iter().enumerate() {
+        c.team(*d, &format!("A{i}")).await;
+        c.team(*d, &format!("B{i}")).await;
+        let uri = format!("/admin/saisons/{season}/divisions/{d}/generer");
+        assert_eq!(c.post(&uri, &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    }
+    season
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaines_acces_et_tableau_partiel(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let list = format!("/admin/saisons/{season}/semaines");
+    let one = format!("{list}/1");
+    for uri in [&list, &one] {
+        assert_eq!(c.get(uri, &c.staff).await.0, StatusCode::FORBIDDEN, "GET {uri}");
+        assert_eq!(c.get(uri, "").await.0, StatusCode::SEE_OTHER, "GET {uri}");
+        assert_eq!(c.get(uri, &c.admin).await.0, StatusCode::OK, "GET {uri}");
+    }
+    assert_eq!(c.post(&one, &c.staff, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&one, "", "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.get(&format!("{list}/99"), &c.admin).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.get(&format!("{list}/x"), &c.admin).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.get(&format!("/admin/saisons/{}/semaines", Uuid::new_v4()), &c.admin).await.0, StatusCode::NOT_FOUND);
+
+    // Toutes « à faire », avec avertissement (semaines régulières à venir).
+    let (_, html) = c.get(&list, &c.admin).await;
+    assert!(html.contains("à faire") && !html.contains("partielle") && html.contains("n'est pas entièrement configurée"));
+    assert!(html.contains("lun. 04/01 à 00:00"));
+
+    // Semaine 1 configurée pour une seule division : « partielle ».
+    let week: Uuid =
+        sqlx::query_scalar("select w.id from weeks w join divisions d on d.id = w.division_id where w.index = 1 and d.rank = 1")
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+    let games = (1..=7).map(|n| (n, splat_core::Mode::SZ, "makomart".to_string())).collect();
+    splat_db::week_config::set_week_config(&c.db, week, &splat_db::week_config::WeekConfig::Imposed { games }).await.unwrap();
+    let (_, html) = c.get(&list, &c.admin).await;
+    assert_eq!(html.matches("partielle").count(), 1);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_imposee_sur_deux_divisions_et_copie(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let one = format!("/admin/saisons/{season}/semaines/1");
+    let (st, loc) = c.post(&one, &c.admin, &imposed_form("makomart")).await;
+    assert_eq!((st, loc.as_str()), (StatusCode::SEE_OTHER, format!("/admin/saisons/{season}/semaines?saved=1").as_str()));
+    assert_eq!(c.count("week_games").await, 14);
+    let imposed: i64 =
+        sqlx::query_scalar("select count(*) from weeks where index = 1 and map_mode = 'imposed' and bans_per_turn = 1")
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+    assert_eq!(imposed, 2);
+    let (_, html) = c.get(&format!("/admin/saisons/{season}/semaines"), &c.admin).await;
+    assert!(html.contains("configurée") && !html.contains("enregistrée"));
+
+    // Le formulaire de la semaine 1 reflète la configuration ; la semaine 2 se préremplit par copie, sans rien écrire.
+    let (_, html) = c.get(&one, &c.admin).await;
+    assert_eq!(html.matches(r#"value="makomart" selected"#).count(), 7);
+    let two = format!("/admin/saisons/{season}/semaines/2");
+    let (_, html) = c.get(&two, &c.admin).await;
+    assert!(html.contains("Copier la semaine précédente") && !html.contains(r#"value="makomart" selected"#));
+    let (st, html) = c.get(&format!("{two}?copier=1"), &c.admin).await;
+    assert!(st.is_success() && html.contains("prérempli") && html.matches(r#"value="makomart" selected"#).count() == 7);
+    assert_eq!(c.count("week_games").await, 14);
+    assert!(!c.get(&one, &c.admin).await.1.contains("Copier la semaine précédente"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_pickban_liste_explicite(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let one = format!("/admin/saisons/{season}/semaines/1");
+    let extra = "bans_per_turn=2&pool_all_SZ=1&pool_stage_RM=makomart&pool_stage_RM=wahoo-world";
+    assert_eq!(c.post(&one, &c.admin, &pickban_form(extra)).await.0, StatusCode::SEE_OTHER);
+    let (bans, g0): (i32, String) =
+        sqlx::query_as("select bans_per_turn, game0_stage from weeks where index = 1 limit 1").fetch_one(&c.db).await.unwrap();
+    assert_eq!((bans, g0.as_str()), (2, "makomart"));
+    assert_eq!(c.count("week_pools").await, 4); // SZ et RM, pour chacune des 2 divisions
+    let rm: (bool, Vec<String>) =
+        sqlx::query_as("select all_stages, stages from week_pools where mode = 'RM' limit 1").fetch_one(&c.db).await.unwrap();
+    assert_eq!(rm, (false, vec!["makomart".to_string(), "wahoo-world".to_string()]));
+    let (_, html) = c.get(&one, &c.admin).await;
+    assert!(html.contains(r#"value="pickban" checked"#) && html.contains(r#"value="wahoo-world" checked"#));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_erreurs_de_validation(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let one = format!("/admin/saisons/{season}/semaines/1");
+
+    let (st, html) = c.post(&one, &c.admin, &pickban_form("bans_per_turn=4&pool_all_SZ=1&pool_all_RM=1")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("bans par tour entre 0 et 3"));
+    // Liste vide pour un mode utilisé : motif du service.
+    let (st, html) = c.post(&one, &c.admin, &pickban_form("bans_per_turn=1&pool_all_SZ=1")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("liste vide pour le mode RM"));
+    // Carte manquante en cartes imposées : refus avant le service, saisie conservée.
+    let (st, html) = c.post(&one, &c.admin, &imposed_form("")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("Choisissez une carte pour la manche 1"));
+    assert!(html.contains(r#"<option value="RM" selected>"#));
+    assert_eq!(c.count("week_games").await, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_verrouillee_en_lecture_seule(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    sqlx::query("update matches set status = 'in_progress' where id = (select id from matches limit 1)")
+        .execute(&c.db)
+        .await
+        .unwrap();
+    let index: i32 =
+        sqlx::query_scalar("select w.index from matches m join weeks w on w.id = m.week_id where m.status = 'in_progress'")
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+    let uri = format!("/admin/saisons/{season}/semaines/{index}");
+    let (st, html) = c.get(&uri, &c.admin).await;
+    assert!(st.is_success() && html.contains("Semaine verrouillée") && html.contains("<fieldset disabled>"));
+    assert!(!html.contains("Enregistrer la configuration"));
+    let (st, html) = c.post(&uri, &c.admin, &imposed_form("makomart")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("règles figées"));
+    assert_eq!(c.count("week_games").await, 0);
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn roles_perimes_sur_post_reviennent_a_la_page_parente(db: PgPool) {
     let c = setup(db).await;

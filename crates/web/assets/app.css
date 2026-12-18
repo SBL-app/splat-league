@@ -30,6 +30,9 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .placement-column { background: var(--color-surface); border: 1px solid var(--color-border); padding: var(--space-2); }
 .placement-column ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .placement-small { color: var(--color-danger); font-weight: bold; }
+.semaine-form fieldset { margin-bottom: var(--space-2); border: 1px solid var(--color-border); }
+.semaine-stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-1); }
+.semaines-table th, .semaines-table td { text-align: left; }
 caption { text-align: left; font-weight: bold; padding: var(--space-1) 0; }
 nav[aria-label] { margin-bottom: var(--space-2); }
 .division-week-current { border-left: 4px solid var(--color-text); padding-left: var(--space-2); }
