@@ -590,16 +590,21 @@ pub async fn list_division_staff(db: &Db, division_id: Uuid) -> Result<Vec<UserR
     .await?)
 }
 
+/// Motif `ilike` « contient `query` », jokers `%`, `_` et antislash échappés.
+pub(crate) fn like_pattern(query: &str) -> String {
+    let escaped: String =
+        query.chars().flat_map(|c| if matches!(c, '\\' | '%' | '_') { vec!['\\', c] } else { vec![c] }).collect();
+    format!("%{escaped}%")
+}
+
 /// Limite v1 : `users` n'a pas d'`organization_id` ; l'organisation étant unique en v1, la recherche porte sur
 /// toute la table. `organization_id` devra filtrer quand le multi-organisation arrivera.
 pub async fn search_users(db: &Db, _organization_id: Uuid, query: &str, limit: i64) -> Result<Vec<UserRef>> {
-    let escaped: String =
-        query.chars().flat_map(|c| if matches!(c, '\\' | '%' | '_') { vec!['\\', c] } else { vec![c] }).collect();
     Ok(sqlx::query_as!(
         UserRef,
         "select id as user_id, discord_id, discord_username from users
          where discord_username ilike $1 order by discord_username limit $2",
-        format!("%{escaped}%"),
+        like_pattern(query),
         limit
     )
     .fetch_all(db)

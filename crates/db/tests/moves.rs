@@ -99,7 +99,10 @@ async fn transfert_et_regle_de_division(db: PgPool) {
     let staff = s.user("staff").await;
     let now = at(NOW);
     // D2 -> D4 refusé.
-    assert!(matches!(request_join(&s.db, c, pa[1], pc[0], now).await, Err(Error::RosterRule(MoveError::DivisionRule))));
+    assert!(matches!(
+        request_join(&s.db, c, pa[1], pc[0], now).await,
+        Err(Error::RosterRule(MoveError::DivisionRule { from: 2 }))
+    ));
     // D2 -> D3 permis, quota du transfert consommé par B ; A notifiée.
     let id = request_join(&s.db, b, pa[1], pb[0], now).await.unwrap();
     respond_to_move(&s.db, id, pa[1], true, now).await.unwrap();
@@ -214,4 +217,22 @@ async fn approbations_concurrentes_roster_plein(db: PgPool) {
     assert_eq!([r1.is_ok(), r2.is_ok()].iter().filter(|b| **b).count(), 1);
     assert!([r1, r2].iter().any(|r| matches!(r, Err(Error::RosterRule(MoveError::RosterFull)))));
     assert_eq!(active(&s, team).await, 8);
+}
+
+#[sqlx::test]
+async fn recherche_par_nom_discord_ou_pseudo(db: PgPool) {
+    let s = Seed::new(db).await;
+    let ink = s.user("inkling").await;
+    let octo = s.user_without_name("octo_50%").await;
+    let now = at(NOW);
+    let ids = |q: &'static str| {
+        let db = s.db.clone();
+        async move {
+            splat_db::players::search_players(&db, q, now, 10).await.unwrap().into_iter().map(|h| h.user_id).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(ids("INK").await, [ink]);
+    assert_eq!(ids("inkling#0001").await, [ink], "pseudo en jeu");
+    assert_eq!(ids("50%").await, [octo], "joker échappé");
+    assert!(ids("  ").await.is_empty());
 }
