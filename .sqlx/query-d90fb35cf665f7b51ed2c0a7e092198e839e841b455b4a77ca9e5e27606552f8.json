@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set nudge_sent_at = $2 where id = $1 and nudge_sent_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d90fb35cf665f7b51ed2c0a7e092198e839e841b455b4a77ca9e5e27606552f8"
+}

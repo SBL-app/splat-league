@@ -205,7 +205,7 @@ fn config_text(config: Option<&WeekConfig>) -> String {
     }
 }
 
-fn zoned(t: Ts, tz: &TimeZone) -> ZonedDateTime {
+pub(crate) fn zoned(t: Ts, tz: &TimeZone) -> ZonedDateTime {
     t.to_jiff().to_zoned_datetime(tz.clone())
 }
 
@@ -220,7 +220,7 @@ fn day(z: &ZonedDateTime) -> String {
 }
 
 /// « lundi 4 janvier à 21h00 ».
-fn at(z: &ZonedDateTime) -> String {
+pub(crate) fn at(z: &ZonedDateTime) -> String {
     format!("{} à {}h{:02}", day(z), z.hour(), z.minute())
 }
 

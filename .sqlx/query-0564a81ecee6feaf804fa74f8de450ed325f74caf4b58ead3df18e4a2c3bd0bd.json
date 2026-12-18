@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set reminder_sent_at = $2 where id = $1 and reminder_sent_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0564a81ecee6feaf804fa74f8de450ed325f74caf4b58ead3df18e4a2c3bd0bd"
+}
