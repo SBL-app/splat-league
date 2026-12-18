@@ -48,6 +48,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))
+        .route("/admin/saisons/{season_id}/placement", get(admin::placement).post(admin::placement_post))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
         .route("/admin/saisons/{season_id}/divisions", post(admin::division_create))
         .route("/admin/saisons/{season_id}/divisions/{division_id}/{action}", post(admin::division_action))
