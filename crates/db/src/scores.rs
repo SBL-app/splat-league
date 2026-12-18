@@ -51,7 +51,7 @@ pub async fn mark_awaiting_validation(conn: &mut PgConnection, match_id: Uuid, b
 pub async fn submit_score(db: &Db, match_id: Uuid, by_user_id: Uuid, games: &[(i32, Side)], now: Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
-    if captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
+    if captain_side(&mut tx, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
         return Err(Error::NotCaptain);
     }
     if !matches!(m.status, MatchStatus::Scheduled | MatchStatus::InProgress) {

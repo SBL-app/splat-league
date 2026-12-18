@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select season_id from season_teams where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "season_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "23aaa75033645ccc3145e4ab488420af2e6fb5593e1c3007a2ee7ed232748fb0"
+}
