@@ -10,6 +10,9 @@
   <dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd>
   <dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd>
 </dl>
+{% if let Some(u) = user %}{% if u.staff && m.status != splat_db::MatchStatus::Unscheduled %}
+<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a></p>
+{% endif %}{% endif %}
 {% include "match/slots.html" %}
 {% if !games.is_empty() %}
 <table>
@@ -34,8 +37,8 @@
 <h2>Rosters</h2>
 {% for r in rosters %}
 <section>
-  <h3>{{ r.team }}</h3>
-  <ul>{% for (name, captain) in r.players %}<li>{{ name }}{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
+  <h3><a href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
+  <ul>{% for (uid, name, captain) in r.players %}<li><a href="/joueurs/{{ uid }}">{{ name }}</a>{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
 </section>
 {% endfor %}
 {% endblock %}

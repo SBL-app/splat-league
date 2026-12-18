@@ -6,6 +6,19 @@ use uuid::Uuid;
 
 use crate::{Db, Result, Ts, ts};
 
+/// Tous les `kind` que les services enfilent : le bot doit avoir un gestionnaire pour chacun
+/// (test `crates/bot/tests/registry.rs` ; les tests db vérifient que rien d'autre n'est émis).
+pub const KINDS: &[&str] = &[
+    "division.created",
+    "division.renamed",
+    "match.result_final",
+    "move.pending_staff",
+    "postponement.pending_staff",
+    "dispute.opened",
+    "match.staff_decision",
+    "move.approved",
+];
+
 /// Tentatives avant abandon (`failed_at`).
 pub const MAX_ATTEMPTS: i32 = 5;
 

@@ -266,6 +266,7 @@ mod tests {
     fn nom_d_equipe_ne_sort_pas_du_bloc_de_code() {
         let line = |name: &str| standings::StandingLine {
             team_name: name.into(),
+            team_id: Uuid::nil(),
             row: StandingRow {
                 team_id: Uuid::nil(),
                 played: 1,

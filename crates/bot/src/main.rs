@@ -8,7 +8,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let env = read_bot_env(&std::env::vars().collect()).map_err(anyhow::Error::msg)?;
     let db = splat_db::connect(&env.database_url).await?;
-    let data = Data { db: db.clone(), version: env.version, site_url: env.site_url };
+    let data = Data { db: db.clone(), version: env.version, site_url: env.site_url.clone() };
 
     // Un seul signal d'arrêt pour les tâches planifiées et la file d'événements.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -38,9 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .build();
     let mut client = serenity::ClientBuilder::new(&env.token, serenity::GatewayIntents::GUILDS).framework(framework).await?;
 
-    let mut handlers = splat_bot::events::Registry::new();
-    let discord = std::sync::Arc::new(splat_bot::divisions::SerenityChannels(client.http.clone()));
-    splat_bot::divisions::register(&mut handlers, db.clone(), discord);
+    let handlers = splat_bot::event_registry(&db, client.http.clone(), &env.site_url);
     let events = tokio::spawn(splat_bot::events::run(db.clone(), handlers, events_stop));
 
     let shards = client.shard_manager.clone();
