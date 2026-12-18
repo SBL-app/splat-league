@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update disputes set status = 'resolved', resolved_by = $2, resolution = $3 where match_id = $1 and status = 'open'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cead6def5adcfdb3b959056f1800da3dbc280ea097d7430ecba6281d472893d2"
+}

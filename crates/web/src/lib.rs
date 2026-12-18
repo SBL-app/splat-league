@@ -2,7 +2,10 @@
 
 pub mod auth;
 pub mod config;
+mod legacy;
+mod me;
 mod pages;
+mod public;
 pub mod roles;
 pub mod session;
 
@@ -33,9 +36,14 @@ impl AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(pages::home))
-        .route("/divisions/{division_id}", get(pages::division))
+        .route("/", get(public::home))
+        .route("/saisons", get(public::seasons))
+        .route("/saisons/{season_id}", get(public::season))
+        .route("/divisions/{division_id}", get(public::division))
+        .route("/matchs/{match_id}", get(public::match_detail))
+        .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(pages::admin))
+        .merge(legacy::routes())
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
