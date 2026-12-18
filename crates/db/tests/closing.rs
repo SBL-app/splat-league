@@ -166,3 +166,61 @@ async fn cloture_acceptee_avec_une_egalite_restante(db: PgPool) {
     assert_eq!(r.divisions[0].ties.len(), 1);
     assert!(tie_events(&w.s).await.is_empty());
 }
+
+#[sqlx::test]
+async fn double_envoi_du_departage_sans_doublon(db: PgPool) {
+    let w = world(db).await;
+    let [a, b, c, _] = w.teams;
+    let staff = w.s.user("staff").await;
+    // (a, b) et (b, a) dans le même envoi : un seul match.
+    let pairs = [(a, b), (b, a), (b, c)];
+    create_tiebreak_matches(&w.s.db, w.division, &pairs, "2027-02-01", staff).await.unwrap();
+    assert!(matches!(
+        create_tiebreak_matches(&w.s.db, w.division, &pairs, "2027-02-01", staff).await,
+        Err(Error::TiebreakExists)
+    ));
+    assert_eq!(w.s.count("select count(*) from weeks where kind = 'tiebreak'").await, 1);
+    assert_eq!(w.s.count("select count(*) from matches where kind = 'tiebreak'").await, 2);
+    // Une paire nouvelle parmi des existantes : seule elle est créée.
+    create_tiebreak_matches(&w.s.db, w.division, &[(b, a), (c, a)], "2027-02-08", staff).await.unwrap();
+    assert_eq!(w.s.count("select count(*) from matches where kind = 'tiebreak'").await, 3);
+    assert_eq!(w.s.count("select count(*) from weeks where kind = 'tiebreak'").await, 2);
+}
+
+/// Échéance de semaine sur un départage non joué : ni report vers un rattrapage (passé ou absent) ni forfait,
+/// le match reste au staff (écran de clôture).
+#[sqlx::test]
+async fn echeance_ignore_les_departages(db: PgPool) {
+    use splat_db::postponements::{apply_deadline, matches_past_deadline};
+    let w = world(db).await;
+    let [a, b, ..] = w.teams;
+    let staff = w.s.user("staff").await;
+    w.s.week(w.division, 5, "catchup").await;
+    create_tiebreak_matches(&w.s.db, w.division, &[(a, b)], "2027-02-01", staff).await.unwrap();
+    let m: Uuid = sqlx::query_scalar("select id from matches where kind = 'tiebreak'").fetch_one(&w.s.db).await.unwrap();
+    // Les deux équipes au-delà du quota de reports : sans exclusion, ce serait une décision staff ou un forfait.
+    for t in [a, b] {
+        for _ in 0..2 {
+            sqlx::query(
+                "insert into postponements (organization_id, match_id, season_team_id, status) values ($1, $2, $3, 'approved')",
+            )
+            .bind(w.s.org)
+            .bind(m)
+            .bind(t)
+            .execute(&w.s.db)
+            .await
+            .unwrap();
+        }
+    }
+    let late = at("2027-02-20T00:00:00Z");
+    assert!(!matches_past_deadline(&w.s.db, late).await.unwrap().contains(&m));
+    assert_eq!(apply_deadline(&w.s.db, m, late).await.unwrap(), None);
+    let (status, kind): (String, String) =
+        sqlx::query_as("select m.status::text, w.kind::text from matches m join weeks w on w.id = m.week_id where m.id = $1")
+            .bind(m)
+            .fetch_one(&w.s.db)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), kind.as_str()), ("unscheduled", "tiebreak"));
+    assert!(w.s.events().await.iter().all(|(k, _)| k != "match.staff_decision" && k != "match.result_final"));
+}

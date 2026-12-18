@@ -215,7 +215,9 @@ async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: U
 pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<Option<DeadlineOutcome>> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
-    if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress)
+    // Départage (#82) : ni report automatique (aucun rattrapage après lui) ni forfait, le staff tranche.
+    if m.kind == MatchKind::Tiebreak
+        || !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress)
         || now <= m.week_ends_at.to_jiff()
     {
         return Ok(None);
@@ -278,12 +280,13 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     Ok(Some(outcome))
 }
 
-/// Matchs à traiter par [`apply_deadline`] : saison en cours, non terminés, hors pré-saison (jamais de sanction), semaine échue.
+/// Matchs à traiter par [`apply_deadline`] : saison en cours, non terminés, hors pré-saison (jamais de sanction) et
+/// départage (laissé au staff), semaine échue.
 pub async fn matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select m.id from matches m join weeks w on w.id = m.week_id
          join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
-         where s.status = 'running' and m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text <> 'preseason' and w.ends_at < $1
+         where s.status = 'running' and m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text not in ('preseason', 'tiebreak') and w.ends_at < $1
          order by w.ends_at, m.id",
         crate::ts(now) as Ts
     )

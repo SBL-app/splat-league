@@ -389,3 +389,14 @@ async fn egalite_persistante_notifie_le_staff_avec_le_lien_de_cloture(db: PgPool
     assert_eq!(sent[0].1.roles, ["800"]);
     assert_eq!(pending(&w.db).await, 0);
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn egalite_sans_equipe_lisible_ne_poste_rien(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "validated").await;
+    let mut conn = w.db.acquire().await.unwrap();
+    let payload = json!({ "season_id": Uuid::nil(), "division_id": w.division, "team_ids": ["pas-un-uuid", Uuid::new_v4()] });
+    enqueue_bot_event(&mut conn, w.org, "season.tie_detected", &payload).await.unwrap();
+    drop(conn);
+    assert!(drain(&w.db).await.sent().is_empty());
+    assert_eq!(pending(&w.db).await, 0, "traité sans échec");
+}

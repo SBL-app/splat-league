@@ -45,6 +45,8 @@ pub enum Error {
     SeasonNotFinished(Vec<String>),
     #[error("seules des équipes d'un même groupe encore à égalité peuvent se départager")]
     NotTied,
+    #[error("ces matchs de départage existent déjà et ne sont pas terminés")]
+    TiebreakExists,
     #[error("le statut « {0:?} » de la saison interdit cette modification")]
     SeasonNotEditable(SeasonStatus),
 

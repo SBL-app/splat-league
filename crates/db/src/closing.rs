@@ -102,7 +102,7 @@ pub async fn season_closing_report(db: &Db, season_id: Uuid) -> Result<ClosingRe
     Ok(ClosingReport { season, divisions })
 }
 
-/// Enfile l'alerte si elle n'existe pas déjà pour cette division et ce groupe (ids d'inscription triés).
+/// Enfile l'alerte si elle n'existe pas déjà pour cette division et ce groupe (`team_ids` : ids `season_teams` triés, le `team_id` de `StandingRow`).
 async fn signal_tie(db: &Db, season: &Season, division_id: Uuid, group: &[StandingLine]) -> Result<()> {
     let mut team_ids: Vec<String> = group.iter().map(|l| l.row.team_id.to_string()).collect();
     team_ids.sort();
@@ -128,6 +128,8 @@ async fn signal_tie(db: &Db, season: &Season, division_id: Uuid, group: &[Standi
 
 /// Crée une semaine de départage (index suivant le dernier, du lundi `starts_on` au dimanche dans le fuseau de
 /// l'organisation) et ses matchs `tiebreak` non planifiés. Chaque paire doit venir d'un même groupe à égalité.
+/// Paires dédupliquées (`(a, b)` = `(b, a)`) ; une paire qui a déjà un départage non terminé est ignorée, et s'il n'en
+/// reste aucune : `TiebreakExists` sans rien créer (double envoi du formulaire).
 /// `staff_user_id` n'est pas historisé (pas de colonne sur `matches`). Renvoie l'id de la semaine.
 pub async fn create_tiebreak_matches(
     db: &Db,
@@ -158,6 +160,24 @@ pub async fn create_tiebreak_matches(
     if pairs.iter().any(|&(a, b)| a == b || !same_group(a, b)) {
         return Err(Error::NotTied);
     }
+    let existing = sqlx::query!(
+        "select team_a_id, team_b_id from matches
+         where division_id = $1 and kind = 'tiebreak' and status not in ('validated', 'forfeit')",
+        division_id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let norm = |a: Uuid, b: Uuid| if a < b { (a, b) } else { (b, a) };
+    let mut todo: Vec<(Uuid, Uuid)> = vec![];
+    for &(a, b) in pairs {
+        let p = norm(a, b);
+        if !todo.iter().any(|&(x, y)| norm(x, y) == p) && !existing.iter().any(|m| norm(m.team_a_id, m.team_b_id) == p) {
+            todo.push((a, b));
+        }
+    }
+    if todo.is_empty() {
+        return Err(Error::TiebreakExists);
+    }
     let tz = load_organization(&mut tx, season.organization_id).await?.timezone;
     let bounds = build_season_weeks(starts_on, 1, 0, &tz).map_err(|e| Error::InvalidSetting(e.to_string()))?;
     let index = sqlx::query_scalar!("select coalesce(max(index), 0) + 1 from weeks where division_id = $1", division_id)
@@ -175,7 +195,7 @@ pub async fn create_tiebreak_matches(
     )
     .fetch_one(&mut *tx)
     .await?;
-    for &(a, b) in pairs {
+    for &(a, b) in &todo {
         sqlx::query!(
             "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind)
              values ($1, $2, $3, $3, $4, $5, 'tiebreak')",

@@ -183,6 +183,11 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
     let Some(st) = splat_db::standings::division_standings(&env.db, division).await? else { return Ok(()) };
     let teams: Vec<String> =
         st.rows.iter().filter(|l| ids.contains(&l.row.team_id)).map(|l| format!("**{}**", neutralize(&l.team_name))).collect();
+    // Équipes disparues ou payload sans id lisible : rien d'utile à dire au staff.
+    if teams.is_empty() {
+        tracing::warn!("événement {} : aucune équipe lisible, pas de notification", ev.id);
+        return Ok(());
+    }
     let text = format!("Égalité persistante en **{}** : {}. Départage à créer.", neutralize(&st.division.name), teams.join(", "));
     let path = format!("/admin/saisons/{}/cloture", st.division.season_id);
     notify_staff_at(env, ev.organization_id, Some(division), &text, &path).await
