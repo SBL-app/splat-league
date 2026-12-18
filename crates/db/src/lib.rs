@@ -20,6 +20,7 @@ pub mod public;
 pub mod scores;
 pub mod season;
 pub mod slots;
+pub mod staff_queue;
 pub mod standings;
 pub mod stats;
 pub mod teams;

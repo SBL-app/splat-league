@@ -160,6 +160,7 @@ async fn litige_rejete_score_conserve(db: PgPool) {
     assert!(matches!(resolve_dispute_keep_score(&c.s.db, c.m, c.staff, "x").await, Err(Error::InvalidTransition(_))));
     submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await.unwrap();
     contest_score(&c.s.db, c.m, c.cap_b, "non", now).await.unwrap();
+    assert!(matches!(resolve_dispute_keep_score(&c.s.db, c.m, c.staff, "  ").await, Err(Error::EmptyReason)));
     resolve_dispute_keep_score(&c.s.db, c.m, c.staff, "score correct").await.unwrap();
     let r = match_result(&c.s.db, c.m).await.unwrap();
     assert_eq!((r.status, r.score.unwrap().a), (MatchStatus::Validated, 4));

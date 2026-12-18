@@ -16,7 +16,7 @@
   <h2>Inscriptions ouvertes : <a href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
   <p>{{ s.teams.len() }} équipe(s) inscrite(s).</p>
   {% if s.teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant.</p>{% else %}
-  <ul>{% for t in s.teams %}<li>{{ t.name }}</li>{% endfor %}</ul>
+  <ul>{% for t in s.teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>
   {% endif %}
 </section>
 {% endif %}
@@ -24,7 +24,7 @@
 <section>
   <h2>Saisons passées</h2>
   <ul>{% for s in summary.finished %}<li><a href="/saisons/{{ s.id }}">{{ s.name }}</a></li>{% endfor %}</ul>
-  <p><a href="/saisons">Toutes les saisons</a></p>
+  <p><a href="/saisons">Toutes les saisons</a> · <a href="/equipes">Toutes les équipes</a></p>
 </section>
 {% endif %}
 {% endblock %}
