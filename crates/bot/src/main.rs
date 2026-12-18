@@ -10,6 +10,9 @@ async fn main() -> anyhow::Result<()> {
     let db = splat_db::connect(&env.database_url).await?;
     let data = Data { db: db.clone(), version: env.version };
 
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let jobs_handle = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let jobs_slot = jobs_handle.clone();
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: commands(),
@@ -17,9 +20,16 @@ async fn main() -> anyhow::Result<()> {
             event_handler: |framework, event| Box::pin(unknown_command(framework, event)),
             ..Default::default()
         })
-        .setup(|_, ready, _| {
+        .setup(|ctx, ready, _| {
             Box::pin(async move {
                 tracing::info!("Connecté en tant que {}", ready.user.tag());
+                // Le client est prêt : les tâches planifiées peuvent démarrer.
+                *jobs_slot.lock().unwrap() = Some(tokio::spawn(splat_bot::jobs::run(
+                    data.db.clone(),
+                    Some(ctx.http.clone()),
+                    splat_bot::jobs::registry(),
+                    stop_rx,
+                )));
                 Ok(data)
             })
         })
@@ -30,9 +40,14 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         shutdown_signal().await;
         tracing::info!("Signal reçu, arrêt.");
+        let _ = stop_tx.send(true);
         shards.shutdown_all().await;
     });
     client.start().await?;
+    let jobs = jobs_handle.lock().unwrap().take();
+    if let Some(jobs) = jobs {
+        jobs.await?;
+    }
     db.close().await;
     Ok(())
 }
