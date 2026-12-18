@@ -1,0 +1,232 @@
+//! Pages publiques : rendu des écrans, 404, absence d'id Discord.
+
+use std::collections::HashMap;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use splat_web::{AppState, Config, router};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+async fn id(db: &PgPool, sql: &'static str, binds: &[&str]) -> Uuid {
+    let mut query = sqlx::query_scalar::<_, Uuid>(sql);
+    for b in binds {
+        query = query.bind(*b);
+    }
+    query.fetch_one(db).await.unwrap()
+}
+
+struct World {
+    app: Router,
+    db: PgPool,
+    org: String,
+    league: String,
+}
+
+async fn world(db: PgPool) -> World {
+    let env: HashMap<String, String> = [
+        ("DATABASE_URL", "x"),
+        ("SESSION_SECRET", "s"),
+        ("DISCORD_CLIENT_ID", "c"),
+        ("DISCORD_CLIENT_SECRET", "c"),
+        ("DISCORD_REDIRECT_URI", "http://localhost/cb"),
+        ("DISCORD_GUILD_ID", "g1"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect();
+    let org = id(
+        &db,
+        "insert into organizations (discord_guild_id, name, timezone) values ('g1', 'Ligue', 'Europe/Paris') returning id",
+        &[],
+    )
+    .await
+    .to_string();
+    let league =
+        id(&db, "insert into leagues (organization_id, name) values ($1::uuid, 'L') returning id", &[&org]).await.to_string();
+    let app = router(AppState::new(db.clone(), Config::parse(&env).unwrap()));
+    World { app, db, org, league }
+}
+
+impl World {
+    async fn get(&self, uri: &str) -> (StatusCode, String) {
+        let res = self.app.clone().oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
+        let status = res.status();
+        (status, String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap())
+    }
+    async fn season(&self, name: &str, status: &str) -> String {
+        id(&self.db, "insert into seasons (organization_id, league_id, name, first_monday, status) values ($1::uuid, $2::uuid, $3, '2027-01-04', $4::season_status) returning id",
+            &[&self.org, &self.league, name, status]).await.to_string()
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn accueil_inscription_deux_equipes_puis_aucune(db: PgPool) {
+    let w = world(db).await;
+    let (st, html) = w.get("/").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Aucune saison pour le moment."));
+
+    let reg = w.season("Printemps", "registration").await;
+    let (_, html) = w.get("/").await;
+    assert!(html.contains("Aucune équipe inscrite pour l'instant."), "{html}");
+    let (_, html) = w.get(&format!("/saisons/{reg}")).await;
+    assert!(html.contains("Aucune équipe inscrite pour l'instant"));
+
+    sqlx::query("insert into teams (organization_id, name) values ($1::uuid, 'Zèbres'), ($1::uuid, 'Alpha')")
+        .bind(&w.org)
+        .execute(&w.db)
+        .await
+        .ok();
+    for name in ["Zèbres", "Alpha"] {
+        let t = id(&w.db, "select id from teams where name = $1", &[name]).await.to_string();
+        sqlx::query("insert into season_teams (organization_id, season_id, team_id) values ($1::uuid, $2::uuid, $3::uuid)")
+            .bind(&w.org)
+            .bind(&reg)
+            .bind(&t)
+            .execute(&w.db)
+            .await
+            .unwrap();
+    }
+    for uri in ["/".to_string(), format!("/saisons/{reg}")] {
+        let (_, html) = w.get(&uri).await;
+        assert!(html.contains("Zèbres") && html.contains("Alpha"), "{uri}: {html}");
+        assert!(html.find("Alpha") < html.find("Zèbres"));
+    }
+    let (_, html) = w.get("/").await;
+    assert!(html.contains("2 équipe(s) inscrite(s)") && html.contains("<title>Ligue</title>"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
+    let w = world(db).await;
+    let season = w.season("Hiver", "running").await;
+    let div = id(&w.db, "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'Division 1') returning id", &[&w.org, &season]).await.to_string();
+    let mut teams = vec![];
+    for n in ["Alpha", "Bravo", "Charlie"] {
+        let t = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, $2) returning id", &[&w.org, n])
+            .await
+            .to_string();
+        let st = id(&w.db, "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid) returning id", &[&w.org, &season, &t, &div]).await.to_string();
+        let u = id(
+            &w.db,
+            "insert into users (discord_id, discord_username) values ($1, $2) returning id",
+            &[&format!("SECRET-DISCORD-{n}"), &format!("joueur{n}")],
+        )
+        .await
+        .to_string();
+        sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, true, '2020-01-01T00:00:00Z')")
+            .bind(&w.org).bind(&season).bind(&st).bind(&u).execute(&w.db).await.unwrap();
+        teams.push(st);
+    }
+    let week = |i: i32, start: &str, end: &str| {
+        let (db, org, div) = (w.db.clone(), w.org.clone(), div.clone());
+        let (start, end) = (start.to_string(), end.to_string());
+        async move {
+            let r: (Uuid,) = sqlx::query_as("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1::uuid, $2::uuid, $3, $4::timestamptz, $5::timestamptz, 'regular') returning id")
+                .bind(org).bind(div).bind(i).bind(start).bind(end).fetch_one(&db).await.unwrap();
+            r.0.to_string()
+        }
+    };
+    let w1 = week(1, "2020-01-06T00:00:00Z", "2020-01-12T23:59:59Z").await;
+    let w2 = week(2, "2020-01-01T00:00:00Z", "2099-12-31T00:00:00Z").await;
+    let mk = |week: String,
+              orig: String,
+              a: String,
+              b: String,
+              status: &'static str,
+              loser: Option<&'static str>,
+              at: Option<&'static str>| {
+        let (db, org, div) = (w.db.clone(), w.org.clone(), div.clone());
+        async move {
+            let r: (Uuid,) = sqlx::query_as("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, forfeit_loser, scheduled_at)
+                values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::match_status, $8, $9::timestamptz) returning id")
+                .bind(org).bind(div).bind(week).bind(orig).bind(a).bind(b).bind(status).bind(loser).bind(at).fetch_one(&db).await.unwrap();
+            r.0.to_string()
+        }
+    };
+    let played =
+        mk(w1.clone(), w1.clone(), teams[0].clone(), teams[1].clone(), "validated", None, Some("2020-01-07T19:30:00Z")).await;
+    let forfeit = mk(w1.clone(), w1.clone(), teams[0].clone(), teams[2].clone(), "forfeit", Some("B"), None).await;
+    let postponed = mk(w2.clone(), w1.clone(), teams[1].clone(), teams[2].clone(), "scheduled", None, None).await;
+    for (n, mode, stage, win) in [
+        (0, "SZ", "scorch-gorge", "B"),
+        (1, "SZ", "scorch-gorge", "A"),
+        (2, "TC", "hammerhead-bridge", "B"),
+        (3, "RM", "urchin-underpass", "A"),
+        (4, "CB", "scorch-gorge", "A"),
+        (5, "TW", "scorch-gorge", "A"),
+    ] {
+        sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1::uuid, $2::uuid, $3, $4, $5, $6)")
+            .bind(&w.org).bind(&played).bind(n).bind(mode).bind(stage).bind(win).execute(&w.db).await.unwrap();
+    }
+    sqlx::query("insert into pickban_actions (organization_id, match_id, game_number, kind, side, stage, at) values ($1::uuid, $2::uuid, 1, 'ban', 'A', 'scorch-gorge', now())")
+        .bind(&w.org).bind(&played).execute(&w.db).await.unwrap();
+
+    let (st, html) = w.get(&format!("/divisions/{div}")).await;
+    assert_eq!(st, StatusCode::OK);
+    for e in [
+        "<caption>Classement</caption>",
+        "Semaine 1",
+        "Semaine 2",
+        "(semaine en cours)",
+        "(reporté)",
+        "forfait",
+        "mar. 07/01 à 20:30",
+        "4 – 1",
+        "4 – 0",
+        "validé",
+        "planifié",
+        "Saisons</a> › <a href=\"/saisons/",
+        &format!("/matchs/{played}"),
+    ] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert_eq!(html.matches("(semaine en cours)").count(), 1);
+    assert!(!html.contains("SECRET-DISCORD"));
+
+    let (st, html) = w.get(&format!("/matchs/{played}")).await;
+    assert_eq!(st, StatusCode::OK);
+    for e in [
+        "Alpha contre Bravo",
+        "Alpha 4 – 1 Bravo",
+        "Pick/ban (non comptée)",
+        "Défense de zone",
+        "Passage Turbot",
+        "Pont Esturgeon",
+        "Bans et picks",
+        "joueurAlpha (capitaine)",
+        "Ban",
+    ] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert!(!html.contains("SECRET-DISCORD"));
+    let (_, html) = w.get(&format!("/matchs/{forfeit}")).await;
+    assert!(html.contains("forfait") && html.contains("4 – 0"), "{html}");
+    let (_, html) = w.get(&format!("/matchs/{postponed}")).await;
+    assert!(html.contains("reporté, prévu Semaine 1") && html.contains("à planifier"), "{html}");
+
+    let (st, html) = w.get(&format!("/saisons/{season}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        html.contains("Podium de Division 1") && html.contains(&format!("/divisions/{div}")) && html.contains("Semaine 1"),
+        "{html}"
+    );
+    let (_, html) = w.get("/saisons").await;
+    assert!(html.contains("Hiver") && html.contains("(En cours)") && html.contains("<title>Saisons"), "{html}");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn ids_inconnus_404(db: PgPool) {
+    let w = world(db).await;
+    for p in ["saisons", "divisions", "matchs"] {
+        for bad in [Uuid::new_v4().to_string(), "pas-un-uuid".into()] {
+            let (st, html) = w.get(&format!("/{p}/{bad}")).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "/{p}/{bad}");
+            assert!(html.contains("introuvable"));
+        }
+    }
+}

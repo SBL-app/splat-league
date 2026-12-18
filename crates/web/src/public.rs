@@ -1,0 +1,329 @@
+//! Pages publiques de lecture (accueil, saisons, division, match) : aucune session requise, aucune donnée
+//! non publique (jamais d'id Discord). Dates affichées dans le fuseau de l'organisation.
+
+use askama::Template;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Html;
+use axum_extra::extract::CookieJar;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+use splat_core::Side;
+use splat_db::public::{
+    HomeSummary, MatchPage, ScheduleMatch, SeasonPage, TeamName, division_schedule, home_summary, match_page, season_page,
+};
+use splat_db::standings::{DivisionStandings, SeasonWithDivisions, division_standings, list_seasons_with_divisions};
+use splat_db::{MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
+use uuid::Uuid;
+
+use crate::auth::current_organization;
+use crate::pages::username;
+use crate::{AppError, AppState, render};
+
+fn not_found(what: &str) -> AppError {
+    AppError::status(StatusCode::NOT_FOUND, format!("{what} introuvable"))
+}
+
+/// Id d'URL invalide ou inconnu : même 404.
+fn parse_id(id: &str, what: &str) -> Result<Uuid, AppError> {
+    id.parse().map_err(|_| not_found(what))
+}
+
+fn zoned(t: &Ts, tz: &TimeZone) -> ZonedDateTime {
+    t.to_jiff().to_zoned_datetime(tz.clone())
+}
+
+/// `lun. 12/01`
+fn fmt_date(t: &Ts, tz: &TimeZone) -> String {
+    use jiff::civil::Weekday::*;
+    let z = zoned(t, tz);
+    let d = match z.weekday() {
+        Monday => "lun.",
+        Tuesday => "mar.",
+        Wednesday => "mer.",
+        Thursday => "jeu.",
+        Friday => "ven.",
+        Saturday => "sam.",
+        Sunday => "dim.",
+    };
+    format!("{d} {:02}/{:02}", z.day(), z.month())
+}
+
+/// `lun. 12/01 à 21:00`
+fn fmt_datetime(t: &Ts, tz: &TimeZone) -> String {
+    let z = zoned(t, tz);
+    format!("{} à {:02}:{:02}", fmt_date(t, tz), z.hour(), z.minute())
+}
+
+pub fn match_status_label(s: MatchStatus) -> &'static str {
+    match s {
+        MatchStatus::Unscheduled => "à planifier",
+        MatchStatus::Scheduled => "planifié",
+        MatchStatus::InProgress => "en cours",
+        MatchStatus::AwaitingValidation => "en attente de validation",
+        MatchStatus::Validated => "validé",
+        MatchStatus::Disputed => "contesté",
+        MatchStatus::StaffDecision => "décision du staff",
+        MatchStatus::Forfeit => "forfait",
+    }
+}
+
+fn week_label(index: i32, kind: WeekKind) -> String {
+    match kind {
+        WeekKind::Regular => format!("Semaine {index}"),
+        WeekKind::Catchup => format!("Semaine {index} (rattrapage)"),
+        WeekKind::Tiebreak => format!("Semaine {index} (départage)"),
+        WeekKind::Playoff => format!("Semaine {index} (playoffs)"),
+    }
+}
+
+fn stage_label(id: &str) -> String {
+    splat_core::splatoon::stage_name(id).unwrap_or(id).to_string()
+}
+
+async fn timezone(state: &AppState) -> Result<(String, TimeZone), AppError> {
+    let org = current_organization(state).await?;
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    Ok((org.name, tz))
+}
+
+// ---------- Accueil ----------
+
+#[derive(Template)]
+#[template(path = "public/home.html")]
+struct Home {
+    user: Option<String>,
+    organization: String,
+    summary: HomeSummary,
+}
+
+pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
+    let org = current_organization(&state).await?;
+    let summary = home_summary(&state.db, org.id, Timestamp::now()).await?;
+    Ok(render(&Home { user: username(&state, &jar).await?, organization: org.name, summary }))
+}
+
+// ---------- Saisons ----------
+
+#[derive(Template)]
+#[template(path = "public/seasons.html")]
+struct Seasons {
+    user: Option<String>,
+    seasons: Vec<(SeasonWithDivisions, &'static str)>,
+}
+
+pub async fn seasons(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
+    let org = current_organization(&state).await?;
+    let seasons =
+        list_seasons_with_divisions(&state.db, org.id).await?.into_iter().map(|s| (s.status.label(), s)).map(|(l, s)| (s, l));
+    Ok(render(&Seasons { user: username(&state, &jar).await?, seasons: seasons.collect() }))
+}
+
+struct PodiumLine {
+    rank: usize,
+    team: String,
+    points: i32,
+}
+
+struct DivisionView {
+    id: Uuid,
+    name: String,
+    podium: Vec<PodiumLine>,
+}
+
+struct WeekView {
+    label: String,
+    period: String,
+}
+
+#[derive(Template)]
+#[template(path = "public/season.html")]
+struct Season {
+    user: Option<String>,
+    name: String,
+    status_label: &'static str,
+    divisions: Vec<DivisionView>,
+    weeks: Vec<WeekView>,
+    registered_teams: Option<Vec<TeamName>>,
+}
+
+pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
+    let id = parse_id(&id, "Saison")?;
+    let (_, tz) = timezone(&state).await?;
+    let SeasonPage { name, status, divisions, weeks, registered_teams, .. } =
+        season_page(&state.db, id).await?.ok_or_else(|| not_found("Saison"))?;
+    let divisions = divisions
+        .into_iter()
+        .map(|d| DivisionView {
+            id: d.id,
+            name: d.name,
+            podium: d.top.into_iter().map(|l| PodiumLine { rank: l.row.rank, team: l.team_name, points: l.row.points }).collect(),
+        })
+        .collect();
+    let weeks = weeks
+        .into_iter()
+        .map(|w| WeekView {
+            label: week_label(w.index, w.kind),
+            period: format!("du {} au {}", fmt_date(&w.starts_at, &tz), fmt_date(&w.ends_at, &tz)),
+        })
+        .collect();
+    Ok(render(&Season {
+        user: username(&state, &jar).await?,
+        name,
+        status_label: status.label(),
+        divisions,
+        weeks,
+        registered_teams: if status == SeasonStatus::Registration { registered_teams } else { None },
+    }))
+}
+
+// ---------- Division ----------
+
+struct ScheduleRow {
+    id: Uuid,
+    team_a: String,
+    team_b: String,
+    when: String,
+    score: String,
+    status: &'static str,
+    postponed: bool,
+}
+
+struct ScheduleWeekView {
+    label: String,
+    period: String,
+    current: bool,
+    rows: Vec<ScheduleRow>,
+}
+
+#[derive(Template)]
+#[template(path = "public/division.html")]
+struct Division {
+    user: Option<String>,
+    standings: DivisionStandings,
+    season_id: Uuid,
+    weeks: Vec<ScheduleWeekView>,
+}
+
+fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
+    ScheduleRow {
+        id: m.id,
+        team_a: m.team_a.name,
+        team_b: m.team_b.name,
+        when: m.scheduled_at.map(|t| fmt_datetime(&t, tz)).unwrap_or_else(|| "à planifier".into()),
+        score: m.score.map(|s| format!("{} – {}", s.a, s.b)).unwrap_or_else(|| "–".into()),
+        status: match_status_label(m.status),
+        postponed: m.postponed,
+    }
+}
+
+pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
+    let id = parse_id(&id, "Division")?;
+    let (_, tz) = timezone(&state).await?;
+    let standings = division_standings(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
+    let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
+    let now = Timestamp::now();
+    let weeks = schedule
+        .weeks
+        .into_iter()
+        .map(|w| ScheduleWeekView {
+            label: week_label(w.index, w.kind),
+            period: format!("du {} au {}", fmt_date(&w.starts_at, &tz), fmt_date(&w.ends_at, &tz)),
+            current: w.starts_at.to_jiff() <= now && now <= w.ends_at.to_jiff(),
+            rows: w.matches.into_iter().map(|m| schedule_row(m, &tz)).collect(),
+        })
+        .collect();
+    Ok(render(&Division { user: username(&state, &jar).await?, season_id: schedule.season_id, standings, weeks }))
+}
+
+// ---------- Match ----------
+
+struct GameView {
+    number: i32,
+    mode: &'static str,
+    stage: String,
+    winner: String,
+    pickban: bool,
+}
+
+struct PickbanView {
+    game: i32,
+    kind: &'static str,
+    team: String,
+    stage: String,
+}
+
+struct RosterView {
+    team: String,
+    players: Vec<(String, bool)>,
+}
+
+#[derive(Template)]
+#[template(path = "public/match.html")]
+struct MatchDetail {
+    user: Option<String>,
+    m: MatchPage,
+    team_a: String,
+    team_b: String,
+    status: &'static str,
+    when: String,
+    score: Option<(i32, i32)>,
+    week: String,
+    original_week: String,
+    games: Vec<GameView>,
+    pickban: Vec<PickbanView>,
+    rosters: Vec<RosterView>,
+}
+
+pub async fn match_detail(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Html<String>, AppError> {
+    let id = parse_id(&id, "Match")?;
+    let (_, tz) = timezone(&state).await?;
+    let m = match_page(&state.db, id).await?.ok_or_else(|| not_found("Match"))?;
+    let team = |s: Side| if s == Side::A { m.team_a.name.clone() } else { m.team_b.name.clone() };
+    let roster = |name: &str, r: &[splat_db::teams::RosterMember]| RosterView {
+        team: name.to_string(),
+        players: r.iter().map(|p| (p.in_game_name.clone().unwrap_or_else(|| p.discord_username.clone()), p.is_captain)).collect(),
+    };
+    let view = MatchDetail {
+        user: username(&state, &jar).await?,
+        team_a: m.team_a.name.clone(),
+        team_b: m.team_b.name.clone(),
+        status: match_status_label(m.status),
+        when: m.scheduled_at.map(|t| fmt_datetime(&t, &tz)).unwrap_or_else(|| "à planifier".into()),
+        score: m.score.map(|s| (s.a, s.b)),
+        week: week_label(m.week.index, m.week.kind),
+        original_week: week_label(m.original_week.index, m.original_week.kind),
+        games: m
+            .games
+            .iter()
+            .map(|g| GameView {
+                number: g.game.number,
+                mode: g.game.mode.name(),
+                stage: stage_label(&g.game.stage),
+                winner: team(g.game.winner),
+                pickban: g.is_pickban,
+            })
+            .collect(),
+        pickban: m
+            .pickban
+            .iter()
+            .map(|p| PickbanView {
+                game: p.game_number,
+                kind: if p.kind == PickbanKind::Ban { "Ban" } else { "Pick" },
+                team: team(p.side),
+                stage: match (&p.stage, p.timed_out) {
+                    (Some(s), _) => stage_label(s),
+                    (None, true) => "délai dépassé".into(),
+                    (None, false) => "–".into(),
+                },
+            })
+            .collect(),
+        rosters: vec![roster(&m.team_a.name, &m.roster_a), roster(&m.team_b.name, &m.roster_b)],
+        m,
+    };
+    Ok(render(&view))
+}

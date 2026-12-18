@@ -3,13 +3,15 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Splat League</title>
+    <title>{% block title %}Splat League{% endblock %}</title>
+    {% block head %}{% endblock %}
     <link rel="stylesheet" href="/app.css">
   </head>
   <body>
     <header>
       <a href="/">Splat League</a>
       <nav>
+        <a href="/saisons">Saisons</a>
         {% if let Some(name) = user %}
         <span>{{ name }}</span>
         <form method="post" action="/auth/logout"><button type="submit">Se déconnecter</button></form>
