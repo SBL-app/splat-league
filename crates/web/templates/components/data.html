@@ -44,8 +44,8 @@
 {% endmacro %}
 
 {# Table — le contenu de l'appel est le <thead>/<tbody>. Sur les lignes : class="{{ splat_web::ui::podium_row_class(rang) }}". #}
-{% macro table(caption="") %}
-<div class="table-wrap" tabindex="0"{% if !caption.is_empty() %} role="region" aria-label="{{ caption }}"{% endif %}>
+{% macro table(caption="", label="") %}
+<div class="table-wrap" tabindex="0"{% if !caption.is_empty() %} role="region" aria-label="{{ caption }}"{% else if !label.is_empty() %} role="region" aria-label="{{ label }}"{% endif %}>
   <table class="table">
     {% if !caption.is_empty() %}<caption class="table-caption">{{ caption }}</caption>{% endif %}
     {{ caller() }}
