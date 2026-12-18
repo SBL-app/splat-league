@@ -270,6 +270,10 @@ pub async fn decide_move(
     assert_in_season(&mut tx, m.season_id, now).await?;
     let mut consumes_quota = false;
     if approve {
+        // Verrou des équipes (ordre d'id fixe, contre les deadlocks) : sérialise les approbations concurrentes
+        // qui relisent quotas et taille de roster.
+        let teams: Vec<Uuid> = m.from.into_iter().chain(m.to).collect();
+        sqlx::query!("select id from season_teams where id = any($1) order by id for update", &teams).fetch_all(&mut *tx).await?;
         // Une approbation ferme l'entrée active du joueur (départ ou transfert).
         if m.kind == RosterMoveKind::Leave {
             let size = roster_size(&mut tx, m.from.ok_or(Error::TeamNotFound)?).await?;

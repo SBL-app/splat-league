@@ -188,3 +188,24 @@ async fn refuse_avant_la_semaine_1(db: PgPool) {
     let id = request_join(&s.db, team, u, p[0], at(NOW)).await.unwrap();
     assert!(matches!(respond_to_move(&s.db, id, u, true, before).await, Err(Error::NotInSeason)));
 }
+
+#[sqlx::test]
+async fn approbations_concurrentes_roster_plein(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = running(&s).await;
+    let d1 = s.division(season, 1).await;
+    let (team, p) = s.team_with_players(season, "A", Some(d1), 7).await;
+    let staff = s.user("staff").await;
+    let now = at(NOW);
+    let mut ids = vec![];
+    for name in ["u1", "u2"] {
+        let u = free_agent(&s, name).await;
+        let id = request_join(&s.db, team, u, p[0], now).await.unwrap();
+        respond_to_move(&s.db, id, u, true, now).await.unwrap();
+        ids.push(id);
+    }
+    let (r1, r2) = tokio::join!(decide_move(&s.db, ids[0], staff, true, now), decide_move(&s.db, ids[1], staff, true, now));
+    assert_eq!([r1.is_ok(), r2.is_ok()].iter().filter(|b| **b).count(), 1);
+    assert!([r1, r2].iter().any(|r| matches!(r, Err(Error::RosterRule(MoveError::RosterFull)))));
+    assert_eq!(active(&s, team).await, 8);
+}
