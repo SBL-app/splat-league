@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update roster_entries set left_at = $3 where season_id = $1 and user_id = $2 and left_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2e163059469ad6af95386a8a2824f4af6ad1b1dc9f09dba43942b2278bbe17a5"
+}
