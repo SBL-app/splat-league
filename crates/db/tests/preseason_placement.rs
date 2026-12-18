@@ -98,13 +98,13 @@ async fn non_eligible_bye_et_forcage(db: PgPool) {
     assert_eq!(ineligible, expected);
 
     let admin = s.user("admin").await;
-    set_preseason_eligibility_override(&s.db, d, true, admin).await.unwrap();
+    set_preseason_eligibility_override(&s.db, season, d, true, admin).await.unwrap();
     let p = propose_season_placement(&s.db, season, &[4]).await.unwrap();
     assert!(p.divisions[0].contains(&d));
     assert_eq!(p.ineligible, vec![(b, "1 match joué sur 2 requis".to_string())]);
 
     // Retrait du forçage : colonnes remises à NULL (check de #20).
-    set_preseason_eligibility_override(&s.db, d, false, admin).await.unwrap();
+    set_preseason_eligibility_override(&s.db, season, d, false, admin).await.unwrap();
     let (by, at): (Option<Uuid>, Option<jiff_sqlx::Timestamp>) =
         sqlx::query_as("select preseason_forced_by, preseason_forced_at from season_teams where id = $1")
             .bind(d)
@@ -113,9 +113,22 @@ async fn non_eligible_bye_et_forcage(db: PgPool) {
             .unwrap();
     assert!(by.is_none() && at.is_none());
     assert!(matches!(
-        set_preseason_eligibility_override(&s.db, Uuid::new_v4(), true, admin).await,
+        set_preseason_eligibility_override(&s.db, season, Uuid::new_v4(), true, admin).await,
         Err(Error::UnknownSeasonTeam(_))
     ));
+    // Équipe d'une autre saison : refusée, même si elle existe.
+    let other = s.season("S2", "registration", "2027-06-07").await;
+    let foreign = s.team_with_players(other, "X", None, 4).await.0;
+    assert!(matches!(
+        set_preseason_eligibility_override(&s.db, season, foreign, true, admin).await,
+        Err(Error::UnknownSeasonTeam(_))
+    ));
+    let forced: bool = sqlx::query_scalar("select preseason_forced from season_teams where id = $1")
+        .bind(foreign)
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    assert!(!forced);
 
     // L'admin a le dernier mot : D, non éligible, placée en D1.
     let d1 = s.division(season, 1).await;
@@ -182,4 +195,6 @@ async fn validation(db: PgPool) {
 
     s.set_status(season, "running").await;
     assert!(matches!(validate_season_placement(&s.db, season, &[(a, Some(d1))]).await, Err(Error::SeasonNotEditable(_))));
+    let admin = s.user("admin").await;
+    assert!(matches!(set_preseason_eligibility_override(&s.db, season, a, true, admin).await, Err(Error::SeasonNotEditable(_))));
 }

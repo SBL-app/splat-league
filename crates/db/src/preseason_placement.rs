@@ -111,18 +111,35 @@ pub async fn validate_season_placement(
 }
 
 /// Forçage d'éligibilité par l'admin (#6 US 19) : contourne le minimum de matchs, pas le roster minimum.
-pub async fn set_preseason_eligibility_override(db: &Db, season_team_id: Uuid, forced: bool, by_user_id: Uuid) -> Result<()> {
+/// Même règles que [`validate_season_placement`] : équipe de `season_id`, saison en brouillon ou en inscription.
+pub async fn set_preseason_eligibility_override(
+    db: &Db,
+    season_id: Uuid,
+    season_team_id: Uuid,
+    forced: bool,
+    by_user_id: Uuid,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let season = load_season(&mut tx, season_id).await?;
+    if !matches!(season.status, SeasonStatus::Draft | SeasonStatus::Registration) {
+        return Err(Error::SeasonNotEditable(season.status));
+    }
     let n = sqlx::query!(
-        "update season_teams set preseason_forced = $2,
-                preseason_forced_by = case when $2 then $3::uuid end,
-                preseason_forced_at = case when $2 then now() end
-         where id = $1",
+        "update season_teams set preseason_forced = $3,
+                preseason_forced_by = case when $3 then $4::uuid end,
+                preseason_forced_at = case when $3 then now() end
+         where id = $1 and season_id = $2",
         season_team_id,
+        season_id,
         forced,
         by_user_id
     )
-    .execute(db)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
-    if n == 0 { Err(Error::UnknownSeasonTeam(season_team_id)) } else { Ok(()) }
+    if n == 0 {
+        return Err(Error::UnknownSeasonTeam(season_team_id));
+    }
+    tx.commit().await?;
+    Ok(())
 }
