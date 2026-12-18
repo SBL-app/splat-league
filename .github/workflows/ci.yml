@@ -75,3 +75,7 @@ jobs:
 
       - name: Smoke test de l'image migrate
         run: scripts/docker-smoke-migrate.sh
+
+      # Image `backup` : dump, restauration dans une base neuve, comparaison ligne à ligne, rotation, alertes.
+      - name: Test de sauvegarde et restauration
+        run: deploy/backup/test-restore.sh
