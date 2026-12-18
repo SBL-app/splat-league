@@ -2,6 +2,7 @@
 
 pub mod eligibility;
 pub mod pairing;
+pub mod placement;
 pub mod seeding;
 
 use std::collections::{HashMap, HashSet};
