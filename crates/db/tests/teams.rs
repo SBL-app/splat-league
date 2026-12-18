@@ -271,3 +271,31 @@ async fn changement_d_equipe_verrouille_l_ancienne(db: PgPool) {
     task.await.unwrap().unwrap();
     assert_eq!(team_roster(&s.db, a).await.unwrap().members.len(), 4);
 }
+
+/// Deux acceptations concurrentes du même joueur : la perdante reçoit `AlreadyInTeam`, pas `Error::Db`.
+#[sqlx::test]
+async fn invitation_course_meme_joueur_deux_equipes(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (st_a, _) = team_with(&s, season, "A", 0).await;
+    let (st_b, cap_b) = team_with(&s, season, "B", 0).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let alice = s.user("alice").await;
+    let (token_b, _) = create_invite(&s.db, st_b, cap_b, now).await.unwrap();
+    // Transaction concurrente non validée : alice rejoint A, invisible pour accept_invite.
+    let mut tx = s.db.begin().await.unwrap();
+    sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1, $2, $3, $4, false, $5::timestamptz)")
+        .bind(s.org)
+        .bind(season)
+        .bind(st_a)
+        .bind(alice)
+        .bind(now.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let db2 = s.db.clone();
+    let accept = tokio::spawn(async move { accept_invite(&db2, &token_b, alice, now).await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    tx.commit().await.unwrap();
+    assert!(matches!(accept.await.unwrap(), Err(Error::AlreadyInTeam)));
+}

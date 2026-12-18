@@ -123,7 +123,12 @@ async fn insert_entry(
         ts(now) as _
     )
     .execute(conn)
-    .await?;
+    .await
+    // Course : le joueur a rejoint une autre équipe entre notre lecture et l'insertion.
+    .map_err(|e| match e.as_database_error() {
+        Some(d) if d.constraint() == Some("roster_entries_active_player") => Error::AlreadyInTeam,
+        _ => e.into(),
+    })?;
     Ok(())
 }
 
