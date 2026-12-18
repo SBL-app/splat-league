@@ -266,6 +266,11 @@ async fn seed_order(conn: &mut PgConnection, s: &SeasonCfg, parts: &[(Uuid, Uuid
     seed_preseason(&seeds, shuffle).map_err(|e| Error::InvalidSetting(e.to_string()))
 }
 
+/// Une saison terminée n'accepte plus de génération ni de régénération.
+fn ensure_open(s: &SeasonCfg) -> Result<()> {
+    if s.status == SeasonStatus::Finished { Err(Error::SeasonNotEditable(s.status)) } else { Ok(()) }
+}
+
 /// Génère une ronde dans la transaction de l'appelant (qui a déjà pris le verrou de la saison).
 async fn generate_in_tx(
     tx: &mut PgConnection,
@@ -274,6 +279,7 @@ async fn generate_in_tx(
     round: i32,
     opts: GenerateOpts,
 ) -> Result<GeneratedRound> {
+    ensure_open(s)?;
     let rounds = s.rounds.ok_or(Error::PreseasonNotEnabled)?;
     let container = container_id(tx, season_id).await?.ok_or(Error::PreseasonMissing)?;
     if !(1..=rounds).contains(&round) {
@@ -291,6 +297,20 @@ async fn generate_in_tx(
     .await?;
     if busy {
         return Err(Error::PreseasonRoundExists);
+    }
+    if round > 1 {
+        let previous = sqlx::query_scalar!(
+            r#"select exists (select 1 from matches m join weeks w on w.id = m.week_id where w.division_id = $1 and w.index = $2)
+                   or exists (select 1 from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1 and w.index = $2)
+                   as "present!""#,
+            container,
+            round - 1
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !previous {
+            return Err(Error::PreseasonPreviousRoundMissing);
+        }
     }
     let parts = participants(tx, season_id).await?;
     if parts.len() < 2 {
@@ -350,6 +370,7 @@ pub async fn generate_preseason_round(db: &Db, season_id: Uuid, round: i32, opts
 pub async fn regenerate_preseason_round(db: &Db, season_id: Uuid, round: i32, opts: GenerateOpts) -> Result<GeneratedRound> {
     let mut tx = db.begin().await?;
     let s = lock_season(&mut tx, season_id).await?;
+    ensure_open(&s)?;
     let container = container_id(&mut tx, season_id).await?.ok_or(Error::PreseasonMissing)?;
     let week = sqlx::query_scalar!("select id from weeks where division_id = $1 and index = $2", container, round)
         .fetch_optional(&mut *tx)

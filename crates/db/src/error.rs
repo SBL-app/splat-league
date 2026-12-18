@@ -141,6 +141,8 @@ pub enum Error {
     PreseasonMissing,
     #[error("la ronde de pré-saison a déjà des matchs ou un bye")]
     PreseasonRoundExists,
+    #[error("la ronde précédente de la pré-saison n'a pas été générée")]
+    PreseasonPreviousRoundMissing,
     #[error("régénération impossible : un match de la ronde est déjà planifié")]
     PreseasonRoundNotEmpty,
     #[error("appariement de pré-saison impossible : {0}")]

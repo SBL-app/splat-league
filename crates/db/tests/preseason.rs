@@ -259,3 +259,16 @@ async fn conteneur_hors_des_divisions_et_des_classements(db: PgPool) {
     let st = splat_db::standings::division_standings(&s.db, c.division_id).await.unwrap().unwrap();
     assert!(st.rows.is_empty());
 }
+
+#[sqlx::test]
+async fn gardes_ronde_precedente_et_saison_terminee(db: PgPool) {
+    let (s, season, _) = setup(db, 4, 3).await;
+    create_preseason(&s.db, season).await.unwrap();
+    assert!(matches!(generate_preseason_round(&s.db, season, 2, identity()).await, Err(Error::PreseasonPreviousRoundMissing)));
+    generate_preseason_round(&s.db, season, 1, identity()).await.unwrap();
+    generate_preseason_round(&s.db, season, 2, identity()).await.unwrap();
+    s.set_status(season, "finished").await;
+    assert!(matches!(generate_preseason_round(&s.db, season, 3, identity()).await, Err(Error::SeasonNotEditable(_))));
+    assert!(matches!(regenerate_preseason_round(&s.db, season, 2, identity()).await, Err(Error::SeasonNotEditable(_))));
+    assert_eq!(s.count("select count(*) from matches").await, 4, "rien n'est supprimé");
+}
