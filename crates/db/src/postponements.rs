@@ -240,14 +240,17 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     {
         return Ok(None);
     }
-    // Saison terminée (ou pas lancée) : aucune sanction, même par appel direct.
-    let running = sqlx::query_scalar!(
-        r#"select s.status = 'running' as "running!" from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
-        m.division_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    if running != Some(true) {
+    // Saison terminée (ou pas lancée) : aucune sanction, même par appel direct. La pré-saison (jamais sanctionnée)
+    // se joue pendant les inscriptions : pas de garde de statut pour elle.
+    let running = m.kind == MatchKind::Preseason
+        || sqlx::query_scalar!(
+            r#"select s.status = 'running' as "running!" from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
+            m.division_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+            == Some(true);
+    if !running {
         return Ok(None);
     }
     lock_teams(&mut tx, vec![m.team_a_id, m.team_b_id]).await?;
@@ -291,8 +294,10 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
             let payload = serde_json::json!({ "match_id": match_id, "reason": reason });
             enqueue_bot_event(&mut tx, m.organization_id, "match.staff_decision", &payload).await?;
         }
-        // Pré-saison : aucune ligne `preseason` en base avant #20 ; rien à écrire.
-        DeadlineOutcome::NotPlayed => {}
+        // Pré-saison : « non joué », sans report, forfait, sanction ni événement.
+        DeadlineOutcome::NotPlayed => {
+            sqlx::query!("update matches set status = 'not_played' where id = $1", match_id).execute(&mut *tx).await?;
+        }
     }
     tx.commit().await?;
     Ok(Some(outcome))
@@ -305,6 +310,19 @@ pub async fn matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>>
         "select m.id from matches m join weeks w on w.id = m.week_id
          join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
          where s.status = 'running' and m.status in ('unscheduled', 'scheduled', 'in_progress') and m.kind::text not in ('preseason', 'tiebreak') and w.ends_at < $1
+         order by w.ends_at, m.id",
+        crate::ts(now) as Ts
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Matchs de pré-saison à passer « non joués » par [`apply_deadline`] : non terminés, semaine échue, quel que soit
+/// le statut de la saison (la pré-saison se joue pendant les inscriptions).
+pub async fn preseason_matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select m.id from matches m join weeks w on w.id = m.week_id
+         where m.kind = 'preseason' and m.status in ('unscheduled', 'scheduled', 'in_progress') and w.ends_at < $1
          order by w.ends_at, m.id",
         crate::ts(now) as Ts
     )
