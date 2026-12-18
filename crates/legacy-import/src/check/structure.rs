@@ -8,7 +8,7 @@ use super::{Finding, season_name};
 use crate::legacy::LegacySnapshot;
 
 /// Premier entier écrit en chiffres arabes (surtout pas `division.level`, #45 §2).
-fn rank(name: &str) -> Option<i64> {
+pub fn rank(name: &str) -> Option<i64> {
     let start = name.find(|c: char| c.is_ascii_digit())?;
     name[start..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
 }

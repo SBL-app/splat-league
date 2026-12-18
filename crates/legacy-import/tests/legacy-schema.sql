@@ -8,11 +8,11 @@ CREATE TABLE team (id serial PRIMARY KEY, name varchar(255) NOT NULL, captain_us
 CREATE TABLE game_status (id serial PRIMARY KEY, name varchar(255) NOT NULL);
 CREATE TABLE game (
     id serial PRIMARY KEY, week int, team1_id int NOT NULL, team2_id int NOT NULL, score1 int, score2 int, winner int,
-    status_id int, division_id int, is_forfeit boolean NOT NULL DEFAULT false, forfeit_team int
+    status_id int, division_id int, is_forfeit boolean NOT NULL DEFAULT false, forfeit_team int, date timestamp
 );
-CREATE TABLE users (id serial PRIMARY KEY, discord_id varchar(255) UNIQUE, discord_username varchar(255));
+CREATE TABLE users (id serial PRIMARY KEY, discord_id varchar(255) UNIQUE, discord_username varchar(255), username varchar(255) UNIQUE);
 CREATE TABLE team_stat (id serial PRIMARY KEY, team_id int, division_id int, wins int, losses int, ties int);
-CREATE TABLE registration (id serial PRIMARY KEY, season_id int NOT NULL, team_id int NOT NULL, status varchar(20));
+CREATE TABLE registration (id serial PRIMARY KEY, season_id int NOT NULL, team_id int NOT NULL, status varchar(20), created_at timestamp);
 CREATE TABLE team_member (id serial PRIMARY KEY, team_id int NOT NULL, user_id int NOT NULL, role varchar(20) NOT NULL, joined_at timestamp NOT NULL);
 CREATE TABLE match_proposal (id serial PRIMARY KEY, game_id int);
 CREATE TABLE transfer (id serial PRIMARY KEY, player_id int);

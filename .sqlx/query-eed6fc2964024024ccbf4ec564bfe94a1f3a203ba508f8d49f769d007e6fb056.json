@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into matches (id, organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind,\n                                  status, scheduled_at, forfeit_loser, historical_score_a, historical_score_b)\n             values ($1, $2, $3, $4, $4, $5, $6, 'regular', $7::text::match_status, $8, $9, $10, $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eed6fc2964024024ccbf4ec564bfe94a1f3a203ba508f8d49f769d007e6fb056"
+}

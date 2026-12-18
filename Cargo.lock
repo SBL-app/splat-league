@@ -2304,9 +2304,12 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "splat-core",
+ "splat-db",
  "sqlx",
  "tokio",
  "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]
