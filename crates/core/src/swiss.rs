@@ -1,5 +1,7 @@
 //! Classement des rondes suisses de pré-saison.
 
+pub mod seeding;
+
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
