@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update weeks set announced_at = $2 where id = $1 and announced_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "002b819d4b3c44b44b649d02fd558f7347e0106b700f0d879cd85a81747aee91"
+}

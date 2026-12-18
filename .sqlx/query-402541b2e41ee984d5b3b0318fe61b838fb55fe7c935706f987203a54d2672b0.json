@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'in_progress' where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "402541b2e41ee984d5b3b0318fe61b838fb55fe7c935706f987203a54d2672b0"
+}

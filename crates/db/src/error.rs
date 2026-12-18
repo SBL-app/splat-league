@@ -64,6 +64,8 @@ pub enum Error {
     NotEnoughTeams(usize),
     #[error("{kind} {id} n'appartient pas à la saison")]
     DivisionMismatch { kind: &'static str, id: Uuid },
+    #[error("équipe inscrite {0} inconnue ou d'une autre saison")]
+    UnknownSeasonTeam(Uuid),
     #[error("l'équipe {season_team_id} n'a que {size} joueur(s) actif(s), placement impossible")]
     RosterTooSmall { season_team_id: Uuid, size: i64 },
 
@@ -134,6 +136,10 @@ pub enum Error {
     PickbanMatch,
     #[error("cartes de la semaine non configurées")]
     WeekNotConfigured,
+    #[error("ce match n'est pas en pick/ban (semaine en cartes imposées ou non configurée)")]
+    NotPickbanMatch,
+    #[error("pick/ban : {0}")]
+    PickbanRule(#[from] splat_core::pickban::PickBanError),
     #[error("score invalide : {0}")]
     InvalidScore(#[from] splat_core::score::ScoreError),
     #[error("pas capitaine de l'équipe adverse")]

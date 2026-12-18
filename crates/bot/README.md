@@ -67,3 +67,44 @@ commencée dont `weeks.standings_posted_at` est nul, saison `running`, poste le 
 (`SITE_URL` pour le lien). Une division sans `results_channel_id` est ignorée (réessayée ensuite) ; plusieurs semaines
 manquées : seule la plus récente est postée, les anciennes sont marquées sans envoi. `standings_posted_at` est écrit
 après l'envoi réussi. Aucune permission supplémentaire (« Envoyer des messages » dans `#résultats`).
+
+## Début de semaine et fils de match (#86)
+
+Tâche `week-start` (`crates/bot/src/jobs/week_start.rs`, boucle de 60 s, après `week-deadline`) : pour chaque semaine
+en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une saison `running` :
+
+1. chaque match de la semaine sans `discord_thread_id` reçoit un **fil privé** dans `#matchs-de-la-semaine`, nommé
+   `<équipe A> vs <équipe B> — S<index>` (100 caractères au plus), où seul le staff peut inviter ; l'identifiant est
+   enregistré **avant** tout message (jamais de fil en double). Membres : roster actif des deux équipes, puis référents de
+   la division (`division_staff`). Premier message : dates de la semaine, configuration de jeu, lien `SITE_URL/matchs/{id}` ;
+2. une annonce dans `#matchs-de-la-semaine` liste les matchs (heure fixée ou « à planifier ») avec le lien vers chaque fil
+   (pas d'annonce si la semaine n'a aucun match) ;
+3. `announced_at` est écrit ;
+4. un match reporté qui avait déjà son fil y reçoit « Match reporté en semaine de rattrapage (du … au …) ».
+
+Cet ordre évite les doublons au rejeu : un crash ne peut redoubler que l'annonce. Tant que la semaine est en cours, un
+match ajouté après l'annonce (tour de playoffs créé par `advance_playoffs`) reçoit son fil au tour suivant, avec une annonce
+qui ne liste que lui. Une semaine finie sans annonce (déploiement en pleine saison, bot arrêté) n'est jamais rattrapée. Une division sans
+`weekly_channel_id` est ignorée (réessayée au tour suivant).
+
+Tâche `thread-members` (une fois par heure, au premier tour de chaque heure) : réinvite dans les fils des semaines en
+cours tous les membres attendus, ce qui ajoute les joueurs arrivés en cours de semaine. Personne n'est retiré. L'invitation
+est idempotente côté Discord ; lister les membres d'un fil demanderait l'intent privilégié `GUILD_MEMBERS`.
+
+Un utilisateur absent du serveur (invitation refusée) est journalisé et ignoré.
+
+Limite connue : un match reporté dans une semaine de rattrapage déjà annoncée (report validé par le staff pendant le
+rattrapage) ne reçoit pas l'avis de report dans son fil.
+
+Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
+dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
+
+## Pré-saison (#27)
+
+Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
+
+- `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue passe « non joué » (`not_played`),
+  sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
+- `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
+  si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
+  précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.

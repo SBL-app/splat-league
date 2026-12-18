@@ -3,8 +3,10 @@
 //! Ajouter une tâche = écrire une fonction `async fn(JobCtx) -> anyhow::Result<()>` et l'ajouter à [`registry`].
 //! L'idempotence repose sur l'état en base : un redémarrage rattrape ce qui a été manqué.
 
+mod preseason;
 mod score_auto_validation;
 mod week_deadline;
+pub mod week_start;
 pub mod weekly_standings;
 
 use std::future::Future;
@@ -49,7 +51,13 @@ impl Job {
 pub fn registry() -> Vec<Job> {
     vec![
         Job::new("score-auto-validation", score_auto_validation::run),
+        // Échéance avant génération : la ronde suivante voit les matchs de la précédente déjà « non joués ».
+        Job::new("preseason-deadline", preseason::deadline),
+        Job::new("preseason-round", preseason::round),
         Job::new("week-deadline", week_deadline::run),
+        // Après `week-deadline` : les matchs reportés ont rejoint le rattrapage avant son annonce.
+        Job::new("week-start", week_start::run),
+        Job::new("thread-members", week_start::run_members),
         Job::new("weekly-standings", weekly_standings::run),
     ]
 }

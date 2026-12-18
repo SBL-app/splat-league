@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.season_id, w.index from weeks w\n           join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id\n           where w.kind = 'preseason' and d.kind = 'preseason' and s.status <> 'finished' and w.index >= 2 and w.starts_at <= $1\n             and not exists (select 1 from matches where week_id = w.id)\n             and not exists (select 1 from preseason_byes where week_id = w.id)\n             and exists (select 1 from weeks p where p.division_id = w.division_id and p.index = w.index - 1\n                         and (exists (select 1 from matches where week_id = p.id)\n                              or exists (select 1 from preseason_byes where week_id = p.id)))\n           order by d.season_id, w.index",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "56aab1197c987765a2886476225fff514e95067e2ec6e4894e0f753921aee78a"
+}

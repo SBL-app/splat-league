@@ -1,0 +1,182 @@
+# Pile de production (SPEC.md §14, #35). Le serveur ne construit rien : images publiées par la CI (#38).
+# Lancement : docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env up -d
+# Profils : « live » (caddy, uptime-kuma, bot) seulement à la bascule, via COMPOSE_PROFILES=live dans .env ;
+# « tools » (migrate) jamais par `up`, uniquement `docker compose run --rm migrate` (docs/production/migrations.md).
+# Variables : noms dans docs/production/variables.md, modèle dans .env.prod.example.
+
+# Nom fixe : indépendant du répertoire et du dépôt, distinct du projet de l'ancienne pile.
+name: league
+
+# Composée ici, jamais écrite dans .env (POSTGRES_PASSWORD est hexadécimal : rien à échapper).
+x-database-url: &database_url postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+# Durcissement repris de l'ancienne pile (bot) et appliqué à web.
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - data
+    # Par TCP : le serveur temporaire de l'initialisation n'écoute que sur le socket, il n'est pas pris pour prêt.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  migrate:
+    image: ${IMAGE_PREFIX}-migrate:${APP_COMMIT}
+    profiles: [tools]
+    environment:
+      DATABASE_URL: *database_url
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    image: ${IMAGE_PREFIX}-web:${APP_COMMIT}
+    restart: unless-stopped
+    <<: *hardening
+    environment:
+      DATABASE_URL: *database_url
+      SESSION_SECRET: ${SESSION_SECRET}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
+      DISCORD_REDIRECT_URI: ${DISCORD_REDIRECT_URI}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID}
+    # Boucle locale seulement : vérification par tunnel SSH avant la bascule.
+    ports:
+      - "127.0.0.1:3000:3000"
+    # edge : Caddy et sortie Internet (OAuth Discord) ; data : base.
+    networks:
+      - edge
+      - data
+    # Healthcheck hérité de l'image (`splat-web healthcheck`, GET /healthz).
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  bot:
+    image: ${IMAGE_PREFIX}-bot:${APP_COMMIT}
+    # Même jeton Discord que l'ancien bot : ne doit pas tourner avant la bascule.
+    profiles: [live]
+    restart: unless-stopped
+    <<: *hardening
+    environment:
+      DATABASE_URL: *database_url
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      SITE_URL: https://${SITE_DOMAIN}
+    # egress : sortie vers Discord, aucun port publié.
+    networks:
+      - data
+      - egress
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backup:
+    image: ${IMAGE_PREFIX}-backup:${APP_COMMIT}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *database_url
+      # Défaut répété ici : une valeur vide écraserait celui de l'image (UTC).
+      TZ: ${TZ:-Europe/Paris}
+      # Vides = défauts des scripts (docs/production/sauvegarde.md).
+      BACKUP_CRON: ${BACKUP_CRON:-}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-}
+      BACKUP_WEEKLY_DAY: ${BACKUP_WEEKLY_DAY:-}
+      BACKUP_COMPRESSION_LEVEL: ${BACKUP_COMPRESSION_LEVEL:-}
+      BACKUP_RUN_ON_START: ${BACKUP_RUN_ON_START:-}
+      BACKUP_POST_HOOK: ${BACKUP_POST_HOOK:-}
+      BACKUP_UPTIME_KUMA_PUSH_URL: ${BACKUP_UPTIME_KUMA_PUSH_URL:-}
+      ALERT_DISCORD_WEBHOOK: ${ALERT_DISCORD_WEBHOOK:-}
+    volumes:
+      - backups:/backups
+    # egress : alertes (Uptime Kuma, Discord).
+    networks:
+      - data
+      - egress
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  caddy:
+    image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    # Traefik (ancienne pile) occupe 80/443 jusqu'à la bascule.
+    profiles: [live]
+    restart: unless-stopped
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      LEGACY_API_DOMAIN: ${LEGACY_API_DOMAIN}
+      MONITORING_DOMAIN: ${MONITORING_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+      # Sans valeur : transmise seulement si définie. Définie mais vide, Caddy plante (docs/production/caddy.md).
+      ACME_CA:
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+    # API d'administration, locale au conteneur (wget de busybox).
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  uptime-kuma:
+    image: docker.io/louislam/uptime-kuma:1@sha256:70233f4acb5163fd2a59a49909cf01e44415cecff13dba69e3a86647a2919f83
+    # Une seule instance à la fois : l'ancienne tourne jusqu'à la bascule (#40).
+    profiles: [live]
+    restart: unless-stopped
+    volumes:
+      - uptime_kuma_data:/app/data
+    # edge : Caddy et sondes externes ; data : sondes internes (web, postgres).
+    networks:
+      - edge
+      - data
+
+networks:
+  edge:
+  # Sans accès Internet ni port publié : postgres n'est que sur ce réseau.
+  data:
+    internal: true
+  egress:
+
+volumes:
+  pgdata:
+  # Certificats : ne jamais supprimer entre deux tentatives de bascule (docs/production/caddy.md).
+  caddy_data:
+  caddy_config:
+  # Reprise des données de l'ancienne instance par copie à la bascule (#40, #41).
+  uptime_kuma_data:
+  # Dossier de l'hôte, qui doit exister : le montage échoue s'il manque plutôt que d'écrire ailleurs.
+  backups:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${BACKUP_HOST_PATH}
