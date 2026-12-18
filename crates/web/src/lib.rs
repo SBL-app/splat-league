@@ -6,6 +6,7 @@ pub mod admin;
 pub mod auth;
 pub mod config;
 mod legacy;
+mod match_slots;
 mod me;
 pub mod nav;
 mod pages;
@@ -51,6 +52,10 @@ pub fn router(state: AppState) -> Router {
         .route("/equipes", get(public::teams))
         .route("/equipes/{team_id}", get(public::team))
         .route("/joueurs/{user_id}", get(public::player))
+        .route("/matchs/{match_id}/creneaux", post(match_slots::propose))
+        .route("/matchs/{match_id}/creneaux/fixer", post(match_slots::set))
+        .route("/matchs/{match_id}/creneaux/{slot_id}/accepter", post(match_slots::accept))
+        .route("/matchs/{match_id}/creneaux/{slot_id}/retirer", post(match_slots::withdraw))
         .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))

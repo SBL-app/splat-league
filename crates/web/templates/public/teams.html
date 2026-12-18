@@ -3,7 +3,12 @@
 {% block head %}<meta name="description" content="Annuaire des équipes de la ligue.">{% endblock %}
 {% block content %}
 <h1>Équipes</h1>
-{% if teams.is_empty() %}<p>Aucune équipe pour le moment.</p>{% else %}
+<form method="get" action="/equipes" role="search">
+  <label for="q">Rechercher une équipe</label>
+  <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off">
+  <button type="submit">Filtrer</button>
+</form>
+{% if teams.is_empty() %}<p>{% if q.is_empty() %}Aucune équipe pour le moment.{% else %}Aucune équipe ne correspond à « {{ q }} ».{% endif %}</p>{% else %}
 <table>
   <caption>Équipes de la ligue</caption>
   <thead><tr><th scope="col">Équipe</th><th scope="col">Dernière saison</th><th scope="col">Division</th></tr></thead>

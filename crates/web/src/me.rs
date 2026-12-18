@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_db::Error;
 use splat_db::players::{declare_in_game_name, player_profile};
+use splat_db::slots::open_slots_for_user;
 use uuid::Uuid;
 
 use crate::auth::{User, current_organization, require_user};
@@ -19,6 +20,11 @@ use crate::roles::safe_return_to;
 use crate::{AppError, AppState, render};
 
 const FORMAT_HELP: &str = "Format attendu : nom#1234 (1 à 10 caractères, puis # et 4 chiffres).";
+
+struct SlotRow {
+    match_id: Uuid,
+    text: String,
+}
 
 struct Row {
     name: String,
@@ -33,6 +39,7 @@ struct Me {
     discord_username: String,
     current: Option<String>,
     history: Vec<Row>,
+    slots: Vec<SlotRow>,
     return_to: String,
     value: String,
     error: Option<String>,
@@ -79,6 +86,19 @@ async fn page(
     let tz = TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(TimeZone::UTC);
     let history =
         profile.history.iter().map(|h| Row { name: h.name.clone(), since: format_date(h.valid_from.to_jiff(), &tz) }).collect();
+    let slots = open_slots_for_user(&state.db, user.id)
+        .await?
+        .into_iter()
+        .map(|s| SlotRow {
+            match_id: s.match_id,
+            text: format!(
+                "{} ({}) propose {}",
+                s.proposer_name,
+                s.team_name.unwrap_or_default(),
+                format_date(s.starts_at.to_jiff(), &tz)
+            ),
+        })
+        .collect();
     let user_id = user.id;
     Ok(render(&Me {
         user: Some(viewer_of(state, user).await?),
@@ -86,6 +106,7 @@ async fn page(
         discord_username: profile.discord_username,
         current: profile.in_game_name,
         history,
+        slots,
         return_to: safe_return_to(Some(return_to)).unwrap_or_default().to_string(),
         value,
         error,

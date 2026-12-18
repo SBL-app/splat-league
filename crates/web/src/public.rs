@@ -2,7 +2,7 @@
 //! non publique (jamais d'id Discord). Dates affichées dans le fuseau de l'organisation.
 
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Html;
 use axum_extra::extract::CookieJar;
@@ -18,7 +18,9 @@ use splat_db::{MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::current_organization;
-use crate::pages::{Viewer, username};
+use crate::auth::get_user;
+use crate::match_slots::{self, Flash, SlotsSection};
+use crate::pages::{Viewer, username, viewer_of};
 use crate::{AppError, AppState, render};
 
 fn not_found(what: &str) -> AppError {
@@ -30,12 +32,12 @@ fn parse_id(id: &str, what: &str) -> Result<Uuid, AppError> {
     id.parse().map_err(|_| not_found(what))
 }
 
-fn zoned(t: &Ts, tz: &TimeZone) -> ZonedDateTime {
+pub(crate) fn zoned(t: &Ts, tz: &TimeZone) -> ZonedDateTime {
     t.to_jiff().to_zoned_datetime(tz.clone())
 }
 
 /// `lun. 12/01`
-fn fmt_date(t: &Ts, tz: &TimeZone) -> String {
+pub(crate) fn fmt_date(t: &Ts, tz: &TimeZone) -> String {
     use jiff::civil::Weekday::*;
     let z = zoned(t, tz);
     let d = match z.weekday() {
@@ -51,7 +53,7 @@ fn fmt_date(t: &Ts, tz: &TimeZone) -> String {
 }
 
 /// `lun. 12/01 à 21:00`
-fn fmt_datetime(t: &Ts, tz: &TimeZone) -> String {
+pub(crate) fn fmt_datetime(t: &Ts, tz: &TimeZone) -> String {
     let z = zoned(t, tz);
     format!("{} à {:02}:{:02}", fmt_date(t, tz), z.hour(), z.minute())
 }
@@ -291,6 +293,7 @@ struct MatchDetail {
     games: Vec<GameView>,
     pickban: Vec<PickbanView>,
     rosters: Vec<RosterView>,
+    slots: Option<SlotsSection>,
 }
 
 pub async fn match_detail(
@@ -298,8 +301,18 @@ pub async fn match_detail(
     jar: CookieJar,
     Path(id): Path<String>,
 ) -> Result<Html<String>, AppError> {
-    let id = parse_id(&id, "Match")?;
-    let (_, tz) = timezone(&state).await?;
+    match_page_html(&state, &jar, &id, None).await
+}
+
+/// Page du match, avec l'erreur d'un formulaire de créneaux le cas échéant (réaffichage après un refus).
+pub(crate) async fn match_page_html(
+    state: &AppState,
+    jar: &CookieJar,
+    id: &str,
+    flash: Option<Flash>,
+) -> Result<Html<String>, AppError> {
+    let id = parse_id(id, "Match")?;
+    let (_, tz) = timezone(state).await?;
     let m = match_page(&state.db, id).await?.ok_or_else(|| not_found("Match"))?;
     let team = |s: Side| if s == Side::A { m.team_a.name.clone() } else { m.team_b.name.clone() };
     let roster = |t: &splat_db::public::TeamRef, r: &[splat_db::teams::RosterMember]| RosterView {
@@ -310,8 +323,14 @@ pub async fn match_detail(
             .map(|p| (p.user_id, p.in_game_name.clone().unwrap_or_else(|| p.discord_username.clone()), p.is_captain))
             .collect(),
     };
+    let viewer = get_user(state, jar).await?;
+    let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
     let view = MatchDetail {
-        user: username(&state, &jar).await?,
+        user: match viewer {
+            Some(u) => Some(viewer_of(state, u).await?),
+            None => None,
+        },
+        slots,
         team_a: m.team_a.name.clone(),
         team_b: m.team_b.name.clone(),
         status: match_status_label(m.status),
@@ -356,13 +375,41 @@ pub async fn match_detail(
 #[template(path = "public/teams.html")]
 struct Teams {
     user: Option<Viewer>,
+    q: String,
     teams: Vec<TeamEntry>,
 }
 
-pub async fn teams(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
+#[derive(serde::Deserialize)]
+pub struct TeamsQuery {
+    q: Option<String>,
+}
+
+/// Minuscules et sans accents courants, pour comparer « Éclair » et « eclair ».
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+pub async fn teams(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(query): Query<TeamsQuery>,
+) -> Result<Html<String>, AppError> {
     let org = current_organization(&state).await?;
-    let teams = teams_directory(&state.db, org.id).await?;
-    Ok(render(&Teams { user: username(&state, &jar).await?, teams }))
+    let q = query.q.unwrap_or_default().trim().to_string();
+    let needle = fold(&q);
+    let teams = teams_directory(&state.db, org.id).await?.into_iter().filter(|t| fold(&t.name).contains(&needle)).collect();
+    Ok(render(&Teams { user: username(&state, &jar).await?, q, teams }))
 }
 
 #[derive(Template)]

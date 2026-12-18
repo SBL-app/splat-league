@@ -10,6 +10,7 @@
   <dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd>
   <dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd>
 </dl>
+{% include "match/slots.html" %}
 {% if !games.is_empty() %}
 <table>
   <caption>Manches</caption>
