@@ -2,6 +2,7 @@
 //! `DATABASE_URL`, ou contre le cache `.sqlx/` avec `SQLX_OFFLINE=true`.
 
 pub mod admin;
+pub mod bot_events;
 pub mod crypto;
 mod error;
 pub mod import;

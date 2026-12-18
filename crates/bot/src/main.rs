@@ -10,7 +10,9 @@ async fn main() -> anyhow::Result<()> {
     let db = splat_db::connect(&env.database_url).await?;
     let data = Data { db: db.clone(), version: env.version };
 
+    // Un seul signal d'arrêt pour les tâches planifiées et la file d'événements.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let events_stop = stop_rx.clone();
     let jobs_handle = std::sync::Arc::new(std::sync::Mutex::new(None));
     let jobs_slot = jobs_handle.clone();
     let framework = poise::Framework::builder()
@@ -36,6 +38,9 @@ async fn main() -> anyhow::Result<()> {
         .build();
     let mut client = serenity::ClientBuilder::new(&env.token, serenity::GatewayIntents::GUILDS).framework(framework).await?;
 
+    // Aucun gestionnaire pour l'instant : chaque ticket consommateur enregistre le sien.
+    let events = tokio::spawn(splat_bot::events::run(db.clone(), Default::default(), events_stop));
+
     let shards = client.shard_manager.clone();
     let signal_stop = stop_tx.clone();
     tokio::spawn(async move {
@@ -51,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(jobs) = jobs {
         jobs.await?;
     }
+    events.await?;
     db.close().await;
     started?;
     Ok(())
