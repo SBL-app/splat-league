@@ -506,6 +506,30 @@ pub async fn set_division_staff(db: &Db, division_id: Uuid, user_ids: &[Uuid]) -
     Ok(())
 }
 
+/// Ajoute un référent (idempotent) : atomique, sans relire la liste.
+pub async fn add_division_staff(db: &Db, division_id: Uuid, user_id: Uuid) -> Result<()> {
+    let division = load_division(&mut *db.acquire().await?, division_id).await?;
+    let exists = sqlx::query_scalar!("select exists (select 1 from users where id = $1)", user_id).fetch_one(db).await?;
+    if exists != Some(true) {
+        return Err(Error::UserNotFound(user_id.to_string()));
+    }
+    sqlx::query!(
+        "insert into division_staff (organization_id, division_id, user_id) values ($1, $2, $3) on conflict do nothing",
+        division.organization_id,
+        division_id,
+        user_id
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Retire un référent (idempotent).
+pub async fn remove_division_staff(db: &Db, division_id: Uuid, user_id: Uuid) -> Result<()> {
+    sqlx::query!("delete from division_staff where division_id = $1 and user_id = $2", division_id, user_id).execute(db).await?;
+    Ok(())
+}
+
 pub async fn list_division_staff(db: &Db, division_id: Uuid) -> Result<Vec<UserRef>> {
     Ok(sqlx::query_as!(
         UserRef,

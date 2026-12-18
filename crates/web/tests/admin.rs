@@ -440,3 +440,25 @@ async fn placement_action(db: PgPool) {
 
     assert_eq!(c.post(&uri, &c.admin, "team_nope=").await.0, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn roles_perimes_sur_post_reviennent_a_la_page_parente(db: PgPool) {
+    let c = setup(db).await;
+    let (season, divs) = c.season(&["D1"]).await;
+    let user: Uuid = sqlx::query_scalar("select id from users").fetch_one(&c.db).await.unwrap();
+    let old = jiff::Timestamp::now().as_millisecond() - 13 * 3_600_000;
+    let s = SessionData { user_id: user, roles: Roles { admin: true, staff: true }, roles_checked_at: old };
+    let cookie = format!("__session={}", sign(&["test-secret".to_string()], &s));
+    let base = format!("/admin/saisons/{season}");
+    for (uri, back) in [
+        ("/admin/saisons/ligues".to_string(), "/admin/saisons".to_string()),
+        (format!("{base}/statut"), base.clone()),
+        (format!("{base}/divisions"), base.clone()),
+        (format!("{base}/divisions/{}/generer", divs[0]), base.clone()),
+    ] {
+        let (st, loc) = c.post(&uri, &cookie, "").await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        let enc = back.replace('/', "%2F");
+        assert_eq!(loc, format!("/auth/discord?prompt=none&returnTo={enc}"), "POST {uri}");
+    }
+}

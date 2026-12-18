@@ -3,7 +3,7 @@
 use askama::Template;
 use axum::Form;
 use axum::extract::{OriginalUri, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -31,6 +31,13 @@ fn svc<T>(r: splat_db::Result<T>) -> Result<Result<T, String>, AppError> {
 
 fn uuid(raw: &str) -> Result<Uuid, AppError> {
     raw.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))
+}
+
+/// Page GET parente d'une route POST : cible du retour après relecture silencieuse des rôles
+/// (une route POST seule renverrait 405 au retour de Discord). Garde les `n` premiers segments.
+fn parent(uri: &Uri, n: usize) -> Uri {
+    let path: Vec<&str> = uri.path().split('/').take(n + 1).collect();
+    path.join("/").parse().expect("chemin valide")
 }
 
 fn page(status: StatusCode, t: &impl Template) -> Response {
@@ -204,7 +211,7 @@ pub async fn league_post(
     OriginalUri(uri): OriginalUri,
     Form(f): Form<LeagueForm>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let user = require_role(&state, &jar, &parent(&uri, 2), Role::Admin).await?;
     let org = current_organization(&state).await?;
     match svc(admin::create_league(&state.db, org.id, &f.name).await)? {
         Ok(_) => Ok(Redirect::to("/admin/saisons").into_response()),
@@ -344,7 +351,7 @@ pub async fn status_post(
     Path(id): Path<String>,
     Form(f): Form<StatusForm>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
     let to = match f.to.as_str() {
         "draft" => SeasonStatus::Draft,
@@ -369,7 +376,7 @@ pub async fn division_create(
     Path(id): Path<String>,
     Form(f): Form<DivisionCreateForm>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
     let Ok(rank) = f.rank.trim().parse::<i32>() else {
         let e = Some(("Le rang doit être un entier ≥ 1.".to_string(), None));
@@ -396,7 +403,7 @@ pub async fn division_action(
     Path((id, did, action)): Path<(String, String, String)>,
     Form(f): Form<DivisionForm>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let ov = overview(&state, &id).await?;
     let did = uuid(&did)?;
     if !ov.divisions.iter().any(|d| d.division.id == did) {
@@ -432,13 +439,12 @@ pub async fn division_action(
             let Some(uid) = f.user_id.as_deref().and_then(|u| u.parse::<Uuid>().ok()) else {
                 return Err(AppError::status(StatusCode::BAD_REQUEST, "Utilisateur invalide"));
             };
-            let mut ids: Vec<Uuid> = admin::list_division_staff(db, did).await?.into_iter().map(|u| u.user_id).collect();
-            match f.op.as_deref() {
-                Some("ajouter") => ids.push(uid),
-                Some("retirer") => ids.retain(|i| *i != uid),
+            let r = match f.op.as_deref() {
+                Some("ajouter") => admin::add_division_staff(db, did, uid).await,
+                Some("retirer") => admin::remove_division_staff(db, did, uid).await,
                 _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Opération inconnue")),
-            }
-            outcome(&state, user, &id, Some(did), admin::set_division_staff(db, did, &ids).await).await
+            };
+            outcome(&state, user, &id, Some(did), r).await
         }
         _ => Err(AppError::status(StatusCode::NOT_FOUND, "Page introuvable")),
     }
