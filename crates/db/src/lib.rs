@@ -14,6 +14,7 @@ pub mod nintendo;
 pub mod placement;
 pub mod players;
 pub mod playoffs;
+pub mod postponements;
 pub mod public;
 pub mod scores;
 pub mod season;

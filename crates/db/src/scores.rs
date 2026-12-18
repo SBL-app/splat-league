@@ -51,7 +51,7 @@ pub async fn mark_awaiting_validation(conn: &mut PgConnection, match_id: Uuid, b
 pub async fn submit_score(db: &Db, match_id: Uuid, by_user_id: Uuid, games: &[(i32, Side)], now: Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
-    if captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
+    if captain_side(&mut tx, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
         return Err(Error::NotCaptain);
     }
     if !matches!(m.status, MatchStatus::Scheduled | MatchStatus::InProgress) {
@@ -328,7 +328,7 @@ pub async fn matches_awaiting_staff(db: &Db, organization_id: Uuid, division_id:
         Match,
         r#"select id, organization_id, division_id, week_id, team_a_id, team_b_id,
                   kind as "kind: _", status as "status: _", scheduled_at as "scheduled_at: _",
-                  forfeit_loser, playoff_round, playoff_position
+                  forfeit_loser, playoff_round, playoff_position, historical_score_a, historical_score_b
            from matches
            where organization_id = $1 and status = 'staff_decision' and ($2::uuid is null or division_id = $2)
            order by created_at, id"#,

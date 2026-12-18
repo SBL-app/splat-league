@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select match_id from postponements where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "postponements",
+            "name": "match_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "44a1044d995c22821c2c3696a2c94060f7b3af4a1103a19d9e268cf6727e3e0e"
+}
