@@ -343,3 +343,50 @@ async fn file_staff_des_reports(db: PgPool) {
     assert_eq!(postponement_organization(&w.s.db, Uuid::new_v4()).await.unwrap(), None);
     assert_eq!(splat_db::staff_queue::queue_count(&w.s.db, w.s.org).await.unwrap(), 1);
 }
+
+#[sqlx::test]
+async fn report_staff_hors_quota(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("update matches set status = 'staff_decision' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
+    let db = w.s.db.clone();
+    let ctx = |t| {
+        let db = db.clone();
+        async move {
+            let c = team_postpone_ctx(&db, t).await.unwrap();
+            (c.used, c.pending)
+        }
+    };
+    // A a déjà un report approuvé ; état de B sans demande, puis B demande un report resté sans réponse.
+    use_quota(&w, w.a, 1).await;
+    let (a_before, b_without) = (ctx(w.a).await, ctx(w.b).await);
+    sqlx::query(
+        "insert into postponements (organization_id, match_id, season_team_id, status) values ($1, $2, $3, 'pending_team')",
+    )
+    .bind(w.s.org)
+    .bind(w.m)
+    .bind(w.b)
+    .execute(&w.s.db)
+    .await
+    .unwrap();
+    let rows = w.s.count("select count(*) from postponements").await;
+    staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await.unwrap();
+    assert_eq!(week_of(&w, w.m).await, (w.catchup, w.week, "unscheduled".into()));
+    assert_eq!(w.s.count("select count(*) from postponements").await, rows, "aucune ligne créée");
+    assert_eq!(w.s.count("select count(*) from postponements where status = 'pending_team'").await, 0, "demande rejetée");
+    assert_eq!(ctx(w.a).await, a_before, "autre équipe inchangée");
+    assert_eq!(ctx(w.b).await, b_without, "demandeuse revenue à l'état sans demande");
+    assert!(w.s.events().await.is_empty());
+    assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::AlreadyInCatchup)));
+}
+
+#[sqlx::test]
+async fn report_staff_sans_ligne_postponements(db: PgPool) {
+    let w = world(db).await;
+    staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await.unwrap();
+    assert_eq!(week_of(&w, w.m).await.0, w.catchup);
+    assert!(postponements_of_match(&w.s.db, w.m).await.unwrap().is_empty());
+    let (a, b) = (team_postpone_ctx(&w.s.db, w.a).await.unwrap(), team_postpone_ctx(&w.s.db, w.b).await.unwrap());
+    assert_eq!((a.used, a.pending, b.used, b.pending), (0, 0, 0, 0));
+    sqlx::query("update matches set status = 'validated' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
+    assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::MatchNotPostponable)));
+}
