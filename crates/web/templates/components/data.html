@@ -21,6 +21,11 @@
 {% call status_badge(b.tone.as_str(), b.pulse) %}{{ b.label }}{% endcall %}
 {% endmacro %}
 
+{% macro move_status_badge(status) %}
+{% let b = splat_web::status::move_status_badge(*status) %}
+{% call status_badge(b.tone.as_str(), b.pulse) %}{{ b.label }}{% endcall %}
+{% endmacro %}
+
 {# ProgressBar — value borné entre 0 et max (i64) ; label : nom accessible. #}
 {% macro progress_bar(value, max, label) %}
 <div class="progress" role="progressbar" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="{{ max }}" aria-valuenow="{{ splat_web::ui::clamped(*value, *max) }}" style="--progress: {{ splat_web::ui::percent(*value, *max) }}%">

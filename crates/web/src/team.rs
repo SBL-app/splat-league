@@ -3,7 +3,7 @@
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{OriginalUri, Path, State};
+use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
@@ -11,15 +11,18 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_core::roster::RosterPhase;
+use splat_db::moves::{self, MoveInfo};
+use splat_db::players::search_players;
 use splat_db::standings::{list_seasons_with_divisions, user_by_id};
 use splat_db::teams::{self, InviteInfo, SkipReason};
-use splat_db::{Error, SeasonStatus};
+use splat_db::{Error, RosterMoveStatus, SeasonStatus};
 use uuid::Uuid;
 
 use crate::admin::parent;
 use crate::auth::{User, current_organization, require_user};
 use crate::me::format_date;
 use crate::pages::{Viewer, viewer_of};
+use crate::status::move_kind_label;
 use crate::{AppError, AppState, render};
 
 /// Erreur métier → message affichable à côté du formulaire ; pas capitaine/membre → 403 ; introuvable → 404.
@@ -259,6 +262,48 @@ struct InviteView {
     expires: String,
 }
 
+/// Ligne d'un mouvement : gestion d'équipe, `/moi` et file staff.
+pub(crate) struct MoveRow {
+    pub id: Uuid,
+    pub player: String,
+    pub kind: &'static str,
+    pub from: String,
+    pub to: String,
+    pub status: RosterMoveStatus,
+    pub when: String,
+}
+
+pub(crate) fn move_row(m: MoveInfo, tz: &TimeZone) -> MoveRow {
+    let team = |t: Option<String>, d: Option<String>| match (t, d) {
+        (Some(t), Some(d)) => format!("{t} ({d})"),
+        (Some(t), None) => t,
+        _ => "–".into(),
+    };
+    MoveRow {
+        id: m.id,
+        player: m.discord_username,
+        kind: move_kind_label(m.kind),
+        from: team(m.from_team, m.from_division),
+        to: team(m.to_team, m.to_division),
+        status: m.status,
+        when: format_date(m.created_at.to_jiff(), tz),
+    }
+}
+
+struct HitRow {
+    user_id: Uuid,
+    label: String,
+}
+
+/// Section « Mouvements » (phase `in_season`) : quotas restants, historique, recherche du capitaine.
+struct MovesView {
+    adds_left: i64,
+    transfers_left: i64,
+    rows: Vec<MoveRow>,
+    search: String,
+    hits: Vec<HitRow>,
+}
+
 #[derive(Template)]
 #[template(path = "team/manage.html")]
 struct Manage {
@@ -275,6 +320,7 @@ struct Manage {
     in_season: bool,
     error: Option<String>,
     invite: Option<InviteView>,
+    moves: Option<MovesView>,
 }
 
 /// Page de gestion : lecture pour les membres (403 sinon), actions affichées aux capitaines.
@@ -285,6 +331,7 @@ async fn manage_page(
     status: StatusCode,
     error: Option<String>,
     invite: Option<InviteView>,
+    search: &str,
 ) -> Result<Response, AppError> {
     let now = Timestamp::now();
     let roster = match svc(teams::team_roster(&state.db, season_team_id).await)? {
@@ -309,6 +356,30 @@ async fn manage_page(
             joined: format_date(m.joined_at.to_jiff(), &tz),
         })
         .collect();
+    let in_season = phase == Some(RosterPhase::InSeason);
+    let moves = if in_season {
+        let m = moves::moves_for_team(&state.db, season_team_id).await?;
+        let search = search.trim().to_string();
+        let hits = if is_captain { search_players(&state.db, &search, now, 10).await? } else { vec![] };
+        Some(MovesView {
+            adds_left: m.adds_left,
+            transfers_left: m.transfers_left,
+            rows: m.moves.into_iter().rev().map(|m| move_row(m, &tz)).collect(),
+            hits: hits
+                .into_iter()
+                .map(|h| HitRow {
+                    user_id: h.user_id,
+                    label: match h.in_game_name {
+                        Some(n) => format!("{n} ({})", h.discord_username),
+                        None => format!("{} (pas de pseudo en jeu)", h.discord_username),
+                    },
+                })
+                .collect(),
+            search,
+        })
+    } else {
+        None
+    };
     Ok(page(
         status,
         &Manage {
@@ -321,11 +392,19 @@ async fn manage_page(
             rows,
             is_captain,
             roster_open: matches!(phase, Some(RosterPhase::Building | RosterPhase::Locked)),
-            in_season: phase == Some(RosterPhase::InSeason),
+            in_season,
             error,
             invite,
+            moves,
         },
     ))
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    /// Recherche d'un joueur à ajouter (nom Discord ou pseudo en jeu).
+    #[serde(default)]
+    q: String,
 }
 
 /// GET /mon-equipe/inscription/{id}
@@ -334,9 +413,10 @@ pub async fn manage(
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
+    Query(q): Query<SearchQuery>,
 ) -> Result<Response, AppError> {
     let user = require_user(&state, &jar, &uri).await?;
-    manage_page(&state, user, uuid(&id)?, StatusCode::OK, None, None).await
+    manage_page(&state, user, uuid(&id)?, StatusCode::OK, None, None, &q.q).await
 }
 
 /// Exécute une action de roster : succès → retour à la page de gestion, erreur métier → 422 avec message.
@@ -349,7 +429,7 @@ async fn act(
 ) -> Result<Response, AppError> {
     match svc(res)? {
         Ok(()) => Ok(Redirect::to(&done.unwrap_or_else(|| manage_path(id))).into_response()),
-        Err(msg) => manage_page(state, user, id, StatusCode::UNPROCESSABLE_ENTITY, Some(msg), None).await,
+        Err(msg) => manage_page(state, user, id, StatusCode::UNPROCESSABLE_ENTITY, Some(msg), None, "").await,
     }
 }
 
@@ -368,9 +448,9 @@ pub async fn invite_create(
             let origin = url::Url::parse(&state.config.discord_redirect_uri).map(|u| u.origin().ascii_serialization());
             let url = format!("{}/invitations/{token}", origin.unwrap_or_default());
             let expires = format_date(expires_at, &timezone(&state).await?);
-            manage_page(&state, user, id, StatusCode::OK, None, Some(InviteView { url, expires })).await
+            manage_page(&state, user, id, StatusCode::OK, None, Some(InviteView { url, expires }), "").await
         }
-        Err(msg) => manage_page(&state, user, id, StatusCode::UNPROCESSABLE_ENTITY, Some(msg), None).await,
+        Err(msg) => manage_page(&state, user, id, StatusCode::UNPROCESSABLE_ENTITY, Some(msg), None, "").await,
     }
 }
 
@@ -424,6 +504,34 @@ pub async fn leave_post(
     let id = uuid(&id)?;
     let res = teams::leave_team(&state.db, id, user.id, Timestamp::now()).await;
     act(&state, user, id, res, Some("/moi".into())).await
+}
+
+/// POST /mon-equipe/inscription/{id}/mouvements/ajout : demande d'ajout ou de transfert (capitaine).
+pub async fn move_join_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Form(f): Form<MemberForm>,
+) -> Result<Response, AppError> {
+    let user = require_user(&state, &jar, &parent(&uri, 3)).await?;
+    let id = uuid(&id)?;
+    let res = moves::request_join(&state.db, id, f.user_id, user.id, Timestamp::now()).await.map(drop);
+    act(&state, user, id, res, None).await
+}
+
+/// POST /mon-equipe/inscription/{id}/mouvements/depart : départ demandé par le joueur ou un capitaine.
+pub async fn move_leave_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Form(f): Form<MemberForm>,
+) -> Result<Response, AppError> {
+    let user = require_user(&state, &jar, &parent(&uri, 3)).await?;
+    let id = uuid(&id)?;
+    let res = moves::request_leave(&state.db, id, f.user_id, user.id, Timestamp::now()).await.map(drop);
+    act(&state, user, id, res, None).await
 }
 
 // ---------- invitation ----------
