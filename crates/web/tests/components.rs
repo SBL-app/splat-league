@@ -105,3 +105,11 @@ fn pas_de_couleur_en_dur_hors_jetons() {
         assert!(!re_hex(l) && !l.contains("rgb(") && !l.contains("rgba("), "{l}");
     }
 }
+
+tpl!(Bare { x: &'a str }, r#"{% import "components/layout.html" as ui %}{% call ui::page_header(title="Titre") %}{% endcall %}"#);
+
+#[test]
+fn page_header_valeurs_par_defaut() {
+    let html = Bare { x: "" }.render().unwrap();
+    assert!(html.contains("Titre</h1>") && !html.contains("breadcrumbs") && !html.contains("page-header-subtitle"));
+}

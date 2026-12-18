@@ -1,5 +1,7 @@
 //! Site web : rendu serveur (askama), fonctionne sans JavaScript.
 
+extern crate self as splat_web;
+
 pub mod auth;
 pub mod config;
 pub mod nav;

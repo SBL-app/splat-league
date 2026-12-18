@@ -35,9 +35,9 @@
 </nav>
 {% endmacro %}
 
-{# PageHeader — un seul <h1> par page. crumbs : &[BreadcrumbItem] (défaut `crate::ui::NO_CRUMBS` : pas de fil d'Ariane) ;
+{# PageHeader — un seul <h1> par page. crumbs : &[BreadcrumbItem] (défaut `splat_web::ui::NO_CRUMBS` : pas de fil d'Ariane) ;
    with_actions=true : le bloc de l'appel est affiché à droite du titre (boutons, liens). #}
-{% macro page_header(title, subtitle="", crumbs=crate::ui::NO_CRUMBS, with_actions=false) %}
+{% macro page_header(title, subtitle="", crumbs=splat_web::ui::NO_CRUMBS, with_actions=false) %}
 <header class="page-header">
   {% if !crumbs.is_empty() %}{% call breadcrumbs(crumbs) %}{% endcall %}{% endif %}
   <div class="page-header-row">
