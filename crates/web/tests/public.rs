@@ -345,3 +345,90 @@ async fn joueur_passe_par_deux_equipes(db: PgPool) {
     // Saison la plus récente d'abord.
     assert!(html.find(">Récente<").unwrap() < html.find(">Ancienne<").unwrap(), "{html}");
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
+    use splat_db::preseason::{GenerateOpts, create_preseason, generate_preseason_round};
+    let w = world(db).await;
+    let season = w.season("Hiver", "registration").await;
+    sqlx::query("update seasons set preseason_rounds = 2, preseason_first_monday = '2026-12-07' where id = $1::uuid")
+        .bind(&season)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    for n in ["Alpha", "Bravo", "Charlie"] {
+        let t = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, $2) returning id", &[&w.org, n])
+            .await
+            .to_string();
+        let st = id(
+            &w.db,
+            "insert into season_teams (organization_id, season_id, team_id) values ($1::uuid, $2::uuid, $3::uuid) returning id",
+            &[&w.org, &season, &t],
+        )
+        .await
+        .to_string();
+        for p in 0..4 {
+            let u = id(
+                &w.db,
+                "insert into users (discord_id, discord_username) values ($1, $2) returning id",
+                &[&format!("SECRET-DISCORD-{n}{p}"), &format!("joueur{n}{p}")],
+            )
+            .await
+            .to_string();
+            sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, '2020-01-01T00:00:00Z')")
+                .bind(&w.org).bind(&season).bind(&st).bind(&u).bind(p == 0).execute(&w.db).await.unwrap();
+        }
+    }
+    let season_id: Uuid = season.parse().unwrap();
+    let identity = || GenerateOpts { shuffle: Some(Box::new(|v| v)) };
+    let container = create_preseason(&w.db, season_id).await.unwrap().division_id;
+
+    let (_, html) = w.get(&format!("/divisions/{container}")).await;
+    assert!(html.contains("Ronde pas encore générée."), "{html}");
+
+    generate_preseason_round(&w.db, season_id, 1, identity()).await.unwrap();
+    let round_match = |round: i32| {
+        let db = w.db.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>("select m.id from matches m join weeks w on w.id = m.week_id where w.index = $1")
+                .bind(round)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let played = round_match(1).await;
+    for n in 1..=4 {
+        sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1::uuid, $2, $3, 'SZ', 'scorch-gorge', 'A')")
+            .bind(&w.org).bind(played).bind(n).execute(&w.db).await.unwrap();
+    }
+    sqlx::query("update matches set status = 'validated' where id = $1").bind(played).execute(&w.db).await.unwrap();
+    generate_preseason_round(&w.db, season_id, 2, identity()).await.unwrap();
+    let unplayed = round_match(2).await;
+    sqlx::query("update matches set status = 'not_played' where id = $1").bind(unplayed).execute(&w.db).await.unwrap();
+
+    let (st, html) = w.get(&format!("/divisions/{container}")).await;
+    assert_eq!(st, StatusCode::OK);
+    for e in [
+        ">Classement suisse</caption>",
+        "Buchholz",
+        "Ronde 1",
+        "Ronde 2",
+        "bye (exemptée)",
+        "4 – 0",
+        "validé",
+        "non joué",
+        &format!("/matchs/{played}"),
+        &format!("<a href=\"/saisons/{season}\">Hiver</a>"),
+    ] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert_eq!(html.matches("bye (exemptée)").count(), 2, "{html}");
+    assert!(!html.contains("SECRET-DISCORD") && !html.contains(">Points<"));
+
+    let (_, html) = w.get(&format!("/saisons/{season}")).await;
+    assert!(html.contains(&format!("<a href=\"/divisions/{container}\">Pré-saison</a>")), "{html}");
+    let (st, html) = w.get(&format!("/matchs/{played}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Ronde 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
+}
