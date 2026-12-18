@@ -160,7 +160,7 @@ async fn finish(
 }
 
 async fn flash(state: &AppState, jar: &CookieJar, match_id: Uuid, error: String, value: String) -> Result<Response, AppError> {
-    let page = match_page_html(state, jar, &match_id.to_string(), Some(Flash { error, value })).await?;
+    let page = match_page_html(state, jar, &match_id.to_string(), Some(Flash { error, value }), None).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 

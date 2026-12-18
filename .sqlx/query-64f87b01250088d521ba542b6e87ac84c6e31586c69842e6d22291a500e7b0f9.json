@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select p.id, p.match_id, dv.name as division_name, ta.name as team_a, tb.name as team_b, t.name as requested_by,\n                  p.created_at as \"created_at: Ts\", cw.index as \"catchup_index?\",\n                  cw.starts_at as \"catchup_starts_at?: Ts\", cw.ends_at as \"catchup_ends_at?: Ts\"\n           from postponements p\n           join matches m on m.id = p.match_id\n           join divisions dv on dv.id = m.division_id\n           join season_teams st on st.id = p.season_team_id join teams t on t.id = st.team_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           left join lateral (select index, starts_at, ends_at from weeks\n                              where division_id = m.division_id and kind = 'catchup' order by index limit 1) cw on true\n           where p.organization_id = $1 and p.status = 'pending_staff' and ($2::uuid[] is null or m.division_id = any($2))\n           order by p.created_at, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "postponements",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "postponements",
+            "name": "match_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "division_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "team_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "team_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "requested_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "postponements",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "catchup_index?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "catchup_starts_at?: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "catchup_ends_at?: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "ends_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "64f87b01250088d521ba542b6e87ac84c6e31586c69842e6d22291a500e7b0f9"
+}

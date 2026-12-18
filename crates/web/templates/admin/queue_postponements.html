@@ -1,0 +1,23 @@
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+<section class="queue-section" aria-labelledby="queue-postponements">
+  <h2 id="queue-postponements">Reports ({{ postponements.len() }})</h2>
+  {% call ui::form_error(postponement_error.as_str()) %}{% endcall %}
+  {% if postponements.is_empty() %}<p>Aucun report en attente de validation.</p>{% else %}
+  {% call data::table("Reports acceptés par les deux équipes, en attente du staff") %}
+  <thead><tr><th scope="col">Match</th><th scope="col">Division</th><th scope="col">Demandé par</th><th scope="col">Demandé le</th><th scope="col">Destination</th><th scope="col"></th></tr></thead>
+  <tbody>
+    {% for p in postponements %}
+    <tr>
+      <td>{% call data::status_badge("warning") %}reporté{% endcall %} <a href="/matchs/{{ p.match_id }}">{{ p.teams }}</a></td>
+      <td>{{ p.division }}</td><td>{{ p.requested_by }}</td><td>{{ p.when }}</td><td>{{ p.destination }}</td>
+      <td><span class="queue-actions">
+        <form method="post" action="/admin/a-traiter/reports/{{ p.id }}/valider">{% call ui::button() %}Valider{% endcall %}</form>
+        <form method="post" action="/admin/a-traiter/reports/{{ p.id }}/refuser">{% call ui::button(variant="secondary") %}Refuser{% endcall %}</form>
+      </span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% endif %}
+</section>
