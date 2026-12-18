@@ -13,7 +13,7 @@ use crate::match_scores::{division_matches, games_of, scores};
 use crate::players::{NameEntry, player_profile};
 use crate::standings::{DivisionLink, StandingLine, division_standings};
 use crate::teams::{RosterMember, team_roster};
-use crate::{Db, Error, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts};
+use crate::{Db, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts};
 
 #[derive(Debug, Clone)]
 pub struct TeamName {
@@ -298,10 +298,12 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
 
 #[derive(Debug, Clone)]
 pub struct WeekRef {
+    pub id: Uuid,
     pub index: i32,
     pub kind: WeekKind,
     pub starts_at: Ts,
     pub ends_at: Ts,
+    pub map_mode: MapMode,
 }
 
 #[derive(Debug, Clone)]
@@ -344,7 +346,8 @@ pub struct MatchPage {
 async fn week_ref(db: &Db, week_id: Uuid) -> Result<WeekRef> {
     Ok(sqlx::query_as!(
         WeekRef,
-        r#"select index, kind as "kind: _", starts_at as "starts_at: _", ends_at as "ends_at: _" from weeks where id = $1"#,
+        r#"select id, index, kind as "kind: _", starts_at as "starts_at: _", ends_at as "ends_at: _", map_mode as "map_mode: _"
+           from weeks where id = $1"#,
         week_id
     )
     .fetch_one(db)

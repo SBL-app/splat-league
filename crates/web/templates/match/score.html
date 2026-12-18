@@ -1,0 +1,52 @@
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% if let Some(sec) = score_section %}
+{% call ui::card(class="match-score") %}
+<h2>Score</h2>
+{% call ui::form_error(sec.error.as_str()) %}{% endcall %}
+{% if sec.pickban %}
+<p>Le pick/ban se déroule dans le fil Discord du match.</p>
+{% elif sec.not_configured %}
+<p>Les cartes de la semaine ne sont pas encore configurées : la saisie du score n'est pas possible.</p>
+{% elif sec.awaiting %}
+<p>Score soumis : <strong>{{ sec.submitted }}</strong>.</p>
+{% if sec.can_validate %}
+<p>Sans réponse, le score sera validé automatiquement le {{ sec.deadline }}.</p>
+<form method="post" action="/matchs/{{ sec.match_id }}/score/valider">
+  {% call ui::button() %}Valider{% endcall %}
+</form>
+<form method="post" action="/matchs/{{ sec.match_id }}/score/contester">
+  {% call ui::field("Motif de la contestation", "score-reason", hint="Obligatoire ; le staff tranchera.") %}
+  <textarea id="score-reason" name="reason" rows="3" required aria-describedby="score-reason-hint">{{ sec.form_reason }}</textarea>
+  {% endcall %}
+  {% call ui::button(variant="danger") %}Contester{% endcall %}
+</form>
+{% else %}
+<p>En attente de validation par l'adversaire jusqu'au {{ sec.deadline }}.</p>
+{% endif %}
+{% elif sec.disputed %}
+<p>{% call data::status_badge("danger") %}Contesté{% endcall %} En attente du staff.</p>
+<p>Motif : {{ sec.reason }}</p>
+{% if sec.staff %}<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ sec.match_id }}">Trancher le litige</a></p>{% endif %}
+{% elif !sec.rows.is_empty() %}
+<form method="post" action="/matchs/{{ sec.match_id }}/score">
+{% call data::table("Saisie manche par manche") %}
+  <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Vainqueur</th></tr></thead>
+  <tbody>
+    {% for r in sec.rows %}
+    <tr>
+      <th scope="row">{{ r.number }}</th><td>{{ r.mode }}</td><td>{{ r.stage }}</td>
+      <td><select name="g{{ r.number }}" aria-label="Vainqueur de la manche {{ r.number }}">
+        <option value=""{% if r.winner.is_empty() %} selected{% endif %}>non jouée</option>
+        <option value="A"{% if r.winner == "A" %} selected{% endif %}>{{ sec.team_a }}</option>
+        <option value="B"{% if r.winner == "B" %} selected{% endif %}>{{ sec.team_b }}</option>
+      </select></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+{% endcall %}
+  {% call ui::button() %}Soumettre le score{% endcall %}
+</form>
+{% endif %}
+{% endcall %}
+{% endif %}

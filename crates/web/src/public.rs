@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::auth::current_organization;
 use crate::auth::get_user;
 use crate::match_postpone::{self, PostponeSection};
+use crate::match_score::{self, ScoreFlash, ScoreSection};
 use crate::match_slots::{self, Flash, SlotsSection};
 use crate::pages::{Viewer, username, viewer_of};
 use crate::ui::BreadcrumbItem;
@@ -333,6 +334,7 @@ struct MatchDetail {
     rosters: Vec<RosterView>,
     slots: Option<SlotsSection>,
     postpone: Option<PostponeSection>,
+    score_section: Option<ScoreSection>,
 }
 
 pub async fn match_detail(
@@ -340,16 +342,17 @@ pub async fn match_detail(
     jar: CookieJar,
     Path(id): Path<String>,
 ) -> Result<Html<String>, AppError> {
-    match_page_html(&state, &jar, &id, None, None).await
+    match_page_html(&state, &jar, &id, None, None, None).await
 }
 
-/// Page du match, avec l'erreur d'un formulaire (créneaux ou report) le cas échéant (réaffichage après un refus).
+/// Page du match, avec l'erreur d'un formulaire (créneaux, report ou score) le cas échéant (réaffichage après un refus).
 pub(crate) async fn match_page_html(
     state: &AppState,
     jar: &CookieJar,
     id: &str,
     flash: Option<Flash>,
     postpone_error: Option<String>,
+    score_flash: Option<ScoreFlash>,
 ) -> Result<Html<String>, AppError> {
     let id = parse_id(id, "Match")?;
     let (_, tz) = timezone(state).await?;
@@ -366,6 +369,7 @@ pub(crate) async fn match_page_html(
     let viewer = get_user(state, jar).await?;
     let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
     let postpone = match_postpone::section(state, viewer.as_ref(), &m, postpone_error).await?;
+    let score_section = match_score::section(state, viewer.as_ref(), &m, &tz, score_flash).await?;
     let view = MatchDetail {
         user: match viewer {
             Some(u) => Some(viewer_of(state, u).await?),
@@ -373,6 +377,7 @@ pub(crate) async fn match_page_html(
         },
         slots,
         postpone,
+        score_section,
         crumbs: vec![
             home_crumb(),
             BreadcrumbItem::link(m.season.name.clone(), format!("/saisons/{}", m.season.id)),

@@ -9,6 +9,7 @@ mod closing;
 pub mod config;
 mod legacy;
 mod match_postpone;
+mod match_score;
 mod match_slots;
 mod me;
 pub mod nav;
@@ -60,6 +61,9 @@ pub fn router(state: AppState) -> Router {
         .route("/matchs/{match_id}/creneaux/fixer", post(match_slots::set))
         .route("/matchs/{match_id}/creneaux/{slot_id}/accepter", post(match_slots::accept))
         .route("/matchs/{match_id}/creneaux/{slot_id}/retirer", post(match_slots::withdraw))
+        .route("/matchs/{match_id}/score", post(match_score::submit))
+        .route("/matchs/{match_id}/score/valider", post(match_score::confirm))
+        .route("/matchs/{match_id}/score/contester", post(match_score::contest))
         .route("/matchs/{match_id}/reports", post(match_postpone::request))
         .route("/matchs/{match_id}/reports/{postponement_id}/accepter", post(match_postpone::accept))
         .route("/matchs/{match_id}/reports/{postponement_id}/refuser", post(match_postpone::refuse))
