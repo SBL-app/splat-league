@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select week_id from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "week_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e7c09770e996dbc9976e988d07e268f8af24ee2678dfe0e1a74017c87a42c56"
+}

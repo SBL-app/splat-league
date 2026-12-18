@@ -13,6 +13,7 @@ pub mod models;
 pub mod moves;
 pub mod nintendo;
 pub mod notices;
+pub mod pickban;
 pub mod placement;
 pub mod players;
 pub mod playoffs;
