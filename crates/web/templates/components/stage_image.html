@@ -1,0 +1,16 @@
+{#
+  Image d'une carte (© Nintendo, voir assets/img/stages/SOURCE.md).
+    {% import "components/stage_image.html" as si %}
+    {% call si::stage_image(stage) %}{% endcall %}
+    {% call si::stage_image(stage, variant="banner", decorative=true) %}{% endcall %}
+  stage : id de carte ; variant : "thumb" (160×90, listes de cartes) ou "banner" (fond de manche, pleine largeur, voile pour le texte posé dessus) ;
+  decorative : alt vide, quand le nom de la carte est déjà écrit à côté.
+#}
+{% macro stage_image(stage, variant="thumb", decorative=false) %}
+{% let banner = variant == "banner" %}
+{% if banner %}<span class="stage-image stage-image-banner">{% endif %}
+<img{% if !banner %} class="stage-image stage-image-thumb"{% endif %} src="{{ splat_web::ui::stage_image_url(stage) }}"
+  {%- if banner %} width="320" height="180"{% else %} width="160" height="90"{% endif %} loading="lazy"
+  {%- if decorative %} alt="" aria-hidden="true"{% else %} alt="{{ splat_core::splatoon::stage_name(stage).unwrap_or(stage) }}"{% endif %}>
+{% if banner %}</span>{% endif %}
+{% endmacro %}

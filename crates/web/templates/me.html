@@ -2,7 +2,7 @@
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
 {% block content %}
-<h1>Mon espace</h1>
+{% call ui::page_header("Mon espace") %}{% endcall %}
 <p>Compte Discord : {{ discord_username }}</p>
 <p>Pseudo en jeu :
   {% if let Some(c) = current %}<strong>{{ c }}</strong>{% else %}non déclaré{% endif %}

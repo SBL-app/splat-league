@@ -368,3 +368,25 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .cloture-form fieldset { display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
 .cloture-notice { padding: var(--space-3) var(--space-4); background: var(--color-surface-hover); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
 .cloture-tied { color: var(--color-text-muted); }
+
+/* ==== Gestion d'équipe (/mon-equipe/inscription/{id}) ==== */
+.page-team-manage .table td, .page-team-manage .table th { text-align: left; }
+
+/* ==== Match (/matchs/{id}) ==== */
+.match-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-3); margin: 0 0 var(--space-5); padding: var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.match-facts dt { color: var(--color-text-muted); font-size: 0.85em; }
+.match-facts dd { margin: var(--space-1) 0 0; font-weight: 600; }
+.page-match h2 { margin-top: var(--space-5); }
+.page-match .table td, .page-match .table th { text-align: left; }
+.match-rosters { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-4); }
+.match-rosters h3 { margin-top: 0; }
+
+/* ==== ModeIcon (.mode-icon) : pictogramme d'un mode, nom à droite en option ==== */
+.mode-icon { display: inline-flex; align-items: center; gap: var(--space-2); vertical-align: middle; }
+.mode-icon svg { flex: none; }
+
+/* ==== StageImage (.stage-image) : vignette de carte ou fond de manche ==== */
+.stage-image-thumb { display: block; width: 160px; height: 90px; object-fit: cover; border-radius: var(--radius-control); background: var(--color-surface); }
+.stage-image-banner { position: relative; display: block; overflow: hidden; }
+.stage-image-banner img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+.stage-image-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--color-bg), transparent); pointer-events: none; }

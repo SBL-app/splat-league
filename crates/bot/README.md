@@ -71,7 +71,7 @@ après l'envoi réussi. Aucune permission supplémentaire (« Envoyer des messag
 ## Début de semaine et fils de match (#86)
 
 Tâche `week-start` (`crates/bot/src/jobs/week_start.rs`, boucle de 60 s, après `week-deadline`) : pour chaque semaine
-commencée dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une saison `running` :
+en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une saison `running` :
 
 1. chaque match de la semaine sans `discord_thread_id` reçoit un **fil privé** dans `#matchs-de-la-semaine`, nommé
    `<équipe A> vs <équipe B> — S<index>` (100 caractères au plus), où seul le staff peut inviter ; l'identifiant est
@@ -98,3 +98,13 @@ rattrapage) ne reçoit pas l'avis de report dans son fil.
 
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
+
+## Pré-saison (#27)
+
+Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
+
+- `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue passe « non joué » (`not_played`),
+  sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
+- `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
+  si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
+  précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.

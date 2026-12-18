@@ -241,6 +241,20 @@ async fn echeance_planifie_rattrapage_playoff(db: PgPool) {
     assert_eq!(apply_deadline(&w.s.db, m3, now).await.unwrap(), None);
 }
 
+/// Pré-saison (#27) : « non joué », sans report, forfait ni événement, même hors saison en cours.
+#[sqlx::test]
+async fn echeance_preseason_non_joue_sans_autre_ecriture(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("update seasons set status = 'registration'").execute(&w.s.db).await.unwrap();
+    let m = insert_match(&w.s, w.division, w.week, w.a, w.b, "preseason").await;
+    assert_eq!(apply_deadline(&w.s.db, m, at(AFTER)).await.unwrap(), Some(DeadlineOutcome::NotPlayed));
+    assert_eq!(week_of(&w, m).await, (w.week, w.week, "not_played".into()));
+    assert_eq!(w.s.count("select count(*) from postponements").await, 0);
+    assert_eq!(w.s.count("select count(*) from matches where forfeit_loser is not null").await, 0);
+    assert_eq!(w.s.count("select count(*) from bot_events").await, 0);
+    assert_eq!(apply_deadline(&w.s.db, m, at(AFTER)).await.unwrap(), None);
+}
+
 #[sqlx::test]
 async fn demandes_restantes_rejetees_au_deplacement(db: PgPool) {
     let w = world(db).await;

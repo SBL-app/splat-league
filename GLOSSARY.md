@@ -24,3 +24,7 @@ Vocabulaire du projet. Les termes du modèle de base (Division, Semaine, Match, 
 - **Forçage d'éligibilité** : décision de l'admin qui contourne le minimum de matchs d'une équipe, mais pas le roster minimum ni l'inscription. `EligibilityInput::forced`.
 - **Proposition de placement** : répartition suggérée des équipes en divisions d'après le classement suisse, avec les colonnes « à placer » et « non éligible » ; elle n'a d'effet qu'une fois validée par l'admin. `propose_placement` (`crates/core/src/swiss/placement.rs`).
 - **Conteneur de pré-saison** : ligne de `divisions` de type `preseason` (`rank = 0`), non classée et non affichée comme une division, qui porte les semaines et les matchs de la pré-saison.
+
+## Import SplatNet 3
+
+- **Battle** : partie telle que renvoyée par l'API SplatNet 3, avant son association à une manche d'un match. Terme repris de l'API, réservé à l'import ; une fois associée, on parle de **manche**. `ImportedBattle` (`crates/core/src/import.rs`), table `imported_battles`.
