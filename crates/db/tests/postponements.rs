@@ -326,3 +326,20 @@ async fn echeance_ignore_les_saisons_non_en_cours(db: PgPool) {
     assert_eq!(apply_deadline(&w.s.db, w.m, now).await.unwrap(), None, "appel direct : aucune sanction");
     assert_eq!(week_of(&w, w.m).await, (w.week, w.week, "unscheduled".into()));
 }
+
+#[sqlx::test]
+async fn file_staff_des_reports(db: PgPool) {
+    let w = world(db).await;
+    let p = request_postponement(&w.s.db, w.m, w.cap_a, at(NOW)).await.unwrap();
+    assert!(queue_postponements(&w.s.db, w.s.org, None).await.unwrap().is_empty(), "pas encore accepté par l'adversaire");
+    respond_to_postponement(&w.s.db, p, w.cap_b, true).await.unwrap();
+    let q = queue_postponements(&w.s.db, w.s.org, Some(&[w.division])).await.unwrap();
+    assert_eq!(q.len(), 1);
+    assert_eq!((q[0].id, q[0].match_id, q[0].requested_by.as_str(), q[0].catchup_index), (p, w.m, "A", Some(5)));
+    assert_eq!((q[0].team_a.as_str(), q[0].team_b.as_str()), ("A", "B"));
+    assert!(queue_postponements(&w.s.db, w.s.org, Some(&[Uuid::new_v4()])).await.unwrap().is_empty());
+    assert!(queue_postponements(&w.s.db, Uuid::new_v4(), None).await.unwrap().is_empty());
+    assert_eq!(postponement_organization(&w.s.db, p).await.unwrap(), Some(w.s.org));
+    assert_eq!(postponement_organization(&w.s.db, Uuid::new_v4()).await.unwrap(), None);
+    assert_eq!(splat_db::staff_queue::queue_count(&w.s.db, w.s.org).await.unwrap(), 1);
+}

@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::auth::current_organization;
 use crate::auth::get_user;
+use crate::match_postpone::{self, PostponeSection};
 use crate::match_slots::{self, Flash, SlotsSection};
 use crate::pages::{Viewer, username, viewer_of};
 use crate::ui::BreadcrumbItem;
@@ -328,6 +329,7 @@ struct MatchDetail {
     pickban: Vec<PickbanView>,
     rosters: Vec<RosterView>,
     slots: Option<SlotsSection>,
+    postpone: Option<PostponeSection>,
 }
 
 pub async fn match_detail(
@@ -335,15 +337,16 @@ pub async fn match_detail(
     jar: CookieJar,
     Path(id): Path<String>,
 ) -> Result<Html<String>, AppError> {
-    match_page_html(&state, &jar, &id, None).await
+    match_page_html(&state, &jar, &id, None, None).await
 }
 
-/// Page du match, avec l'erreur d'un formulaire de créneaux le cas échéant (réaffichage après un refus).
+/// Page du match, avec l'erreur d'un formulaire (créneaux ou report) le cas échéant (réaffichage après un refus).
 pub(crate) async fn match_page_html(
     state: &AppState,
     jar: &CookieJar,
     id: &str,
     flash: Option<Flash>,
+    postpone_error: Option<String>,
 ) -> Result<Html<String>, AppError> {
     let id = parse_id(id, "Match")?;
     let (_, tz) = timezone(state).await?;
@@ -359,12 +362,14 @@ pub(crate) async fn match_page_html(
     };
     let viewer = get_user(state, jar).await?;
     let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
+    let postpone = match_postpone::section(state, viewer.as_ref(), &m, postpone_error).await?;
     let view = MatchDetail {
         user: match viewer {
             Some(u) => Some(viewer_of(state, u).await?),
             None => None,
         },
         slots,
+        postpone,
         team_a: m.team_a.name.clone(),
         team_b: m.team_b.name.clone(),
         status: match_status_label(m.status),

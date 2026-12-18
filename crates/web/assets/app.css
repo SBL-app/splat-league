@@ -359,4 +359,4 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 .page-teams-search { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
 .page-teams .table td, .page-teams .table th, .page-player .table td, .page-player .table th { text-align: left; }
 .page-admin .card ul { padding-left: var(--space-4); }
-.queue-actions { display: flex; gap: var(--space-2); }
+.queue-actions, .match-postpone-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
