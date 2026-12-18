@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
+use crate::pages::{Viewer, viewer_of};
 use crate::{AppError, AppState, render};
 
 /// Erreur métier du service → message affichable ; introuvable → 404 ; erreur SQL → 500.
@@ -49,7 +50,7 @@ fn page(status: StatusCode, t: &impl Template) -> Response {
 #[derive(Template)]
 #[template(path = "admin/index.html")]
 struct Index {
-    user: Option<String>,
+    user: Option<Viewer>,
     is_admin: bool,
     seasons: Vec<SeasonWithDivisions>,
 }
@@ -62,7 +63,7 @@ pub async fn index(State(state): State<AppState>, jar: CookieJar, OriginalUri(ur
         .into_iter()
         .filter(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running))
         .collect();
-    Ok(page(StatusCode::OK, &Index { user: Some(user.discord_username), is_admin: user.roles.admin, seasons }))
+    Ok(page(StatusCode::OK, &Index { user: Some(viewer_of(&state, user.clone()).await?), is_admin: user.roles.admin, seasons }))
 }
 
 // ---------- /admin/organisation ----------
@@ -70,7 +71,7 @@ pub async fn index(State(state): State<AppState>, jar: CookieJar, OriginalUri(ur
 #[derive(Template)]
 #[template(path = "admin/organisation.html")]
 struct OrganisationPage {
-    user: Option<String>,
+    user: Option<Viewer>,
     form: OrgForm,
     timezones: Vec<String>,
     error: Option<String>,
@@ -116,7 +117,7 @@ pub async fn organisation(
         staff_channel_id: o.staff_channel_id.unwrap_or_default(),
     };
     let t = OrganisationPage {
-        user: Some(user.discord_username),
+        user: Some(viewer_of(&state, user.clone()).await?),
         form,
         timezones: timezones(),
         error: None,
@@ -155,8 +156,13 @@ pub async fn organisation_post(
             }
         }
     };
-    let t =
-        OrganisationPage { user: Some(user.discord_username), form, timezones: timezones(), error: Some(error), saved: false };
+    let t = OrganisationPage {
+        user: Some(viewer_of(&state, user.clone()).await?),
+        form,
+        timezones: timezones(),
+        error: Some(error),
+        saved: false,
+    };
     Ok(page(StatusCode::BAD_REQUEST, &t))
 }
 
@@ -165,7 +171,7 @@ pub async fn organisation_post(
 #[derive(Template)]
 #[template(path = "admin/saisons.html")]
 struct SaisonsPage {
-    user: Option<String>,
+    user: Option<Viewer>,
     leagues: Vec<League>,
     seasons: Vec<SeasonWithDivisions>,
     form: SeasonForm,
@@ -181,7 +187,7 @@ pub struct SeasonForm {
     catchup_weeks: String,
 }
 
-async fn saisons_page(state: &AppState, user: String, form: SeasonForm, error: Option<String>) -> Result<Response, AppError> {
+async fn saisons_page(state: &AppState, user: Viewer, form: SeasonForm, error: Option<String>) -> Result<Response, AppError> {
     let org = current_organization(state).await?;
     let t = SaisonsPage {
         user: Some(user),
@@ -196,7 +202,7 @@ async fn saisons_page(state: &AppState, user: String, form: SeasonForm, error: O
 pub async fn saisons(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let form = SeasonForm { catchup_weeks: "1".into(), ..Default::default() };
-    saisons_page(&state, user.discord_username, form, None).await
+    saisons_page(&state, viewer_of(&state, user.clone()).await?, form, None).await
 }
 
 #[derive(Deserialize, Default)]
@@ -215,7 +221,7 @@ pub async fn league_post(
     let org = current_organization(&state).await?;
     match svc(admin::create_league(&state.db, org.id, &f.name).await)? {
         Ok(_) => Ok(Redirect::to("/admin/saisons").into_response()),
-        Err(msg) => saisons_page(&state, user.discord_username, SeasonForm::default(), Some(msg)).await,
+        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, SeasonForm::default(), Some(msg)).await,
     }
 }
 
@@ -232,7 +238,7 @@ pub async fn season_post(
     };
     match result {
         Ok(s) => Ok(Redirect::to(&format!("/admin/saisons/{}", s.id)).into_response()),
-        Err(msg) => saisons_page(&state, user.discord_username, f, Some(msg)).await,
+        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, f, Some(msg)).await,
     }
 }
 
@@ -249,7 +255,7 @@ struct DivisionView {
 #[derive(Template)]
 #[template(path = "admin/season.html")]
 struct SeasonPage {
-    user: Option<String>,
+    user: Option<Viewer>,
     overview: SeasonOverview,
     divisions: Vec<DivisionView>,
     transitions: Vec<(&'static str, &'static str)>,
@@ -275,7 +281,7 @@ async fn overview(state: &AppState, season_id: &str) -> Result<SeasonOverview, A
 
 async fn season_page(
     state: &AppState,
-    user: String,
+    user: Viewer,
     season_id: &str,
     search: SeasonQuery,
     error: Option<(String, Option<Uuid>)>,
@@ -321,13 +327,13 @@ pub async fn season(
     Query(q): Query<SeasonQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    season_page(&state, user.discord_username, &id, q, None).await
+    season_page(&state, viewer_of(&state, user.clone()).await?, &id, q, None).await
 }
 
 /// Rendu commun d'un résultat d'action : redirection si succès, page de la saison avec le motif sinon.
 async fn outcome<T>(
     state: &AppState,
-    user: String,
+    user: Viewer,
     season_id: &str,
     division: Option<Uuid>,
     r: splat_db::Result<T>,
@@ -359,7 +365,7 @@ pub async fn status_post(
         "running" => SeasonStatus::Running,
         _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Statut inconnu")),
     };
-    outcome(&state, user.discord_username, &id, None, admin::set_season_status(&state.db, sid, to).await).await
+    outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, admin::set_season_status(&state.db, sid, to).await).await
 }
 
 #[derive(Deserialize, Default)]
@@ -380,9 +386,16 @@ pub async fn division_create(
     let sid = overview(&state, &id).await?.season.id;
     let Ok(rank) = f.rank.trim().parse::<i32>() else {
         let e = Some(("Le rang doit être un entier ≥ 1.".to_string(), None));
-        return season_page(&state, user.discord_username, &id, SeasonQuery::default(), e).await;
+        return season_page(&state, viewer_of(&state, user.clone()).await?, &id, SeasonQuery::default(), e).await;
     };
-    outcome(&state, user.discord_username, &id, None, admin::create_division(&state.db, sid, &f.name, rank).await).await
+    outcome(
+        &state,
+        viewer_of(&state, user.clone()).await?,
+        &id,
+        None,
+        admin::create_division(&state.db, sid, &f.name, rank).await,
+    )
+    .await
 }
 
 #[derive(Deserialize, Default)]
@@ -410,7 +423,7 @@ pub async fn division_action(
         return Err(AppError::status(StatusCode::NOT_FOUND, "division introuvable"));
     }
     let db = &state.db;
-    let user = user.discord_username;
+    let user = viewer_of(&state, user.clone()).await?;
     let invalid = |m: &str| Some((m.to_string(), Some(did)));
     match action.as_str() {
         "modifier" => {
@@ -470,7 +483,7 @@ struct PlacementColumn {
 #[derive(Template)]
 #[template(path = "admin/placement.html")]
 struct PlacementPage {
-    user: Option<String>,
+    user: Option<Viewer>,
     overview: SeasonOverview,
     columns: Vec<PlacementColumn>,
     unplaced: Vec<PlacementTeam>,
@@ -483,7 +496,7 @@ struct PlacementPage {
 
 async fn placement_page(
     state: &AppState,
-    user: String,
+    user: Viewer,
     season_id: &str,
     chosen: &HashMap<Uuid, String>,
     error: Option<String>,
@@ -524,7 +537,7 @@ pub async fn placement(
     Query(q): Query<SavedQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    placement_page(&state, user.discord_username, &id, &HashMap::new(), None, q.saved.is_some()).await
+    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), None, q.saved.is_some()).await
 }
 
 /// Champs `team_{season_team_id}` = UUID de division, ou vide pour « À placer ».
@@ -565,5 +578,5 @@ pub async fn placement_post(
         }
         Err(e) => svc::<()>(Err(e))?.unwrap_err(),
     };
-    placement_page(&state, user.discord_username, &id, &chosen, Some(error), false).await
+    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &chosen, Some(error), false).await
 }
