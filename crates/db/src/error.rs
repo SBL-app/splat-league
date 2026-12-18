@@ -85,8 +85,21 @@ pub enum Error {
     UseRosterMove,
     #[error("règle de roster : {0}")]
     RosterRule(#[from] splat_core::roster::MoveError),
+    #[error("seul le capitaine de l'autre équipe peut accepter ce créneau")]
+    NotOpponentCaptain,
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
+
+    #[error("ce match n'est pas planifiable dans cet état")]
+    MatchNotSchedulable,
+    #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
+    SlotOutOfWeek,
+    #[error("créneau introuvable")]
+    SlotNotFound,
+    #[error("créneau plus ouvert ou dépassé")]
+    SlotNotOpen,
+    #[error("seul l'auteur peut retirer ce créneau")]
+    NotSlotAuthor,
 
     #[error("configuration de semaine invalide : {0}")]
     InvalidWeekConfig(String),

@@ -10,14 +10,17 @@
     <header>
       <a href="/">Splat League</a>
       <nav>
-        {% if let Some(name) = user %}
-        <span>{{ name }}</span>
+        {% if let Some(v) = user %}
+        <a href="/moi">{{ v.name }}</a>
         <form method="post" action="/auth/logout"><button type="submit">Se déconnecter</button></form>
         {% else %}
         <a href="/auth/discord">Se connecter</a>
         {% endif %}
       </nav>
     </header>
+    {% if let Some(v) = user %}{% if v.needs_name %}
+    <p class="banner" role="status">Déclare ton pseudo en jeu pour rejoindre une équipe : <a href="/moi">déclarer mon pseudo</a>.</p>
+    {% endif %}{% endif %}
     <main>
       {% block content %}{% endblock %}
     </main>
