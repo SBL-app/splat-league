@@ -1,8 +1,10 @@
 //! Planification dans le fil du match (#87, SPEC §7) : « Proposer un créneau » → modale, « Accepter », « Retirer », et
 //! les gestionnaires des événements du site (`slot.proposed`, `slot.accepted`, `match.scheduled_by_staff`).
 //!
-//! Une action faite depuis le bot écrit tout de suite dans le fil ; son événement porte `origin: "bot"` et son
-//! gestionnaire ne fait rien. Venue du site (`origin: "site"`), le gestionnaire écrit le même message.
+//! Une proposition faite depuis le bot est postée tout de suite dans le fil ; son événement porte `origin: "bot"` et son
+//! gestionnaire ne fait rien. Venue du site (`origin: "site"`), le gestionnaire poste le même message.
+//! L'heure fixée (`slot.accepted`, `match.scheduled_by_staff`) est toujours annoncée par le gestionnaire d'événement,
+//! quelle que soit l'origine : l'annonce survit à une panne Discord au moment du clic (rejouée par la file).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use splat_db::bot_events::{BotEventRow, Origin};
 use splat_db::slots::{SlotView, accept_slot, match_slots, propose_slot, set_slot_message, slot_match_id, withdraw_slot};
-use splat_db::week_start::{MatchThread, match_thread};
+use splat_db::week_start::{MatchThread, match_thread, set_schedule_message};
 use splat_db::{Db, Error, MatchStatus, SlotStatus};
 use uuid::Uuid;
 
@@ -25,6 +27,7 @@ use crate::messages::{Button, ButtonStyle, Message, ThreadMessenger, neutralize}
 
 pub const DATE_FIELD: &str = "date";
 pub const TIME_FIELD: &str = "heure";
+pub const ACCEPTED: &str = "Créneau accepté : l'heure du match est fixée, l'annonce arrive dans le fil.";
 pub const INVALID_SLOT: &str = "Date ou heure invalide : date au format JJ/MM, heure au format 21h, 21h30 ou 21:00.";
 
 fn digits(s: &str, max_len: usize) -> Option<i8> {
@@ -124,14 +127,12 @@ pub async fn propose_submit<G: ThreadMessenger>(
     Ok(Reply::Done)
 }
 
-pub async fn accept<G: ThreadMessenger>(db: &Db, gw: &G, user: Uuid, slot: Uuid, now: Timestamp) -> anyhow::Result<Reply> {
-    if let Err(e) = accept_slot(db, slot, user, now, Origin::Bot).await {
-        return refusal(e);
+/// L'annonce « Match fixé » vient du gestionnaire de `slot.accepted` (voir l'en-tête du module).
+pub async fn accept(db: &Db, user: Uuid, slot: Uuid, now: Timestamp) -> anyhow::Result<Reply> {
+    match accept_slot(db, slot, user, now, Origin::Bot).await {
+        Ok(()) => Ok(Reply::Ephemeral(ACCEPTED.into())),
+        Err(e) => refusal(e),
     }
-    if let Some(m) = slot_match_id(db, slot).await? {
-        announce_schedule(db, gw, m).await?;
-    }
-    Ok(Reply::Done)
 }
 
 pub async fn withdraw<G: ThreadMessenger>(db: &Db, gw: &G, user: Uuid, slot: Uuid) -> anyhow::Result<Reply> {
@@ -196,16 +197,26 @@ async fn update_slot_messages<G: ThreadMessenger>(
     Ok(())
 }
 
-/// Heure fixée : « Match fixé au … » épinglé, boutons des créneaux retirés, premier message mis à jour.
-/// L'épinglage et les modifications sont au mieux (journalisés) : seul l'envoi du message fait échouer, sinon un rejeu
-/// le dupliquerait.
+/// Heure fixée : « Match fixé au … » épinglé (l'ancien désépinglé), boutons des créneaux retirés, premier message mis à
+/// jour. Rien si cette heure est déjà annoncée (rejeu) ; une nouvelle heure (staff) est réannoncée. Épinglage et
+/// modifications sont au mieux (journalisés) : seul l'envoi du message fait échouer. Un crash entre l'envoi et
+/// l'enregistrement peut doubler l'annonce (livraison au moins une fois, comme les autres gestionnaires).
 pub async fn announce_schedule<G: ThreadMessenger>(db: &Db, gw: &G, match_id: Uuid) -> anyhow::Result<()> {
     let Some(t) = match_thread(db, match_id).await? else { return Ok(()) };
     let (Some(thread), Some(scheduled)) = (&t.thread_id, t.scheduled_at) else { return Ok(()) };
+    if t.schedule_announced_for.map(|a| a.to_jiff()) == Some(scheduled.to_jiff()) {
+        return Ok(());
+    }
     let text = format!("Match fixé au {}.", at(&zoned(scheduled, &timezone(&t))));
     let id = gw.post_message(thread, &Message::new(text)).await?;
+    set_schedule_message(db, match_id, &id, scheduled).await?;
     if let Err(e) = gw.pin_message(thread, &id).await {
         tracing::warn!("message {id} non épinglé (permission « Épingler des messages » ?) : {e:#}");
+    }
+    if let Some(old) = &t.schedule_message_id
+        && let Err(e) = gw.unpin_message(thread, old).await
+    {
+        tracing::warn!("ancien message {old} non désépinglé : {e:#}");
     }
     update_slot_messages(db, gw, match_id, |s| s.status != SlotStatus::Open).await?;
     if let Err(e) = refresh_first_message(db, gw, match_id).await {
@@ -226,11 +237,8 @@ pub async fn handle_slot_proposed<M: ThreadMessenger>(env: &Env<M>, ev: &BotEven
     post_slot(&env.db, &env.discord, payload_id(ev, "match_id")?, payload_id(ev, "slot_id")?).await
 }
 
-/// `slot.accepted` `{match_id, slot_id, origin}`.
+/// `slot.accepted` `{match_id, slot_id, origin}` : annoncé quelle que soit l'origine.
 pub async fn handle_slot_accepted<M: ThreadMessenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
-    if from_bot(ev) {
-        return Ok(());
-    }
     announce_schedule(&env.db, &env.discord, payload_id(ev, "match_id")?).await
 }
 

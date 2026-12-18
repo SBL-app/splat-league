@@ -114,8 +114,10 @@ Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseaso
 Le premier message du fil porte le bouton **Proposer un créneau** tant que le match est `unscheduled`. Il ouvre une
 modale (date `JJ/MM`, heure `21h`, `21h30` ou `21:00`, lues dans le fuseau de l'organisation, année déduite de la semaine
 du match : `slots::parse_slot`) → `propose_slot`. Le bot poste alors dans le fil « **Équipe** propose le … à … » avec
-**Accepter** (`accept_slot`) et **Retirer** (`withdraw_slot`, auteur seulement). À l'acceptation : « Match fixé au … »
-épinglé, boutons des autres créneaux retirés (« Retiré. »), bouton du premier message retiré. Refus du service
+**Accepter** (`accept_slot`) et **Retirer** (`withdraw_slot`, auteur seulement). À l'acceptation, l'auteur du clic
+reçoit une confirmation éphémère, puis le gestionnaire de `slot.accepted` poste « Match fixé au … », l'épingle
+(l'ancienne annonce est désépinglée), retire les boutons des créneaux (« Retiré. ») et celui du premier message. Un
+créneau proposé sur le site avant la création du fil y est posté par `week-start`, juste après le premier message. Refus du service
 (`NotCaptain`, même équipe, hors semaine…) : réponse éphémère. Code : `crates/bot/src/slots.rs`.
 
 Événements enfilés par `crates/db/src/slots.rs`, dans la transaction :
@@ -123,17 +125,20 @@ du match : `slots::parse_slot`) → `propose_slot`. Le bot poste alors dans le f
 | Événement | Émis par | Effet |
 |---|---|---|
 | `slot.proposed` `{match_id, slot_id, origin}` | `propose_slot` | Message du créneau dans le fil, si `origin = "site"` |
-| `slot.accepted` `{match_id, slot_id, origin}` | `accept_slot` | « Match fixé au … » épinglé, etc., si `origin = "site"` |
+| `slot.accepted` `{match_id, slot_id, origin}` | `accept_slot` | « Match fixé au … » épinglé, etc., **quelle que soit l'origine** |
 | `match.scheduled_by_staff` `{match_id}` | `staff_set_schedule` (site) | Idem |
 
-Une action faite dans le fil y écrit immédiatement ; son événement porte `origin: "bot"` et le gestionnaire ne fait rien
-(jamais deux messages). Rejeu de `slot.proposed` : rien si le créneau a déjà son message (`slot_proposals.discord_message_id`).
-Les identifiants des messages modifiés ensuite sont en base (migration `0013`) : `matches.discord_first_message_id`,
-`slot_proposals.discord_message_id`. Épinglage et modifications sont au mieux (échec journalisé, sans rejeu).
+Une proposition faite dans le fil y est postée immédiatement ; son événement porte `origin: "bot"` et le gestionnaire ne
+fait rien (jamais deux messages). Rejeu de `slot.proposed` : rien si le créneau a déjà son message
+(`slot_proposals.discord_message_id`). L'heure fixée est toujours annoncée par la file, pour survivre à une panne Discord
+au moment du clic ; rejeu : rien si `matches.schedule_announced_for` vaut déjà `scheduled_at` (une nouvelle heure est
+réannoncée). Identifiants en base (migration `0013`) : `matches.discord_first_message_id`,
+`matches.discord_schedule_message_id`, `slot_proposals.discord_message_id`. Épinglage et modifications sont au mieux
+(échec journalisé, sans rejeu).
 
 Limites connues : un créneau retiré sur le site garde ses boutons dans le fil (le clic répond « Créneau plus ouvert ») ;
-une nouvelle heure fixée par le staff s'épingle sans désépingler l'ancienne ; un fil créé avant cette version n'a pas de
-premier message connu, donc pas de bouton.
+un fil créé avant cette version n'a pas de premier message connu, donc pas de bouton ; un crash entre l'envoi d'une
+annonce et son enregistrement peut la doubler (au moins une fois, comme les autres gestionnaires).
 
 Permission Discord ajoutée : **Épingler des messages** (`PIN_MESSAGES`, `1 << 51` ; avant 2026, « Gérer les messages »
 suffisait). Modifier ses propres messages et répondre aux interactions n'en demandent aucune.
@@ -146,15 +151,18 @@ seule source de la rangée de boutons (5 au plus). Après tout changement d'éta
 `match_thread::refresh_first_message(db, gw, match_id)` : il réécrit les boutons d'après l'état courant sans toucher au
 texte (`edit_message` avec un contenu vide).
 
-**Ajouter un `custom_id`** (`crates/bot/src/interactions.rs`) : une variante de `Action` (un uuid), sa clé dans
-`key_and_id` et `parse` (format `v1:<domaine>:<action>:<uuid>`, 100 caractères au plus ; changer de format = passer à
-`v2`), sa branche dans `handle`. Une action qui ouvre une modale se déclare dans `opens_modal` (la modale doit être la
+**Ajouter un `custom_id`** (`crates/bot/src/interactions.rs`) : une variante de `Action`, sa clé dans `key_and_id` et
+`parse` (format `v1:<domaine>:<action>:<uuid>[:<suite>]`, 100 caractères au plus ; changer de format = passer à `v2`),
+sa branche dans `handle`. La suite facultative porte un petit état (ex. `v1:score:game:<match>:ABAB` pour les manches
+déjà saisies) : la variante la garde (`Score(Uuid, String)`), `parse` la reçoit (`rest`), `key_and_id` la rend. Une action qui ouvre une modale se déclare dans `opens_modal` (la modale doit être la
 première réponse ; les autres reçoivent d'abord un accusé de réception, Discord laissant 3 s). Un `custom_id` inconnu
 répond « Ce bouton n'est plus valable. ».
 
 **Écrire le gestionnaire** : `async fn(db, gw, user, …) -> anyhow::Result<Reply>` dans le module du domaine
 (`slots.rs` pour modèle), testable avec un faux `ThreadMessenger` (`crates/bot/tests/slots.rs`). `Reply::Modal`,
-`Reply::Ephemeral(texte)` (refus : `interactions::sentence(&erreur)`), `Reply::Done` (effet visible dans le fil).
+`Reply::Ephemeral(texte)` (refus : `interactions::sentence(&erreur)`), `Reply::EphemeralMessage(message)` (éphémère
+avec boutons, ex. une saisie en plusieurs clics), `Reply::Update(message)` (remplace le message cliqué, éphémère
+compris), `Reply::Done` (effet visible dans le fil).
 Une panne (`Err`) répond « Une erreur est survenue. » et est journalisée.
 
 **Messages du fil** : trait `messages::ThreadMessenger` (`post_message` renvoie l'identifiant, `edit_message`,
@@ -162,4 +170,6 @@ Une panne (`Err`) répond « Une erreur est survenue. » et est journalisée.
 
 **Événement venu du site** : enfiler dans la transaction du service avec `origin: Origin::as_str()` (`bot_events::Origin`),
 ajouter le `kind` à `bot_events::KINDS`, et le gestionnaire au registre (`register` du module, appelé par
-`event_registry` dans `lib.rs`) ; il ne fait rien si `origin = "bot"`.
+`event_registry` dans `lib.rs`). Soit le bot écrit tout de suite et le gestionnaire ne fait rien si `origin = "bot"`
+(proposition), soit le gestionnaire écrit toujours, avec une garde d'idempotence en base (heure fixée) : préférable
+quand l'oubli du message coûte cher.

@@ -6,7 +6,7 @@ use splat_bot::announcements::Env;
 use splat_bot::events::{Registry, process_batch};
 use splat_bot::interactions::{Action, Input, Reply, handle};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
-use splat_bot::slots::{DATE_FIELD, INVALID_SLOT, TIME_FIELD};
+use splat_bot::slots::{ACCEPTED, DATE_FIELD, INVALID_SLOT, TIME_FIELD};
 use splat_db::bot_events::Origin;
 use splat_db::slots::{accept_slot, propose_slot};
 use sqlx::PgPool;
@@ -27,6 +27,7 @@ struct Log {
     posts: Vec<Sent>,
     edits: Vec<Sent>,
     pins: Vec<String>,
+    unpins: Vec<String>,
 }
 
 /// Messages numérotés 1000, 1001…
@@ -66,6 +67,10 @@ impl ThreadMessenger for Fake {
         self.0.lock().unwrap().pins.push(message_id.into());
         Ok(())
     }
+    async fn unpin_message(&self, _: &str, message_id: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().unpins.push(message_id.into());
+        Ok(())
+    }
 }
 
 impl Fake {
@@ -74,6 +79,10 @@ impl Fake {
     }
     fn edits(&self) -> Vec<Sent> {
         std::mem::take(&mut self.0.lock().unwrap().edits)
+    }
+    fn pins(&self) -> (Vec<String>, Vec<String>) {
+        let log = self.0.lock().unwrap();
+        (log.pins.clone(), log.unpins.clone())
     }
 }
 
@@ -217,12 +226,16 @@ async fn proposition_puis_acceptation_par_l_adversaire(db: PgPool) {
 
     // La même équipe ne peut pas accepter son propre créneau.
     assert_eq!(ephemeral(w.click("11", Action::AcceptSlot(slots[0].0)).await), "Pas capitaine de l'équipe adverse.");
-    assert_eq!(w.click("21", Action::AcceptSlot(slots[0].0)).await, Reply::Done);
+    assert_eq!(ephemeral(w.click("21", Action::AcceptSlot(slots[0].0)).await), ACCEPTED);
+    // L'annonce vient du gestionnaire de `slot.accepted`, quelle que soit l'origine ; les propositions faites depuis
+    // le bot ne sont pas reproduites.
+    assert_eq!(w.gw.posts().len(), 2);
+    assert_eq!(w.process_events().await, 3);
 
     let posts = w.gw.posts();
     assert_eq!(posts.len(), 3);
     assert_eq!(posts[2].content, "Match fixé au mercredi 6 janvier à 21h00.");
-    assert_eq!(w.gw.0.lock().unwrap().pins, ["1002"]);
+    assert_eq!(w.gw.pins(), (vec!["1002".to_string()], vec![]));
     let edits = w.gw.edits();
     let edited = |id: &str| edits.iter().find(|e| e.id == id).unwrap().clone();
     assert!(edited("1000").content.ends_with("Accepté.") && edited("1000").buttons.is_empty());
@@ -230,10 +243,12 @@ async fn proposition_puis_acceptation_par_l_adversaire(db: PgPool) {
     // Premier message : contenu inchangé (vide), plus de bouton « Proposer un créneau ».
     assert_eq!(edited(FIRST), Sent { channel: THREAD.into(), id: FIRST.into(), content: String::new(), buttons: vec![] });
 
-    // Actions faites depuis le bot : leurs événements ne reproduisent rien dans le fil.
+    // Rejeu de toute la file (crash avant `processed_at`) : rien de plus dans le fil.
+    sqlx::query("update bot_events set processed_at = null").execute(&w.db).await.unwrap();
     assert_eq!(w.process_events().await, 3);
     assert_eq!(w.gw.posts().len(), 3);
     assert!(w.gw.edits().is_empty());
+    assert_eq!(w.gw.pins().0.len(), 1);
 
     assert_eq!(ephemeral(w.click("11", Action::ProposeSlot(w.m)).await), "Ce match n'est pas planifiable dans cet état.");
 }
@@ -286,10 +301,16 @@ async fn actions_du_site_publiees_dans_le_fil(db: PgPool) {
     let posts = w.gw.posts();
     assert_eq!(posts.len(), 2);
     assert_eq!(posts[1].content, "Match fixé au mercredi 6 janvier à 21h00.");
-    assert_eq!(w.gw.0.lock().unwrap().pins, ["1001"]);
+    assert_eq!(w.gw.pins(), (vec!["1001".to_string()], vec![]));
     let edits = w.gw.edits();
     assert!(edits.iter().any(|e| e.id == "1000" && e.buttons.is_empty()));
     assert!(edits.iter().any(|e| e.id == FIRST && e.buttons.is_empty()));
+
+    // Rejeu de `slot.accepted` : l'heure est déjà annoncée.
+    sqlx::query("update bot_events set processed_at = null where kind = 'slot.accepted'").execute(&w.db).await.unwrap();
+    assert_eq!(w.process_events().await, 1);
+    assert_eq!(w.gw.posts().len(), 2);
+    assert_eq!(w.gw.pins().0.len(), 1);
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -301,4 +322,15 @@ async fn heure_fixee_par_le_staff(db: PgPool) {
     let posts = w.gw.posts();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].content, "Match fixé au lundi 15 février à 19h00.");
+
+    // Rejeu : rien. Nouvelle heure : réannoncée, l'ancienne annonce désépinglée.
+    sqlx::query("update bot_events set processed_at = null").execute(&w.db).await.unwrap();
+    assert_eq!(w.process_events().await, 1);
+    assert_eq!(w.gw.posts().len(), 1);
+    splat_db::slots::staff_set_schedule(&w.db, w.m, "2027-02-16T18:00:00Z".parse().unwrap(), staff).await.unwrap();
+    assert_eq!(w.process_events().await, 1);
+    let posts = w.gw.posts();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[1].content, "Match fixé au mardi 16 février à 19h00.");
+    assert_eq!(w.gw.pins(), (vec!["1000".to_string(), "1001".to_string()], vec!["1000".to_string()]));
 }

@@ -13,7 +13,7 @@ use splat_db::week_start::{
     WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_first_message,
     set_match_thread, week_matches, weeks_to_announce,
 };
-use splat_db::{Db, Ts, WeekKind};
+use splat_db::{Db, SlotStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use super::JobCtx;
@@ -115,6 +115,7 @@ async fn announce_week<G: ThreadGateway>(
                 };
                 let id = gw.post_message(&t, &first).await?;
                 set_first_message(db, m.match_id, &id).await?;
+                post_open_slots(db, gw, m.match_id).await;
                 t
             }
         };
@@ -136,6 +137,21 @@ async fn announce_week<G: ThreadGateway>(
         }
     }
     Ok(true)
+}
+
+/// Créneaux proposés sur le site avant la création du fil : postés à la suite du premier message.
+/// Un échec est journalisé (le fil existe déjà, la semaine ne doit pas être rejouée pour si peu).
+async fn post_open_slots<G: ThreadGateway>(db: &Db, gw: &G, match_id: Uuid) {
+    let slots = match splat_db::slots::match_slots(db, match_id).await {
+        Ok(slots) => slots,
+        Err(e) => return tracing::warn!("créneaux du match {match_id} illisibles : {e:#}"),
+    };
+    // `match_slots` va du plus récent au plus ancien : on poste dans l'ordre des propositions.
+    for s in slots.iter().rev().filter(|s| s.status == SlotStatus::Open && s.discord_message_id.is_none()) {
+        if let Err(e) = crate::slots::post_slot(db, gw, match_id, s.id).await {
+            tracing::warn!("créneau {} non posté dans le fil : {e:#}", s.id);
+        }
+    }
 }
 
 /// Ajoute au fil les membres attendus. Un membre refusé (absent du serveur) est journalisé et ignoré.

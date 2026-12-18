@@ -45,6 +45,9 @@ impl ThreadMessenger for Fake {
     async fn pin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
         Ok(())
     }
+    async fn unpin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 impl ThreadGateway for Fake {
@@ -277,4 +280,40 @@ async fn match_ajoute_apres_l_annonce_recoit_son_fil(db: PgPool) {
         sqlx::query_scalar("select discord_thread_id from matches where id = $1").bind(late).fetch_one(&w.db).await.unwrap();
     assert_eq!(thread.as_deref(), Some("901"));
     assert_eq!(announce(&w, &fake, "2027-01-06T08:01:00Z").await, 0, "plus rien à faire");
+}
+
+/// Créneau proposé sur le site avant la création du fil (son événement n'a trouvé aucun fil) : posté après le premier
+/// message, avec ses boutons.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn creneau_propose_avant_le_fil_poste_a_sa_creation(db: PgPool) {
+    let w = world(db).await;
+    let captain: Uuid =
+        sqlx::query_scalar("update roster_entries set is_captain = true where user_id = (select id from users where discord_id = '11') returning user_id")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    let slot = splat_db::slots::propose_slot(
+        &w.db,
+        w.m,
+        captain,
+        at("2027-01-06T20:00:00Z"),
+        at("2027-01-02T10:00:00Z"),
+        splat_db::bot_events::Origin::Site,
+    )
+    .await
+    .unwrap();
+    let fake = Fake::default();
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 1);
+    {
+        let log = fake.log.lock().unwrap();
+        assert_eq!(log.posts[1], ("900".into(), "**Les Pieuvres** propose le mercredi 6 janvier à 21h00.".into()));
+        assert_eq!(log.buttons[1], [format!("v1:slot:accept:{slot}"), format!("v1:slot:withdraw:{slot}")]);
+        assert_eq!(log.posts[2].0, "800", "annonce après les messages du fil");
+    }
+    let id: Option<String> = sqlx::query_scalar("select discord_message_id from slot_proposals where id = $1")
+        .bind(slot)
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(id.as_deref(), Some("501"));
 }

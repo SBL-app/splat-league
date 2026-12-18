@@ -144,6 +144,9 @@ pub struct MatchThread {
     pub thread_id: Option<String>,
     pub first_message_id: Option<String>,
     pub scheduled_at: Option<Ts>,
+    /// Dernier message « Match fixé » et l'heure qu'il annonce.
+    pub schedule_message_id: Option<String>,
+    pub schedule_announced_for: Option<Ts>,
     pub week_starts_at: Ts,
     pub week_ends_at: Ts,
     /// Fuseau IANA de l'organisation.
@@ -155,6 +158,8 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
         MatchThread,
         r#"select m.id as match_id, m.team_a_id, m.team_b_id, m.status as "status: _", m.discord_thread_id as thread_id,
                   m.discord_first_message_id as first_message_id, m.scheduled_at as "scheduled_at: Ts",
+                  m.discord_schedule_message_id as schedule_message_id,
+                  m.schedule_announced_for as "schedule_announced_for: Ts",
                   w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts", o.timezone
            from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id
            where m.id = $1"#,
@@ -162,4 +167,17 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
     )
     .fetch_optional(db)
     .await?)
+}
+
+/// Enregistre le message « Match fixé » et l'heure annoncée.
+pub async fn set_schedule_message(db: &Db, match_id: Uuid, message_id: &str, announced_for: Ts) -> Result<()> {
+    sqlx::query!(
+        "update matches set discord_schedule_message_id = $2, schedule_announced_for = $3 where id = $1",
+        match_id,
+        message_id,
+        announced_for as _
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id as match_id, m.team_a_id, m.team_b_id, m.status as \"status: _\", m.discord_thread_id as thread_id,\n                  m.discord_first_message_id as first_message_id, m.scheduled_at as \"scheduled_at: Ts\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\", o.timezone\n           from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id\n           where m.id = $1",
+  "query": "select m.id as match_id, m.team_a_id, m.team_b_id, m.status as \"status: _\", m.discord_thread_id as thread_id,\n                  m.discord_first_message_id as first_message_id, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_schedule_message_id as schedule_message_id,\n                  m.schedule_announced_for as \"schedule_announced_for: Ts\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\", o.timezone\n           from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id\n           where m.id = $1",
   "describe": {
     "columns": [
       {
@@ -99,6 +99,28 @@
       },
       {
         "ordinal": 7,
+        "name": "schedule_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_schedule_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "schedule_announced_for: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "schedule_announced_for"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "week_starts_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
@@ -109,7 +131,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "week_ends_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,7 +142,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "timezone",
         "type_info": "Text",
         "origin": {
@@ -144,10 +166,12 @@
       true,
       true,
       true,
+      true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "9cbe2cf5d0ff25792cfb0864b801945c017b3bd5bf113bb1defe0aba03f8ebc7"
+  "hash": "3138f8e8e34d7484e4cbcf58221681a7d17e6de7e2b56d14c20310628e003485"
 }

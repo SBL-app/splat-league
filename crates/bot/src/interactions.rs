@@ -1,6 +1,7 @@
 //! Boutons et modales (composants Discord) : routage par `custom_id`, gestionnaires testables hors Discord.
 //!
-//! `custom_id` = `v1:<domaine>:<action>:<uuid>` (100 caractères au plus, limite Discord). Le préfixe de version change
+//! `custom_id` = `v1:<domaine>:<action>:<uuid>[:<suite>]` (100 caractères au plus, limite Discord) ; `<suite>`, facultative,
+//! porte un petit état (ex. manches déjà saisies). Le préfixe de version change
 //! si le format change : un bouton d'un ancien message reçoit alors « bouton obsolète » au lieu d'une action au hasard.
 
 use std::collections::HashMap;
@@ -10,14 +11,14 @@ use poise::serenity_prelude as serenity;
 use splat_db::Db;
 use uuid::Uuid;
 
-use crate::messages::{SerenityMessenger, ThreadMessenger};
+use crate::messages::{Message, SerenityMessenger, ThreadMessenger, action_rows};
 use crate::{FAILURE, slots};
 
 pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
 
 /// Une action par `custom_id` : ajouter une variante ici, sa clé dans `key_and_id` et `parse`, sa branche dans
-/// [`handle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// [`handle`]. Une variante qui porte une suite la reçoit de `parse` (`rest`) et la rend dans `key_and_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Bouton « Proposer un créneau » du premier message (uuid du match) : ouvre la modale.
     ProposeSlot(Uuid),
@@ -28,34 +29,38 @@ pub enum Action {
 }
 
 impl Action {
-    fn key_and_id(self) -> (&'static str, Uuid) {
+    /// Clé `<domaine>:<action>`, uuid et suite éventuelle.
+    fn key_and_id(&self) -> (&'static str, Uuid, Option<&str>) {
         match self {
-            Action::ProposeSlot(id) => ("slot:propose", id),
-            Action::SlotModal(id) => ("slot:modal", id),
-            Action::AcceptSlot(id) => ("slot:accept", id),
-            Action::WithdrawSlot(id) => ("slot:withdraw", id),
+            Action::ProposeSlot(id) => ("slot:propose", *id, None),
+            Action::SlotModal(id) => ("slot:modal", *id, None),
+            Action::AcceptSlot(id) => ("slot:accept", *id, None),
+            Action::WithdrawSlot(id) => ("slot:withdraw", *id, None),
         }
     }
 
-    pub fn custom_id(self) -> String {
-        let (key, id) = self.key_and_id();
-        format!("v1:{key}:{id}")
+    pub fn custom_id(&self) -> String {
+        match self.key_and_id() {
+            (key, id, None) => format!("v1:{key}:{id}"),
+            (key, id, Some(rest)) => format!("v1:{key}:{id}:{rest}"),
+        }
     }
 
     pub fn parse(custom_id: &str) -> Option<Action> {
-        let (key, id) = custom_id.strip_prefix("v1:")?.rsplit_once(':')?;
-        let id = id.parse().ok()?;
-        Some(match key {
-            "slot:propose" => Action::ProposeSlot(id),
-            "slot:modal" => Action::SlotModal(id),
-            "slot:accept" => Action::AcceptSlot(id),
-            "slot:withdraw" => Action::WithdrawSlot(id),
+        let mut parts = custom_id.strip_prefix("v1:")?.splitn(4, ':');
+        let (domain, action, id) = (parts.next()?, parts.next()?, parts.next()?.parse().ok()?);
+        let rest = parts.next();
+        Some(match (domain, action, rest) {
+            ("slot", "propose", None) => Action::ProposeSlot(id),
+            ("slot", "modal", None) => Action::SlotModal(id),
+            ("slot", "accept", None) => Action::AcceptSlot(id),
+            ("slot", "withdraw", None) => Action::WithdrawSlot(id),
             _ => return None,
         })
     }
 
     /// Une modale doit être la première réponse : pas d'accusé de réception avant le gestionnaire.
-    fn opens_modal(self) -> bool {
+    fn opens_modal(&self) -> bool {
         matches!(self, Action::ProposeSlot(_))
     }
 }
@@ -76,6 +81,10 @@ pub enum Reply {
     Modal(Modal),
     /// Réponse visible du seul auteur (erreur, refus).
     Ephemeral(String),
+    /// Message visible du seul auteur, avec boutons (étape d'une saisie en plusieurs clics).
+    EphemeralMessage(Message),
+    /// Remplace le message dont le bouton a été cliqué (contenu non vide et boutons).
+    Update(Message),
     /// Rien à dire : l'effet est visible dans le fil.
     Done,
 }
@@ -100,7 +109,7 @@ pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyho
     match input.action {
         Action::ProposeSlot(m) => slots::propose_button(db, user, m).await,
         Action::SlotModal(m) => slots::propose_submit(db, gw, user, m, &input.fields, input.now).await,
-        Action::AcceptSlot(s) => slots::accept(db, gw, user, s, input.now).await,
+        Action::AcceptSlot(s) => slots::accept(db, user, s, input.now).await,
         Action::WithdrawSlot(s) => slots::withdraw(db, gw, user, s).await,
     }
 }
@@ -128,6 +137,13 @@ impl Source<'_> {
         match self {
             Source::Component(c) => c.create_followup(http, f).await.map(drop),
             Source::Modal(m) => m.create_followup(http, f).await.map(drop),
+        }
+    }
+    /// Après l'accusé de réception d'un bouton : modifie le message cliqué.
+    async fn edit_response(&self, http: &serenity::Http, e: serenity::EditInteractionResponse) -> serenity::Result<()> {
+        match self {
+            Source::Component(c) => c.edit_response(http, e).await.map(drop),
+            Source::Modal(m) => m.edit_response(http, e).await.map(drop),
         }
     }
 }
@@ -190,6 +206,28 @@ pub async fn on_interaction(ctx: &serenity::Context, db: &Db, interaction: &sere
             source.followup(http, serenity::CreateInteractionResponseFollowup::new().content(text).ephemeral(true)).await?;
         }
         Reply::Ephemeral(text) => source.respond(http, ephemeral(&text)).await?,
+        Reply::EphemeralMessage(msg) if deferred => {
+            let f = serenity::CreateInteractionResponseFollowup::new()
+                .content(msg.content)
+                .components(action_rows(&msg.buttons))
+                .ephemeral(true);
+            source.followup(http, f).await?;
+        }
+        Reply::EphemeralMessage(msg) => {
+            let m = serenity::CreateInteractionResponseMessage::new()
+                .content(msg.content)
+                .components(action_rows(&msg.buttons))
+                .ephemeral(true);
+            source.respond(http, serenity::CreateInteractionResponse::Message(m)).await?;
+        }
+        Reply::Update(msg) if deferred => {
+            let e = serenity::EditInteractionResponse::new().content(msg.content).components(action_rows(&msg.buttons));
+            source.edit_response(http, e).await?;
+        }
+        Reply::Update(msg) => {
+            let m = serenity::CreateInteractionResponseMessage::new().content(msg.content).components(action_rows(&msg.buttons));
+            source.respond(http, serenity::CreateInteractionResponse::UpdateMessage(m)).await?;
+        }
         Reply::Done if deferred => {}
         Reply::Done => source.respond(http, serenity::CreateInteractionResponse::Acknowledge).await?,
     }
@@ -208,6 +246,8 @@ mod tests {
             assert!(s.len() <= 100, "{s}");
             assert_eq!(Action::parse(&s), Some(a));
         }
+        // Suite inattendue pour une action qui n'en porte pas : refusée.
+        assert_eq!(Action::parse(&format!("v1:slot:accept:{id}:ABAB")), None);
         assert_eq!(Action::AcceptSlot(id).custom_id(), format!("v1:slot:accept:{id}"));
         assert_eq!(Action::parse(&format!("v2:slot:accept:{id}")), None);
         assert_eq!(Action::parse(&format!("v1:slot:inconnu:{id}")), None);

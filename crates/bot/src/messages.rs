@@ -53,6 +53,7 @@ pub trait ThreadMessenger: Messenger {
     /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide.
     fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn pin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
+    fn unpin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 /// Nom d'utilisateur (équipe, joueur, motif) inoffensif dans un message : plus de mention, de lien ni de mise en forme.
@@ -149,6 +150,10 @@ impl ThreadMessenger for SerenityMessenger {
     }
     async fn pin_message(&self, channel_id: &str, message_id: &str) -> anyhow::Result<()> {
         serenity::ChannelId::new(channel_id.parse()?).pin(&self.0, serenity::MessageId::new(message_id.parse()?)).await?;
+        Ok(())
+    }
+    async fn unpin_message(&self, channel_id: &str, message_id: &str) -> anyhow::Result<()> {
+        serenity::ChannelId::new(channel_id.parse()?).unpin(&self.0, serenity::MessageId::new(message_id.parse()?)).await?;
         Ok(())
     }
 }
