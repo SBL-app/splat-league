@@ -12,6 +12,8 @@ else
 fi
 
 pattern='drop[[:space:]]+table|drop[[:space:]]+column|rename[[:space:]]+column|rename[[:space:]]+to|alter[[:space:]]+column[^;]*[[:space:]]type[[:space:]]|set[[:space:]]+not[[:space:]]+null'
+# Capture d'abord : un échec de git diff (réf. absente) doit faire échouer le script (set -e).
+files=$(git diff --name-only --diff-filter=A "$base" -- 'crates/db/migrations/*.sql')
 status=0
 while IFS= read -r file; do
   [ -n "$file" ] || continue
@@ -23,6 +25,6 @@ while IFS= read -r file; do
     echo "$file : « $hit » — expand/contract, voir docs/production/migrations.md" >&2
     status=1
   fi
-done < <(git diff --name-only --diff-filter=A "$base" -- 'crates/db/migrations/*.sql')
+done <<<"$files"
 
 exit $status
