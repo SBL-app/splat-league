@@ -7,7 +7,7 @@ use splat_core::{Game, Side};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::teams::captain_side;
+use crate::teams::{captain_side, is_captain};
 use crate::week_config::{WeekConfig, week_config};
 use crate::{Db, DisputeStatus, Error, MapMode, Match, MatchStatus, Result, Ts, match_scores::games_of, ts};
 
@@ -18,13 +18,14 @@ struct Head {
     team_b_id: Uuid,
     status: MatchStatus,
     reported_by: Option<Uuid>,
+    validation_deadline: Option<Ts>,
 }
 
 /// Verrouille la ligne du match pour la durée de la transaction.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     sqlx::query_as!(
         Head,
-        r#"select organization_id, week_id, team_a_id, team_b_id, status as "status: _", reported_by
+        r#"select organization_id, week_id, team_a_id, team_b_id, status as "status: _", reported_by, validation_deadline as "validation_deadline: _"
            from matches where id = $1 for update"#,
         match_id
     )
@@ -97,43 +98,59 @@ async fn replace_games(conn: &mut PgConnection, match_id: Uuid, org: Uuid, games
     Ok(())
 }
 
-/// Verrouille le match, exige `awaiting_validation` et un capitaine du côté opposé à `reported_by`.
+/// Équipe de l'auteur du score, même s'il a quitté l'équipe ou perdu le rôle de capitaine depuis.
+async fn reporter_team(conn: &mut PgConnection, reporter: Uuid, m: &Head) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select season_team_id from roster_entries where user_id = $1 and season_team_id in ($2, $3)
+         order by joined_at desc limit 1",
+        reporter,
+        m.team_a_id,
+        m.team_b_id
+    )
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// Verrouille le match, exige `awaiting_validation`, une échéance non passée et un capitaine
+/// de l'équipe opposée à celle de l'auteur du score.
 async fn lock_for_opponent(
     db: &Db,
     match_id: Uuid,
     by_user_id: Uuid,
+    now: Timestamp,
 ) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Head)> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if m.status != MatchStatus::AwaitingValidation {
         return Err(Error::InvalidTransition("le match n'attend pas de validation".into()));
     }
-    let reporter = m.reported_by.ok_or_else(|| Error::InvalidTransition("score sans auteur".into()))?;
-    let reporter_side = captain_side(db, reporter, m.team_a_id, m.team_b_id).await?;
-    let side = captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?;
-    // L'auteur peut avoir quitté le rôle de capitaine : tout capitaine qui n'est pas du côté de l'auteur valide.
-    match (side, reporter_side) {
-        (Some(s), Some(r)) if s == r => Err(Error::NotOpponentCaptain),
-        (Some(_), _) => Ok((tx, m)),
-        (None, _) => Err(Error::NotOpponentCaptain),
+    if m.validation_deadline.is_some_and(|d| d.to_jiff() <= now) {
+        return Err(Error::InvalidTransition("l'échéance de validation est passée".into()));
     }
+    let reporter = m.reported_by.ok_or_else(|| Error::InvalidTransition("score sans auteur".into()))?;
+    let reporter_team = reporter_team(&mut tx, reporter, &m).await?;
+    let opponent_team = if reporter_team == Some(m.team_a_id) { m.team_b_id } else { m.team_a_id };
+    if reporter_team.is_none() || !is_captain(&mut tx, by_user_id, opponent_team).await? {
+        return Err(Error::NotOpponentCaptain);
+    }
+    Ok((tx, m))
 }
 
 /// Le capitaine adverse confirme le score.
-pub async fn confirm_score(db: &Db, match_id: Uuid, by_user_id: Uuid) -> Result<()> {
-    let (mut tx, _) = lock_for_opponent(db, match_id, by_user_id).await?;
+pub async fn confirm_score(db: &Db, match_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
+    let (mut tx, _) = lock_for_opponent(db, match_id, by_user_id, now).await?;
     sqlx::query!("update matches set status = 'validated' where id = $1", match_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Le capitaine adverse conteste : litige ouvert, décision au staff.
-pub async fn contest_score(db: &Db, match_id: Uuid, by_user_id: Uuid, reason: &str) -> Result<()> {
+pub async fn contest_score(db: &Db, match_id: Uuid, by_user_id: Uuid, reason: &str, now: Timestamp) -> Result<()> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(Error::EmptyReason);
     }
-    let (mut tx, m) = lock_for_opponent(db, match_id, by_user_id).await?;
+    let (mut tx, m) = lock_for_opponent(db, match_id, by_user_id, now).await?;
     sqlx::query!("update matches set status = 'disputed' where id = $1", match_id).execute(&mut *tx).await?;
     sqlx::query!(
         "insert into disputes (organization_id, match_id, opened_by, reason) values ($1, $2, $3, $4)",
