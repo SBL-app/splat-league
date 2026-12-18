@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+{% let sid = overview.season.id %}
+<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › {{ overview.season.name }}</nav>
+<h1>{{ overview.season.name }}</h1>
+<p>Ligue {{ overview.league.name }} — statut : <strong>{{ overview.season.status.label() }}</strong> — premier lundi
+  {{ overview.season.first_monday.to_jiff() }} — {{ overview.season.catchup_weeks }} semaine(s) de rattrapage —
+  {{ overview.unplaced_team_count }} équipe(s) non placée(s).</p>
+<p><a href="/admin/saisons/{{ sid }}/placement">Placement des équipes</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a></p>
+
+{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+
+{% if !transitions.is_empty() %}
+<form method="post" action="/admin/saisons/{{ sid }}/statut">
+  {% for (value, label) in transitions %}<button type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
+</form>
+{% endif %}
+
+<h2>Divisions</h2>
+{% if divisions.is_empty() %}<p>Aucune division.</p>{% endif %}
+{% for d in divisions %}
+{% let div = d.o.division.id %}
+<section aria-labelledby="div-{{ div }}">
+  <h3 id="div-{{ div }}">{{ d.o.division.rank }}. {{ d.o.division.name }}</h3>
+  {% if let Some(e) = d.error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+  <p>{{ d.o.team_count }} équipe(s) — {% if d.o.has_schedule %}calendrier généré{% else %}sans calendrier{% endif %}</p>
+
+  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/modifier">
+    <label>Nom <input name="name" value="{{ d.o.division.name }}" required></label>
+    <label>Rang <input name="rank" type="number" min="1" value="{{ d.o.division.rank }}" required></label>
+    <button type="submit">Modifier</button>
+  </form>
+
+  {% if d.o.has_schedule %}
+  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/effacer">
+    <label><input type="checkbox" name="confirm" value="1" required> Je confirme l'effacement du calendrier</label>
+    <button type="submit" class="danger">Effacer le calendrier</button>
+  </form>
+  {% else %}
+  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/generer">
+    <button type="submit">Générer le calendrier</button>
+  </form>
+  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/supprimer">
+    <button type="submit" class="danger">Supprimer la division</button>
+  </form>
+  {% endif %}
+
+  <h4>Référents</h4>
+  {% if d.staff.is_empty() %}<p>Aucun référent.</p>{% endif %}
+  <ul>
+    {% for u in d.staff %}
+    <li>{{ u.discord_username }}
+      <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents" style="display:inline">
+        <input type="hidden" name="op" value="retirer"><input type="hidden" name="user_id" value="{{ u.user_id }}">
+        <button type="submit">Retirer</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  <form method="get" action="/admin/saisons/{{ sid }}#div-{{ div }}" role="search">
+    <input type="hidden" name="division" value="{{ div }}">
+    <label>Rechercher un utilisateur <input name="q" value="{{ d.query }}"></label>
+    <button type="submit">Rechercher</button>
+  </form>
+  {% if !d.results.is_empty() %}
+  <ul>
+    {% for u in d.results %}
+    <li>{{ u.discord_username }}
+      <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents" style="display:inline">
+        <input type="hidden" name="op" value="ajouter"><input type="hidden" name="user_id" value="{{ u.user_id }}">
+        <button type="submit">Ajouter</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endfor %}
+
+<h3>Nouvelle division</h3>
+<form method="post" action="/admin/saisons/{{ sid }}/divisions" class="stack">
+  <label>Nom <input name="name" required></label>
+  <label>Rang <input name="rank" type="number" min="1" value="{{ divisions.len() + 1 }}" required></label>
+  <button type="submit">Créer la division</button>
+</form>
+{% endblock %}

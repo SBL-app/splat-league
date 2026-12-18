@@ -7,9 +7,12 @@ pub struct NavItem {
     pub staff_only: bool,
 }
 
-/// Les pages publiques (saisons, équipes, joueurs) s'ajoutent ici quand elles existent : jamais de lien vers une 404.
-pub const NAV_ITEMS: &[NavItem] =
-    &[NavItem { label: "Accueil", to: "/", staff_only: false }, NavItem { label: "Admin", to: "/admin", staff_only: true }];
+/// Les pages publiques (équipes, joueurs) s'ajoutent ici quand elles existent : jamais de lien vers une 404.
+pub const NAV_ITEMS: &[NavItem] = &[
+    NavItem { label: "Accueil", to: "/", staff_only: false },
+    NavItem { label: "Saisons", to: "/saisons", staff_only: false },
+    NavItem { label: "Admin", to: "/admin", staff_only: true },
+];
 
 /// `to` est la page courante : `/` seulement pour l'accueil exact, sinon le chemin ou l'un de ses sous-chemins.
 pub fn is_active(to: &str, current: &str) -> bool {

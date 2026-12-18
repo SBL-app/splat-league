@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'awaiting_validation', reported_by = $2, validation_deadline = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8f0d3c7acbff343eb4a1080658d75e3197cd90fb0bf159ee691d7c649ae9155"
+}

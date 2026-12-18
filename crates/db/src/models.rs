@@ -136,6 +136,9 @@ pub struct Match {
     pub forfeit_loser: Option<String>,
     pub playoff_round: Option<i32>,
     pub playoff_position: Option<i32>,
+    /// Score repris de l'ancienne plateforme, sans manches (#46). Jamais écrit par l'application.
+    pub historical_score_a: Option<i32>,
+    pub historical_score_b: Option<i32>,
 }
 
 impl Match {

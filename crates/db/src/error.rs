@@ -79,13 +79,61 @@ pub enum Error {
     LastCaptain,
     #[error("pas capitaine de l'équipe")]
     NotCaptain,
+    #[error("invitation invalide ou expirée")]
+    InvalidInvite,
+    #[error("en saison, les mouvements de roster passent par une demande validée par le staff")]
+    UseRosterMove,
+    #[error("règle de roster : {0}")]
+    RosterRule(#[from] splat_core::roster::MoveError),
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
+
+    #[error("report introuvable")]
+    PostponementNotFound,
+    #[error("ce report n'est pas dans l'état attendu")]
+    PostponementWrongState,
+    #[error("seul un match non planifié ou planifié peut être reporté")]
+    MatchNotPostponable,
+    #[error("le match est déjà en semaine de rattrapage")]
+    AlreadyInCatchup,
+    #[error("quota de reports atteint ou report déjà en attente")]
+    PostponeQuota,
+    #[error("mouvements de joueurs possibles uniquement à partir de la semaine 1 de la saison")]
+    NotInSeason,
+    #[error("le joueur a déjà un mouvement en attente pour cette saison")]
+    MovePending,
+    #[error("mouvement introuvable")]
+    MoveNotFound,
+    #[error("seul le joueur concerné peut répondre à ce mouvement")]
+    NotMovePlayer,
+    #[error("ce match n'est pas planifiable dans cet état")]
+    MatchNotSchedulable,
+    #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
+    SlotOutOfWeek,
+    #[error("créneau introuvable")]
+    SlotNotFound,
+    #[error("créneau plus ouvert ou dépassé")]
+    SlotNotOpen,
+    #[error("seul l'auteur peut retirer ce créneau")]
+    NotSlotAuthor,
 
     #[error("configuration de semaine invalide : {0}")]
     InvalidWeekConfig(String),
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]
     WeekLocked,
+
+    #[error("le match n'accepte plus de saisie de score")]
+    MatchNotPlayable,
+    #[error("semaine en pick/ban : les manches se saisissent pendant le pick/ban")]
+    PickbanMatch,
+    #[error("cartes de la semaine non configurées")]
+    WeekNotConfigured,
+    #[error("score invalide : {0}")]
+    InvalidScore(#[from] splat_core::score::ScoreError),
+    #[error("pas capitaine de l'équipe adverse")]
+    NotOpponentCaptain,
+    #[error("la raison est obligatoire")]
+    EmptyReason,
 
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),

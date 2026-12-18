@@ -1,0 +1,13 @@
+<li>
+  <strong>{{ t.row.team_name }}</strong><br>
+  <span{% if t.row.roster_size < 4 %} class="placement-small"{% endif %}>Roster : {{ t.row.roster_size }} joueur(s){% if t.row.roster_size < 4 %} (incomplet){% endif %}</span><br>
+  {% if let Some(p) = t.row.previous_division %}<small>Saison précédente : {{ p.division_name }} ({{ p.season_name }})</small><br>{% endif %}
+  {% if t.editable %}
+  <label>Division
+    <select name="team_{{ t.row.season_team_id }}">
+      <option value=""{% if t.chosen.is_empty() %} selected{% endif %}>À placer</option>
+      {% for (did, dname) in open_divisions %}<option value="{{ did }}"{% if t.chosen == did.to_string() %} selected{% endif %}>{{ dname }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+</li>
