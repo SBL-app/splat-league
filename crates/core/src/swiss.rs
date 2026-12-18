@@ -1,6 +1,7 @@
 //! Classement des rondes suisses de pré-saison.
 
 pub mod eligibility;
+pub mod placement;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
