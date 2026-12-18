@@ -136,6 +136,10 @@ pub enum Error {
     PickbanMatch,
     #[error("cartes de la semaine non configurées")]
     WeekNotConfigured,
+    #[error("ce match n'est pas en pick/ban (semaine en cartes imposées ou non configurée)")]
+    NotPickbanMatch,
+    #[error("pick/ban : {0}")]
+    PickbanRule(#[from] splat_core::pickban::PickBanError),
     #[error("score invalide : {0}")]
     InvalidScore(#[from] splat_core::score::ScoreError),
     #[error("pas capitaine de l'équipe adverse")]

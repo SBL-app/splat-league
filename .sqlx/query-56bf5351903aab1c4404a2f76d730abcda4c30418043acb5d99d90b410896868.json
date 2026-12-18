@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id from matches m join weeks w on w.id = m.week_id\n         where m.organization_id = $1 and m.status = 'in_progress' and w.map_mode = 'pickban'\n         order by m.created_at, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "56bf5351903aab1c4404a2f76d730abcda4c30418043acb5d99d90b410896868"
+}
