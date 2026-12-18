@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update postponements set status = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "postponement_status",
+            "kind": {
+              "Enum": [
+                "pending_team",
+                "pending_staff",
+                "approved",
+                "rejected"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b9cedda871641f76bc1b791253d0df7261a66f9af565a0c13d74d20a6f59c4a3"
+}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Saisons – Splat League{% endblock %}
+{% block head %}<meta name="description" content="Toutes les saisons de la ligue, de la plus récente à la plus ancienne.">{% endblock %}
+{% block content %}
+<h1>Saisons</h1>
+{% if seasons.is_empty() %}<p>Aucune saison pour le moment.</p>{% endif %}
+{% for (s, label) in seasons %}
+<section>
+  <h2><a href="/saisons/{{ s.id }}">{{ s.name }}</a> <small>({{ label }})</small></h2>
+  <ul>{% for d in s.divisions %}<li><a href="/divisions/{{ d.id }}">{{ d.name }}</a></li>{% endfor %}</ul>
+</section>
+{% endfor %}
+{% endblock %}

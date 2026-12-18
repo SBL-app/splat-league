@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select new_id from legacy_ids where organization_id = $1 and entity = $2 and legacy_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "new_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "legacy_ids",
+            "name": "new_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "be8b9debe4bed2b33059fb5a115c42c2144701fc8049f08e969aed141011d3cd"
+}

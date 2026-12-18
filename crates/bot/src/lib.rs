@@ -7,6 +7,10 @@ use std::collections::HashMap;
 use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
+pub mod divisions;
+pub mod events;
+pub mod jobs;
+
 pub struct Data {
     pub db: Db,
     pub version: String,
