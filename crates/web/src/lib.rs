@@ -7,6 +7,7 @@ mod admin_queue;
 pub mod auth;
 pub mod config;
 mod legacy;
+mod match_postpone;
 mod match_slots;
 mod me;
 pub mod nav;
@@ -58,6 +59,9 @@ pub fn router(state: AppState) -> Router {
         .route("/matchs/{match_id}/creneaux/fixer", post(match_slots::set))
         .route("/matchs/{match_id}/creneaux/{slot_id}/accepter", post(match_slots::accept))
         .route("/matchs/{match_id}/creneaux/{slot_id}/retirer", post(match_slots::withdraw))
+        .route("/matchs/{match_id}/reports", post(match_postpone::request))
+        .route("/matchs/{match_id}/reports/{postponement_id}/accepter", post(match_postpone::accept))
+        .route("/matchs/{match_id}/reports/{postponement_id}/refuser", post(match_postpone::refuse))
         .route("/moi", get(me::show).post(me::declare))
         .route("/mon-equipe/nouvelle", get(team::new_show).post(team::new_post))
         .route("/mon-equipe/reinscription/{team_id}", get(team::reregister_show).post(team::reregister_post))
@@ -74,6 +78,8 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/a-traiter/{match_id}/valider", post(admin_queue::keep_post))
         .route("/admin/a-traiter/{match_id}/score", post(admin_queue::score_post))
         .route("/admin/a-traiter/{match_id}/forfait", post(admin_queue::forfeit_post))
+        .route("/admin/a-traiter/reports/{postponement_id}/valider", post(admin_queue::postponement_approve))
+        .route("/admin/a-traiter/reports/{postponement_id}/refuser", post(admin_queue::postponement_reject))
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))

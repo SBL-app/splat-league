@@ -1,0 +1,32 @@
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% if let Some(sec) = postpone %}
+{% call ui::card(class="match-postpone") %}
+<h2>Report{% if sec.flagged %} {% call data::status_badge("warning") %}reporté{% endcall %}{% endif %}</h2>
+<p>Reports utilisés cette saison :{% for (team, used) in sec.quotas %} {{ team }} {{ used }}/{{ sec.quota }}{% if !loop.last %} ·{% endif %}{% endfor %}.</p>
+{% if sec.lines.is_empty() %}
+<p>Aucun report demandé pour ce match.</p>
+{% else %}
+<ul class="match-postpone-list">
+  {% for p in sec.lines %}
+  <li>
+    {% if p.automatic %}Report automatique{% else %}Demandé par {{ p.team }}{% endif %} — {{ p.status }}
+    {% if p.can_respond %}
+    <span class="match-postpone-actions">
+      <form method="post" action="/matchs/{{ sec.match_id }}/reports/{{ p.id }}/accepter">{% call ui::button() %}Accepter{% endcall %}</form>
+      <form method="post" action="/matchs/{{ sec.match_id }}/reports/{{ p.id }}/refuser">{% call ui::button(variant="secondary") %}Refuser{% endcall %}</form>
+    </span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% call ui::form_error(sec.error.as_str()) %}{% endcall %}
+{% if sec.can_request %}
+<form method="post" action="/matchs/{{ sec.match_id }}/reports">
+  <p>Le report envoie le match en semaine de rattrapage, après accord de l'équipe adverse et validation du staff (2 par saison).</p>
+  {% call ui::button(variant="secondary") %}Demander un report{% endcall %}
+</form>
+{% endif %}
+{% endcall %}
+{% endif %}

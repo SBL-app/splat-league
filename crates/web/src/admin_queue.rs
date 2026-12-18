@@ -17,6 +17,7 @@ use serde::Deserialize;
 use splat_core::postpone::StaffReason;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_core::{Game, Side};
+use splat_db::postponements::{self, QueuePostponement};
 use splat_db::scores::{self, Outcome};
 use splat_db::staff_queue::{self, MatchHead};
 use splat_db::standings::list_seasons_with_divisions;
@@ -26,7 +27,7 @@ use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
-use crate::public::fmt_datetime;
+use crate::public::{fmt_date, fmt_datetime};
 use crate::ui::BreadcrumbItem;
 use crate::{AppError, AppState, render};
 
@@ -68,6 +69,33 @@ struct DecisionView {
     when: String,
 }
 
+struct PostponementRow {
+    id: Uuid,
+    match_id: Uuid,
+    division: String,
+    teams: String,
+    requested_by: String,
+    when: String,
+    /// Semaine de rattrapage de destination.
+    destination: String,
+}
+
+fn postponement_row(p: QueuePostponement, tz: &TimeZone) -> PostponementRow {
+    let destination = match (p.catchup_index, p.catchup_starts_at, p.catchup_ends_at) {
+        (Some(i), Some(s), Some(e)) => format!("Semaine {i} (rattrapage), du {} au {}", fmt_date(&s, tz), fmt_date(&e, tz)),
+        _ => "Aucune semaine de rattrapage".into(),
+    };
+    PostponementRow {
+        id: p.id,
+        match_id: p.match_id,
+        division: p.division_name,
+        teams: format!("{} contre {}", p.team_a, p.team_b),
+        requested_by: p.requested_by,
+        when: fmt_datetime(&p.created_at, tz),
+        destination,
+    }
+}
+
 #[derive(Template)]
 #[template(path = "admin/queue.html")]
 struct QueuePage {
@@ -78,6 +106,9 @@ struct QueuePage {
     selected: String,
     disputes: Vec<DisputeView>,
     decisions: Vec<DecisionView>,
+    postponements: Vec<PostponementRow>,
+    /// Refus du service sur une décision de report, affiché dans la section « Reports ».
+    postponement_error: String,
 }
 
 #[derive(Deserialize)]
@@ -92,9 +123,18 @@ pub async fn queue(
     Query(q): Query<QueueQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    let org = current_organization(&state).await?;
+    let t = queue_page(&state, user, q.division.unwrap_or_default(), String::new()).await?;
+    Ok(render(&t).into_response())
+}
+
+async fn queue_page(
+    state: &AppState,
+    user: crate::auth::User,
+    selected: String,
+    postponement_error: String,
+) -> Result<QueuePage, AppError> {
+    let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
-    let selected = q.division.unwrap_or_default();
     // Par défaut : les divisions dont l'utilisateur est référent, sinon toutes.
     let filter: Option<Vec<Uuid>> = match selected.as_str() {
         "toutes" => None,
@@ -130,15 +170,66 @@ pub async fn queue(
             when: d.scheduled_at.map_or_else(|| "à planifier".into(), |t| fmt_datetime(&t, &tz)),
         })
         .collect();
-    let t = QueuePage {
-        user: Some(viewer_of(&state, user).await?),
+    let postponements = postponements::queue_postponements(&state.db, org.id, filter.as_deref())
+        .await?
+        .into_iter()
+        .map(|p| postponement_row(p, &tz))
+        .collect();
+    Ok(QueuePage {
+        user: Some(viewer_of(state, user).await?),
         crumbs: vec![BreadcrumbItem::link("Admin", "/admin"), BreadcrumbItem::current("À traiter")],
         divisions,
         selected,
         disputes,
         decisions,
+        postponements,
+        postponement_error,
+    })
+}
+
+// ---------- /admin/a-traiter/reports/{id}/{valider,refuser} ----------
+
+pub async fn postponement_approve(
+    s: State<AppState>,
+    j: CookieJar,
+    u: OriginalUri,
+    p: Path<String>,
+) -> Result<Response, AppError> {
+    decide(s, j, u, p, true).await
+}
+
+pub async fn postponement_reject(
+    s: State<AppState>,
+    j: CookieJar,
+    u: OriginalUri,
+    p: Path<String>,
+) -> Result<Response, AppError> {
+    decide(s, j, u, p, false).await
+}
+
+/// Valider envoie le match dans la première semaine de rattrapage de la division ; refus du service → file en 422.
+async fn decide(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+    approve: bool,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let org = current_organization(&state).await?;
+    if postponements::postponement_organization(&state.db, id).await? != Some(org.id) {
+        return Err(not_found());
+    }
+    let error = match postponements::decide_postponement(&state.db, id, user.id, approve, jiff::Timestamp::now()).await {
+        Ok(()) => return Ok(Redirect::to(BASE).into_response()),
+        Err(Error::PostponementNotFound) => return Err(not_found()),
+        Err(Error::PostponementWrongState) => "Ce report a déjà été traité.",
+        Err(Error::WeekNotFound) => "Aucune semaine de rattrapage dans cette division : crée-la avant de valider ce report.",
+        Err(e) => return Err(e.into()),
     };
-    Ok(render(&t).into_response())
+    let t = queue_page(&state, user, String::new(), error.into()).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
 }
 
 // ---------- /admin/a-traiter/{match_id} ----------
