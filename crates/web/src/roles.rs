@@ -23,7 +23,7 @@ pub fn roles_are_fresh(checked_at_ms: i64, now_ms: i64) -> bool {
 /// Chemin relatif sûr (`/…`, pas `//…` ni `/\…`) ou `None` : jamais d'URL absolue ni protocol-relative.
 pub fn safe_return_to(raw: Option<&str>) -> Option<&str> {
     let raw = raw?;
-    if !raw.starts_with('/') || raw.starts_with("//") || raw.starts_with("/\\") || raw.chars().any(|c| c < '\u{20}') {
+    if !raw.starts_with('/') || raw.starts_with("//") || raw.starts_with("/\\") || raw.chars().any(char::is_control) {
         return None;
     }
     Some(raw)
@@ -60,6 +60,7 @@ mod tests {
             Some("/\\evil.com"),
             Some("javascript:alert(1)"),
             Some("/a\nb"),
+            Some("/\u{7f}"),
         ] {
             assert_eq!(safe_return_to(bad), None, "{bad:?}");
         }
