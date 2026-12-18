@@ -58,3 +58,19 @@ async fn cinq_echecs_abandonnent_l_evenement_avec_delai_croissant(db: PgPool) {
             .unwrap();
     assert_eq!((attempts, err.as_deref(), failed), (MAX_ATTEMPTS, Some("boum"), true));
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn creation_et_renommage_de_division_enfilent_un_evenement(db: PgPool) {
+    use splat_db::admin::{create_division, update_division};
+    let s = Seed::new(db.clone()).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let d = create_division(&db, season, "D1", 1).await.unwrap();
+    // changer seulement le rang n'enfile rien ; un échec de validation non plus
+    update_division(&db, d.id, None, Some(2)).await.unwrap();
+    assert!(create_division(&db, season, "Zéro", 0).await.is_err());
+    update_division(&db, d.id, Some("Élite"), None).await.unwrap();
+    let evs = claim_bot_events(&db, 10, now()).await.unwrap();
+    let kinds: Vec<_> = evs.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds, ["division.created", "division.renamed"]);
+    assert!(evs.iter().all(|e| e.payload == json!({ "division_id": d.id }) && e.organization_id == s.org));
+}
