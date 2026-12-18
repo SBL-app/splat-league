@@ -6,6 +6,7 @@ use splat_core::time::{is_valid_timezone, parse_monday};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
 use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
@@ -402,6 +403,7 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     .fetch_one(&mut *tx)
     .await?;
     let division = load_division(&mut tx, id).await?;
+    enqueue_bot_event(&mut tx, season.organization_id, "division.created", &serde_json::json!({ "division_id": id })).await?;
     tx.commit().await?;
     Ok(division)
 }
@@ -415,6 +417,7 @@ pub async fn update_division(db: &Db, division_id: Uuid, name: Option<&str>, ran
     }
     let mut tx = db.begin().await?;
     let mut division = load_division(&mut tx, division_id).await?;
+    let old_name = division.name.clone();
     if let Some(rank) = rank.filter(|r| *r != division.rank) {
         editable(load_season(&mut tx, division.season_id).await?.status)?;
         let taken = sqlx::query_scalar!(
@@ -436,8 +439,53 @@ pub async fn update_division(db: &Db, division_id: Uuid, name: Option<&str>, ran
     sqlx::query!("update divisions set name = $2, rank = $3 where id = $1", division_id, division.name, division.rank)
         .execute(&mut *tx)
         .await?;
+    if name.is_some_and(|n| n != old_name) {
+        let payload = serde_json::json!({ "division_id": division_id });
+        enqueue_bot_event(&mut tx, division.organization_id, "division.renamed", &payload).await?;
+    }
     tx.commit().await?;
     Ok(division)
+}
+
+/// Ce dont le bot a besoin pour créer ou renommer les salons d'une division.
+#[derive(Debug, Clone)]
+pub struct DivisionDiscordTarget {
+    pub division: Division,
+    pub season_name: String,
+    pub guild_id: String,
+}
+
+/// `None` si la division a disparu depuis l'événement (rien à faire côté Discord).
+pub async fn division_discord_target(db: &Db, division_id: Uuid) -> Result<Option<DivisionDiscordTarget>> {
+    let mut conn = db.acquire().await?;
+    let division = match load_division(&mut conn, division_id).await {
+        Ok(d) => d,
+        Err(Error::DivisionNotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let season_name = load_season(&mut conn, division.season_id).await?.name;
+    let guild_id = load_organization(&mut conn, division.organization_id).await?.discord_guild_id;
+    Ok(Some(DivisionDiscordTarget { division, season_name, guild_id }))
+}
+
+/// Enregistre un identifiant de salon ; `column` est l'une des quatre colonnes Discord de `divisions`.
+pub async fn set_division_channel(db: &Db, division_id: Uuid, column: DivisionChannel, discord_id: &str) -> Result<()> {
+    let sql = match column {
+        DivisionChannel::Category => "update divisions set discord_category_id = $2 where id = $1",
+        DivisionChannel::Results => "update divisions set results_channel_id = $2 where id = $1",
+        DivisionChannel::Weekly => "update divisions set weekly_channel_id = $2 where id = $1",
+        DivisionChannel::Chat => "update divisions set chat_channel_id = $2 where id = $1",
+    };
+    sqlx::query(sql).bind(division_id).bind(discord_id).execute(db).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DivisionChannel {
+    Category,
+    Results,
+    Weekly,
+    Chat,
 }
 
 pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
@@ -503,6 +551,30 @@ pub async fn set_division_staff(db: &Db, division_id: Uuid, user_ids: &[Uuid]) -
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Ajoute un référent (idempotent) : atomique, sans relire la liste.
+pub async fn add_division_staff(db: &Db, division_id: Uuid, user_id: Uuid) -> Result<()> {
+    let division = load_division(&mut *db.acquire().await?, division_id).await?;
+    let exists = sqlx::query_scalar!("select exists (select 1 from users where id = $1)", user_id).fetch_one(db).await?;
+    if exists != Some(true) {
+        return Err(Error::UserNotFound(user_id.to_string()));
+    }
+    sqlx::query!(
+        "insert into division_staff (organization_id, division_id, user_id) values ($1, $2, $3) on conflict do nothing",
+        division.organization_id,
+        division_id,
+        user_id
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Retire un référent (idempotent).
+pub async fn remove_division_staff(db: &Db, division_id: Uuid, user_id: Uuid) -> Result<()> {
+    sqlx::query!("delete from division_staff where division_id = $1 and user_id = $2", division_id, user_id).execute(db).await?;
     Ok(())
 }
 

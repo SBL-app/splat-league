@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+{% let sid = overview.season.id %}
+<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › Semaines</nav>
+<h1>Configuration des semaines — {{ overview.season.name }}</h1>
+{% if let Some(n) = saved %}<p role="status">Configuration de la semaine {{ n }} enregistrée.</p>{% endif %}
+{% if weeks.is_empty() %}<p>Aucune semaine : générez d'abord le calendrier d'une division.</p>{% endif %}
+{% for w in weeks %}{% if w.warn %}<p role="alert" class="error">Attention : la semaine {{ w.index }} (régulière, à venir) n'est pas entièrement configurée.</p>{% endif %}{% endfor %}
+{% if !weeks.is_empty() %}
+<table class="semaines-table">
+  <caption>Semaines de la saison</caption>
+  <thead><tr><th scope="col">Semaine</th><th scope="col">Dates</th><th scope="col">Type</th><th scope="col">État</th></tr></thead>
+  <tbody>
+    {% for w in weeks %}
+    <tr>
+      <th scope="row"><a href="/admin/saisons/{{ sid }}/semaines/{{ w.index }}">Semaine {{ w.index }}</a></th>
+      <td>{{ w.starts }} → {{ w.ends }}</td>
+      <td>{{ w.kind }}</td>
+      <td>{{ w.state }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -2258,12 +2258,16 @@ name = "splat-bot"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jiff",
  "poise",
+ "serde_json",
+ "splat-core",
  "splat-db",
  "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -2293,6 +2297,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-legacy-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "splat-web"
 version = "0.1.0"
 dependencies = [
@@ -2309,6 +2326,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "splat-core",
  "splat-db",
  "sqlx",
  "tokio",

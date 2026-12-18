@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, organization_id, division_id, week_id, team_a_id, team_b_id,\n                  kind as \"kind: _\", status as \"status: _\", scheduled_at as \"scheduled_at: _\",\n                  forfeit_loser, playoff_round, playoff_position\n           from matches where division_id = $1\n           order by playoff_round nulls first, playoff_position nulls first, created_at, id",
+  "query": "select m.organization_id, m.division_id, m.team_a_id, m.team_b_id, m.kind as \"kind: MatchKind\",\n                  m.status as \"status: MatchStatus\", w.kind as \"week_kind: WeekKind\", w.ends_at as \"week_ends_at: Ts\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "matches",
-            "name": "id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "organization_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +15,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "division_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,18 +26,7 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "week_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "matches",
-            "name": "week_id"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
+        "ordinal": 2,
         "name": "team_a_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +37,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 3,
         "name": "team_b_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,8 +48,8 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "kind: _",
+        "ordinal": 4,
+        "name": "kind: MatchKind",
         "type_info": {
           "Custom": {
             "name": "match_kind",
@@ -92,8 +70,8 @@
         }
       },
       {
-        "ordinal": 7,
-        "name": "status: _",
+        "ordinal": 5,
+        "name": "status: MatchStatus",
         "type_info": {
           "Custom": {
             "name": "match_status",
@@ -119,46 +97,36 @@
         }
       },
       {
-        "ordinal": 8,
-        "name": "scheduled_at: _",
+        "ordinal": 6,
+        "name": "week_kind: WeekKind",
+        "type_info": {
+          "Custom": {
+            "name": "week_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "catchup",
+                "tiebreak",
+                "playoff"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "week_ends_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "matches",
-            "name": "scheduled_at"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "forfeit_loser",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "matches",
-            "name": "forfeit_loser"
-          }
-        }
-      },
-      {
-        "ordinal": 10,
-        "name": "playoff_round",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "matches",
-            "name": "playoff_round"
-          }
-        }
-      },
-      {
-        "ordinal": 11,
-        "name": "playoff_position",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "matches",
-            "name": "playoff_position"
+            "table": "weeks",
+            "name": "ends_at"
           }
         }
       }
@@ -176,12 +144,8 @@
       false,
       false,
       false,
-      false,
-      true,
-      true,
-      true,
-      true
+      false
     ]
   },
-  "hash": "7f4a544c36649c5fff5ac6a497c9d3056478b4b200f974c1b1a321393d4b8833"
+  "hash": "c2ffc0ba589b442667c2cdb24d9403284746d55b8804bb7d986f03cd5383052e"
 }
