@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update slot_proposals set status = 'accepted' where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9ee23af6995ca8a1734b589eb543a48e85fbcbaa95aac67a091a2874f688c6e4"
+}
