@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into team_invites (organization_id, season_team_id, token, expires_at)\n         select organization_id, id, $2, $3 from season_teams where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2cbae8f83487a1202bcd1d97ac755ff42d46ff27872653348cc6b4f8ede96573"
+}

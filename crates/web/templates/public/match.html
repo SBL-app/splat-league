@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ team_a }} contre {{ team_b }} – {{ m.division.name }}{% endblock %}
+{% block head %}<meta name="description" content="{{ team_a }} contre {{ team_b }} ({{ m.division.name }}, {{ m.season.name }}) : {{ status }}.">{% endblock %}
+{% block content %}
+<nav aria-label="Fil d'Ariane"><a href="/saisons">Saisons</a> › <a href="/saisons/{{ m.season.id }}">{{ m.season.name }}</a> › <a href="/divisions/{{ m.division.id }}">{{ m.division.name }}</a> › Match</nav>
+<h1>{{ team_a }} contre {{ team_b }}</h1>
+<dl>
+  <dt>Statut</dt><dd>{{ status }}</dd>
+  <dt>Heure</dt><dd>{{ when }}</dd>
+  <dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd>
+  <dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd>
+</dl>
+{% if !games.is_empty() %}
+<table>
+  <caption>Manches</caption>
+  <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Vainqueur</th></tr></thead>
+  <tbody>
+    {% for g in games %}
+    <tr><th scope="row">{% if g.pickban %}Pick/ban (non comptée){% else %}{{ g.number }}{% endif %}</th><td>{{ g.mode }}</td><td>{{ g.stage }}</td><td><strong>{{ g.winner }}</strong></td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if !pickban.is_empty() %}
+<table>
+  <caption>Bans et picks</caption>
+  <thead><tr><th scope="col">Manche</th><th scope="col">Action</th><th scope="col">Équipe</th><th scope="col">Carte</th></tr></thead>
+  <tbody>
+    {% for p in pickban %}<tr><td>{{ p.game }}</td><td>{{ p.kind }}</td><td>{{ p.team }}</td><td>{{ p.stage }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<h2>Rosters</h2>
+{% for r in rosters %}
+<section>
+  <h3>{{ r.team }}</h3>
+  <ul>{% for (name, captain) in r.players %}<li>{{ name }}{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
+</section>
+{% endfor %}
+{% endblock %}

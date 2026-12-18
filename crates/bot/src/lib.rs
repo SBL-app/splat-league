@@ -1,13 +1,21 @@
 //! Bot Discord : commandes slash, réponses éphémères.
 
+pub mod commandes;
+
 use std::collections::HashMap;
 
 use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
+pub mod divisions;
+pub mod events;
+pub mod jobs;
+
 pub struct Data {
     pub db: Db,
     pub version: String,
+    /// URL du site (`SITE_URL`), vide si non configurée : les réponses omettent alors les liens.
+    pub site_url: String,
 }
 pub type Error = anyhow::Error;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -17,7 +25,7 @@ pub const UNKNOWN_COMMAND: &str = "Commande inconnue.";
 pub const FAILURE: &str = "Une erreur est survenue.";
 
 pub fn commands() -> Vec<poise::Command<Data, Error>> {
-    vec![statut()]
+    vec![statut(), commandes::inscription(), commandes::pseudo(), commandes::equipe(), commandes::classement()]
 }
 
 pub async fn status_reply(db: &Db, guild_id: &str, version: &str) -> splat_db::Result<String> {
@@ -52,6 +60,7 @@ pub struct BotEnv {
     pub token: String,
     pub database_url: String,
     pub version: String,
+    pub site_url: String,
 }
 
 /// Variables du bot en marche : jamais DISCORD_GUILD_ID (réservée à register-commands).
@@ -59,7 +68,8 @@ pub struct BotEnv {
 pub fn read_bot_env(source: &HashMap<String, String>) -> Result<BotEnv, String> {
     let vars = require(source, &["DISCORD_TOKEN", "DISCORD_CLIENT_ID", "DATABASE_URL"])?;
     let version = source.get("APP_VERSION").filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| "dev".into());
-    Ok(BotEnv { token: vars[0].clone(), database_url: vars[2].clone(), version })
+    let site_url = source.get("SITE_URL").map(|v| v.trim_end_matches('/').to_string()).unwrap_or_default();
+    Ok(BotEnv { token: vars[0].clone(), database_url: vars[2].clone(), version, site_url })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,8 +145,9 @@ mod tests {
     #[test]
     fn definitions_des_commandes() {
         let cmds = commands();
-        assert_eq!(poise::builtins::create_application_commands(&cmds).len(), 1);
-        assert_eq!(cmds[0].name, "statut");
+        assert_eq!(poise::builtins::create_application_commands(&cmds).len(), 5);
+        let names: Vec<_> = cmds.iter().map(|c| &*c.name).collect();
+        assert_eq!(names, ["statut", "inscription", "pseudo", "equipe", "classement"]);
         assert_eq!(cmds[0].description.as_deref(), Some("Affiche l'organisation du serveur et la version du bot"));
     }
 }

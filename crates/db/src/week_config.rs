@@ -266,6 +266,20 @@ pub async fn set_season_week_config(db: &Db, season_id: Uuid, week_index: i32, c
     Ok(weeks.len())
 }
 
+/// Vrai si un match de la semaine `week_index` d'une division de la saison a dépassé l'état « planifié » :
+/// `set_season_week_config` refuserait alors avec `Error::WeekLocked`.
+pub async fn season_week_locked(db: &Db, season_id: Uuid, week_index: i32) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"select exists (select 1 from matches m join weeks w on w.id = m.week_id join divisions d on d.id = w.division_id
+           where d.season_id = $1 and w.index = $2
+           and m.status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit')) as "locked!""#,
+        season_id,
+        week_index
+    )
+    .fetch_one(db)
+    .await?)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeekConfigState {
     Configured,

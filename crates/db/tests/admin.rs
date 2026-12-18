@@ -175,6 +175,15 @@ async fn referents_et_recherche(db: PgPool) {
     set_division_staff(&s.db, div, &[]).await.unwrap();
     assert!(list_division_staff(&s.db, div).await.unwrap().is_empty());
 
+    add_division_staff(&s.db, div, bob).await.unwrap();
+    add_division_staff(&s.db, div, alice).await.unwrap();
+    add_division_staff(&s.db, div, alice).await.unwrap();
+    assert_eq!(list_division_staff(&s.db, div).await.unwrap().len(), 2);
+    remove_division_staff(&s.db, div, bob).await.unwrap();
+    remove_division_staff(&s.db, div, bob).await.unwrap();
+    assert_eq!(list_division_staff(&s.db, div).await.unwrap().len(), 1);
+    assert!(matches!(add_division_staff(&s.db, div, uuid::Uuid::nil()).await, Err(Error::UserNotFound(_))));
+
     s.user("al_x").await;
     assert_eq!(search_users(&s.db, s.org, "AL", 20).await.unwrap().len(), 2);
     assert_eq!(search_users(&s.db, s.org, "al", 1).await.unwrap().len(), 1);

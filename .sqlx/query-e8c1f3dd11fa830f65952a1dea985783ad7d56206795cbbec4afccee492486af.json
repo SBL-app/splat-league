@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select index, kind as \"kind: _\", starts_at as \"starts_at: _\", ends_at as \"ends_at: _\" from weeks where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "week_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "catchup",
+                "tiebreak",
+                "playoff"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "ends_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e8c1f3dd11fa830f65952a1dea985783ad7d56206795cbbec4afccee492486af"
+}

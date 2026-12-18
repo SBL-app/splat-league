@@ -5,15 +5,19 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Splatoon Baguette League</title>
+    <title>{% block title %}Splatoon Baguette League{% endblock %}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="apple-touch-icon" href="/img/apple-touch-icon-180x180.png">
     <link rel="preload" href="/fonts/outfit/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+    {% block head %}{% endblock %}
     <link rel="stylesheet" href="/app.css">
   </head>
   <body>
     <a class="skip-link" href="#contenu">Aller au contenu</a>
     {% call top_bar::top_bar(user) %}{% endcall %}
+    {% if let Some(v) = user %}{% if v.needs_name %}
+    <p class="banner" role="status">Déclare ton pseudo en jeu pour rejoindre une équipe : <a href="/moi">déclarer mon pseudo</a>.</p>
+    {% endif %}{% endif %}
     <main id="contenu" tabindex="-1">
       {% block content %}{% endblock %}
     </main>

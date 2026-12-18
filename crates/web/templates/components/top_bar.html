@@ -15,7 +15,7 @@
 {% macro account(user) %}
 <div class="topbar-account">
   {% if let Some(u) = user %}
-  <span class="topbar-user">{{ u }}</span>
+  <a class="topbar-user" href="/moi">{{ u.name }}</a>
   <form method="post" action="/auth/logout"><button type="submit">Se déconnecter</button></form>
   {% else %}
   <a href="/auth/discord">Se connecter</a>
