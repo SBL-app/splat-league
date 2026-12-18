@@ -8,6 +8,9 @@
   <li><a href="{{ item.to }}"{% if crate::nav::is_current(item.to) %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
   {% endif %}
   {% endfor %}
+  {% if let Some(u) = user %}{% if let Some(n) = u.to_process %}
+  <li><a href="/admin/a-traiter"{% if crate::nav::is_current("/admin/a-traiter") %} aria-current="page"{% endif %}>À traiter ({{ n }})</a></li>
+  {% endif %}{% endif %}
 </ul>
 {% endmacro %}
 

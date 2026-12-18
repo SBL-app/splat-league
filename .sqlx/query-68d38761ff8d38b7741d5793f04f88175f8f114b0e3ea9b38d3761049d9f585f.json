@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select ds.division_id from division_staff ds\n         join divisions d on d.id = ds.division_id join seasons s on s.id = d.season_id\n         where ds.user_id = $1 and d.organization_id = $2 and s.status <> 'finished'\n         order by d.rank, d.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "division_staff",
+            "name": "division_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "68d38761ff8d38b7741d5793f04f88175f8f114b0e3ea9b38d3761049d9f585f"
+}

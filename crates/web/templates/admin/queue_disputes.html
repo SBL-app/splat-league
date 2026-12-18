@@ -1,0 +1,18 @@
+{% import "components/data.html" as data %}
+<section class="queue-section" aria-labelledby="queue-disputes">
+  <h2 id="queue-disputes">Litiges ({{ disputes.len() }})</h2>
+  {% if disputes.is_empty() %}<p>Aucun litige ouvert.</p>{% else %}
+  {% call data::table("Litiges ouverts") %}
+  <thead><tr><th scope="col">Match</th><th scope="col">Division</th><th scope="col">Score soumis</th><th scope="col">Motif</th><th scope="col">Auteur</th><th scope="col"></th></tr></thead>
+  <tbody>
+    {% for d in disputes %}
+    <tr>
+      <td>{% call data::status_badge("danger") %}Litige{% endcall %} {{ d.teams }}</td>
+      <td>{{ d.division }}</td><td>{{ d.score }}</td><td>{{ d.reason }}</td><td>{{ d.by }}</td>
+      <td><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% endif %}
+</section>

@@ -50,7 +50,7 @@ fn fmt_date(t: &Ts, tz: &TimeZone) -> String {
 }
 
 /// `lun. 12/01 à 21:00`
-fn fmt_datetime(t: &Ts, tz: &TimeZone) -> String {
+pub(crate) fn fmt_datetime(t: &Ts, tz: &TimeZone) -> String {
     let z = zoned(t, tz);
     format!("{} à {:02}:{:02}", fmt_date(t, tz), z.hour(), z.minute())
 }

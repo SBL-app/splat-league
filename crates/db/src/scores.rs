@@ -240,6 +240,10 @@ pub async fn staff_set_result(
 
 /// Litige rejeté : le score soumis est validé tel quel.
 pub async fn resolve_dispute_keep_score(db: &Db, match_id: Uuid, staff_user_id: Uuid, resolution: &str) -> Result<()> {
+    let resolution = resolution.trim();
+    if resolution.is_empty() {
+        return Err(Error::EmptyReason);
+    }
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
     if m.status != MatchStatus::Disputed {
