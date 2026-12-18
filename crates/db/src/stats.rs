@@ -8,14 +8,16 @@ use uuid::Uuid;
 
 use crate::{Db, Result};
 
-/// Phase d'un match : la saison régulière inclut les matchs de départage.
+/// Phase d'un match : la saison régulière inclut les matchs de départage, jamais ceux de pré-saison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Regular,
     Playoff,
+    Preseason,
 }
 
-/// Périmètre : organisation, saison (absente = cumul toutes saisons), phase (absente = toutes).
+/// Périmètre : organisation, saison (absente = cumul toutes saisons), phase (absente = toutes les phases,
+/// pré-saison comprise).
 #[derive(Debug, Clone, Copy)]
 pub struct StatsScope {
     pub organization_id: Uuid,
@@ -28,6 +30,7 @@ impl StatsScope {
         self.phase.map(|p| match p {
             Phase::Regular => vec!["regular".into(), "tiebreak".into()],
             Phase::Playoff => vec!["playoff".into()],
+            Phase::Preseason => vec!["preseason".into()],
         })
     }
 }
