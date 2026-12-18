@@ -138,3 +138,12 @@ async fn semaine_de_rattrapage_titre_avant_le_rattrapage(db: PgPool) {
     let (_, sent) = run(&w, "2027-01-18T00:00:00Z").await;
     assert!(sent[0].1.content.contains("**Classement avant le rattrapage**"), "{}", sent[0].1.content);
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_de_barrage_ignoree(db: PgPool) {
+    let w = world(db, "running", Some("700"), ["regular", "regular", "tiebreak"]).await;
+    run(&w, "2027-01-11T00:00:00Z").await;
+    let (n, sent) = run(&w, "2027-01-18T00:00:00Z").await;
+    assert_eq!((n, sent.len()), (0, 0));
+    assert_eq!(posted(&w).await, [false, true, false]);
+}

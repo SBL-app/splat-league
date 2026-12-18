@@ -184,7 +184,7 @@ pub struct StandingsDue {
     pub results_channel_id: Option<String>,
 }
 
-/// Semaines `index >= 2` commencées, dont le classement n'est pas posté, saisons en cours seulement.
+/// Semaines régulières ou de rattrapage (ni barrage ni playoffs) d'`index >= 2` commencées, dont le classement n'est pas posté, saisons en cours seulement.
 /// Par division, de la plus ancienne à la plus récente.
 pub async fn standings_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<StandingsDue>> {
     Ok(sqlx::query_as!(
@@ -195,7 +195,7 @@ pub async fn standings_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<Standing
            join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
            left join weeks p on p.division_id = w.division_id and p.index = w.index - 1
-           where s.status = 'running' and w.index >= 2 and w.starts_at <= $1 and w.standings_posted_at is null
+           where s.status = 'running' and w.kind in ('regular', 'catchup') and w.index >= 2 and w.starts_at <= $1 and w.standings_posted_at is null
            order by w.division_id, w.index"#,
         crate::ts(now) as _
     )

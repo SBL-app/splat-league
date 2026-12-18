@@ -289,6 +289,7 @@ mod tests {
     fn colonnes_alignees_avec_un_nom_long() {
         let line = |name: &str, rank| standings::StandingLine {
             team_name: name.into(),
+            team_id: Uuid::nil(),
             row: StandingRow {
                 team_id: Uuid::nil(),
                 played: 12,
