@@ -70,7 +70,7 @@ async fn lock_season(conn: &mut PgConnection, season_id: Uuid) -> Result<SeasonC
     })
 }
 
-async fn container_id(conn: &mut PgConnection, season_id: Uuid) -> Result<Option<Uuid>> {
+pub(crate) async fn container_id(conn: &mut PgConnection, season_id: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!("select id from divisions where season_id = $1 and kind = 'preseason'", season_id)
         .fetch_optional(conn)
         .await?)
@@ -138,7 +138,8 @@ async fn participants(conn: &mut PgConnection, season_id: Uuid) -> Result<Vec<(U
 }
 
 /// Ce que les rondes déjà créées apprennent à l'appariement et au classement.
-struct History {
+#[derive(Default)]
+pub(crate) struct History {
     /// Résultats des rondes d'index < `before` (toutes si `None`).
     results: Vec<SwissResult<Uuid>>,
     /// Toutes les paires déjà créées, jouées ou non.
@@ -148,7 +149,7 @@ struct History {
     teams: HashSet<Uuid>,
 }
 
-async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) -> Result<History> {
+pub(crate) async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) -> Result<History> {
     let index: HashMap<Uuid, i32> = sqlx::query!("select id, index from weeks where division_id = $1", container)
         .fetch_all(&mut *conn)
         .await?
@@ -187,7 +188,7 @@ async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) 
     Ok(h)
 }
 
-fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
+pub(crate) fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
     let mut teams: Vec<Uuid> = ids.iter().copied().chain(h.teams.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
     teams.sort();
     compute_swiss_standings(&teams, &h.results).map_err(|e| Error::InvalidSetting(e.to_string()))
