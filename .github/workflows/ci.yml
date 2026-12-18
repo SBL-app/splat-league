@@ -64,18 +64,6 @@ jobs:
           sqlx migrate run --source crates/db/migrations
           cargo sqlx prepare --workspace --check -- --all-targets
 
-  # Construit l'image `migrate` et la valide contre un Postgres jetable.
-  # Aucun secret, aucune image poussée.
-  docker:
-    name: docker
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Smoke test de l'image migrate
-        run: scripts/docker-smoke-migrate.sh
-
   # Valide le Caddyfile avec des valeurs d'exemple. Aucun secret.
   caddy:
     name: caddy
@@ -96,3 +84,15 @@ jobs:
           }
           caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
           caddy fmt --diff /etc/caddy/Caddyfile
+
+  # Construit l'image `migrate` et la valide contre un Postgres jetable.
+  # Aucun secret, aucune image poussée.
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Smoke test de l'image migrate
+        run: scripts/docker-smoke-migrate.sh

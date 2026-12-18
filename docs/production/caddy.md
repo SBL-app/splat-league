@@ -12,14 +12,14 @@ Le service Compose (ports, volumes, réseaux, profil) est défini par #35.
 | `LEGACY_API_DOMAIN` | ancienne API, redirection 308 vers le site |
 | `MONITORING_DOMAIN` | supervision, proxy vers `uptime-kuma:3001` (#40) |
 | `ACME_EMAIL` | contact Let's Encrypt |
-| `ACME_CA` | optionnelle ; vide en production (Let's Encrypt de production), URL de l'environnement de test pour une répétition |
+| `ACME_CA` | optionnelle ; **non définie en production** (Let's Encrypt de production), URL de l'environnement de test pour une répétition. Définie mais vide, elle fait échouer Caddy : ne jamais écrire `ACME_CA:-` ni `ACME_CA=` dans Compose ou `.env` |
 
 ## Noms servis
 
 | Nom aujourd'hui | Après la bascule |
 |---|---|
 | `baguette-league.eu` | site, reverse proxy vers `web` |
-| `api.baguette-league.eu` | redirection permanente (308) vers `https://baguette-league.eu/` ; l'ancienne API n'existe plus, le nom garde un certificat valide pour éviter des erreurs TLS chez des clients restés en cache |
+| `api.baguette-league.eu` | redirection permanente (308) vers le même chemin sur `https://baguette-league.eu` (`{uri}` conservé) ; l'ancienne API n'existe plus, le nom garde un certificat valide pour éviter des erreurs TLS chez des clients restés en cache |
 | domaine de supervision | reverse proxy vers `uptime-kuma:3001` |
 
 Pas de `www.` : il n'est pas servi aujourd'hui, et un nom sans enregistrement DNS ferait échouer l'émission en boucle.
