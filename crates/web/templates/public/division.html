@@ -1,12 +1,12 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{{ standings.division.name }} – {{ standings.division.season_name }}{% endblock %}
 {% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">{% endblock %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/saisons">Saisons</a> › <a href="/saisons/{{ season_id }}">{{ standings.division.season_name }}</a> › {{ standings.division.name }}</nav>
-<h1>{{ standings.division.name }}</h1>
-<p>{{ standings.division.season_name }}</p>
-<table>
-  <caption>Classement</caption>
+<div class="page-division">
+{% call ui::page_header(standings.division.name, standings.division.season_name, crumbs) %}{% endcall %}
+{% call data::table("Classement") %}
   <thead>
     <tr>
       <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Joués</th><th scope="col">Victoires</th><th scope="col">Défaites</th><th scope="col">Points</th>
@@ -14,21 +14,20 @@
     </tr>
   </thead>
   <tbody>
-    {% for l in standings.rows %}
-    <tr>
-      <td>{{ l.row.rank }}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
+    {% for r in rows %}{% let l = r.line %}
+    <tr class="{{ splat_web::ui::podium_row_class(*r.rank) }}">
+      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
       <td>{{ l.row.points }}</td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>
     {% endfor %}
   </tbody>
-</table>
+{% endcall %}
 <h2>Calendrier et résultats</h2>
-{% if weeks.is_empty() %}<p>Calendrier pas encore publié.</p>{% endif %}
+{% if weeks.is_empty() %}{% call ui::empty_state() %}Calendrier pas encore publié.{% endcall %}{% endif %}
 {% for w in weeks %}
 <section class="division-week{% if w.current %} division-week-current{% endif %}">
   <h3>{{ w.label }}{% if w.current %} <strong>(semaine en cours)</strong>{% endif %}</h3>
-  <table class="division-schedule">
-    <caption>{{ w.label }}, {{ w.period }}</caption>
+  {% call data::table(w.label.as_str()) %}
     <thead><tr><th scope="col">Équipe A</th><th scope="col">Équipe B</th><th scope="col">Heure</th><th scope="col">Score</th><th scope="col">Statut</th><th scope="col">Match</th></tr></thead>
     <tbody>
       {% for r in w.rows %}
@@ -40,7 +39,9 @@
       {% endfor %}
       {% if w.rows.is_empty() %}<tr><td colspan="6">Aucun match.</td></tr>{% endif %}
     </tbody>
-  </table>
+  {% endcall %}
+  <p class="page-division-period">{{ w.period }}</p>
 </section>
 {% endfor %}
+</div>
 {% endblock %}

@@ -1,16 +1,18 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}Équipes{% endblock %}
 {% block head %}<meta name="description" content="Annuaire des équipes de la ligue.">{% endblock %}
 {% block content %}
-<h1>Équipes</h1>
-<form method="get" action="/equipes" role="search">
+<div class="page-teams">
+{% call ui::page_header("Équipes", "", crumbs) %}{% endcall %}
+<form method="get" action="/equipes" role="search" class="page-teams-search">
   <label for="q">Rechercher une équipe</label>
   <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off">
-  <button type="submit">Filtrer</button>
+  {% call ui::button() %}Filtrer{% endcall %}
 </form>
-{% if teams.is_empty() %}<p>{% if q.is_empty() %}Aucune équipe pour le moment.{% else %}Aucune équipe ne correspond à « {{ q }} ».{% endif %}</p>{% else %}
-<table>
-  <caption>Équipes de la ligue</caption>
+{% if teams.is_empty() %}{% call ui::empty_state() %}{% if q.is_empty() %}Aucune équipe pour le moment.{% else %}Aucune équipe ne correspond à « {{ q }} ».{% endif %}{% endcall %}{% else %}
+{% call data::table("Équipes de la ligue") %}
   <thead><tr><th scope="col">Équipe</th><th scope="col">Dernière saison</th><th scope="col">Division</th></tr></thead>
   <tbody>
     {% for t in teams %}
@@ -21,6 +23,7 @@
     </tr>
     {% endfor %}
   </tbody>
-</table>
+{% endcall %}
 {% endif %}
+</div>
 {% endblock %}
