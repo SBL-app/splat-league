@@ -92,7 +92,7 @@ jobs:
           caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
           caddy fmt --diff /etc/caddy/Caddyfile
 
-  # Construit l'image `migrate` et la valide contre un Postgres jetable.
+  # Construit les images `migrate`, `web` et `bot` et les valide contre un Postgres jetable.
   # Aucun secret, aucune image poussée.
   docker:
     name: docker
@@ -103,3 +103,6 @@ jobs:
 
       - name: Smoke test de l'image migrate
         run: scripts/docker-smoke-migrate.sh
+
+      - name: Smoke test des images web et bot
+        run: scripts/docker-smoke-web.sh

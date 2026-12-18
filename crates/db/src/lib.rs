@@ -5,6 +5,7 @@ pub mod admin;
 pub mod crypto;
 mod error;
 pub mod import;
+pub mod legacy;
 pub mod match_scores;
 pub mod models;
 pub mod nintendo;
