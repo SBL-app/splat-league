@@ -284,7 +284,7 @@ async fn classement_de_division(db: PgPool) {
     assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
     let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
     for expected in
-        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"]
+        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", ">Alpha</a></td>", ">Bravo</a></td>"]
     {
         assert!(html.contains(expected), "{expected} absent de {html}");
     }
