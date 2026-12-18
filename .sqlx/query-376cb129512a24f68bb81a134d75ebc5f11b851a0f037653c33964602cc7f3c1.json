@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'validated', forfeit_loser = null, validation_deadline = null,\n                 historical_score_a = null, historical_score_b = null where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "376cb129512a24f68bb81a134d75ebc5f11b851a0f037653c33964602cc7f3c1"
+}
