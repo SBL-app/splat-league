@@ -12,6 +12,7 @@ pub mod placement;
 pub mod players;
 pub mod playoffs;
 pub mod postponements;
+pub mod public;
 pub mod season;
 pub mod standings;
 pub mod stats;
