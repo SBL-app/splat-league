@@ -18,3 +18,4 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 sqlx.workspace = true
+splat-core.workspace = true

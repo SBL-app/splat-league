@@ -116,12 +116,28 @@ fn member_label(m: &teams::RosterMember) -> String {
     }
 }
 
+/// Nom d'équipe sûr dans un bloc de code : backticks remplacés, retours à la ligne et caractères de contrôle en espaces.
+fn sanitize_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c == '`' {
+                '\''
+            } else if c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Bloc de code à colonnes alignées : rang, équipe, J, V, D, points, différence de manches.
 fn standings_table(rows: &[standings::StandingLine]) -> String {
-    let width = rows.iter().map(|r| r.team_name.chars().count()).max().unwrap_or(0).clamp(6, 16);
+    let names: Vec<String> = rows.iter().map(|r| sanitize_name(&r.team_name)).collect();
+    let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0).clamp(6, 16);
     let mut out = format!("```\n{:>2} {:<width$} {:>2} {:>2} {:>2} {:>3} {:>4}\n", "#", "Équipe", "J", "V", "D", "Pts", "Diff");
-    for r in rows {
-        let name: String = r.team_name.chars().take(width).collect();
+    for (r, name) in rows.iter().zip(&names) {
+        let name: String = name.chars().take(width).collect();
         let (s, diff) = (&r.row, format!("{:+}", r.row.game_diff));
         out += &format!("{:>2} {name:<width$} {:>2} {:>2} {:>2} {:>3} {diff:>4}\n", s.rank, s.played, s.wins, s.losses, s.points);
     }
@@ -239,4 +255,32 @@ pub async fn classement(
     let guild = ctx.guild_id().map(|g| g.to_string()).unwrap_or_default();
     let data = ctx.data();
     send(ctx, classement_reply(&data.db, &guild, &ctx.author().id.to_string(), division.as_deref(), &data.site_url).await?).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use splat_core::standings::StandingRow;
+
+    #[test]
+    fn nom_d_equipe_ne_sort_pas_du_bloc_de_code() {
+        let line = |name: &str| standings::StandingLine {
+            team_name: name.into(),
+            row: StandingRow {
+                team_id: Uuid::nil(),
+                played: 1,
+                wins: 1,
+                losses: 0,
+                points: 3,
+                games_won: 4,
+                games_lost: 0,
+                game_diff: 4,
+                rank: 1,
+                tied_needs_staff: false,
+            },
+        };
+        let table = standings_table(&[line("a```\n[x](http://evil)"), line("ok")]);
+        assert_eq!(table.matches("```").count(), 2, "{table}");
+        assert_eq!(table.lines().count(), 5, "{table}");
+    }
 }
