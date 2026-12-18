@@ -38,7 +38,7 @@ fn uuid(raw: &str) -> Result<Uuid, AppError> {
 
 /// Page GET parente d'une route POST : cible du retour après relecture silencieuse des rôles
 /// (une route POST seule renverrait 405 au retour de Discord). Garde les `n` premiers segments.
-fn parent(uri: &Uri, n: usize) -> Uri {
+pub(crate) fn parent(uri: &Uri, n: usize) -> Uri {
     let path: Vec<&str> = uri.path().split('/').take(n + 1).collect();
     path.join("/").parse().expect("chemin valide")
 }
