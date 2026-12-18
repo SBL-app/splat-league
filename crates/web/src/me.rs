@@ -2,7 +2,7 @@
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{OriginalUri, Query, State};
+use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_db::Error;
 use splat_db::SeasonStatus;
+use splat_db::moves::{moves_for_player, respond_to_move};
 use splat_db::players::{declare_in_game_name, player_profile};
 use splat_db::slots::open_slots_for_user;
 use splat_db::teams::my_teams;
@@ -19,6 +20,7 @@ use uuid::Uuid;
 use crate::auth::{User, current_organization, require_user};
 use crate::pages::{Viewer, viewer_of};
 use crate::roles::safe_return_to;
+use crate::team::{MoveRow, move_row};
 use crate::{AppError, AppState, render};
 
 const FORMAT_HELP: &str = "Format attendu : nom#1234 (1 à 10 caractères, puis # et 4 chiffres).";
@@ -57,6 +59,8 @@ struct Me {
     teams: Vec<TeamRow>,
     reregistrable: Vec<RegisterRow>,
     slots: Vec<SlotRow>,
+    requests: Vec<MoveRow>,
+    move_error: Option<String>,
     return_to: String,
     value: String,
     error: Option<String>,
@@ -98,6 +102,7 @@ async fn page(
     value: String,
     error: Option<String>,
     notice: Option<&'static str>,
+    move_error: Option<String>,
 ) -> Result<Html<String>, AppError> {
     let profile = player_profile(&state.db, user.id).await?;
     let org = current_organization(state).await?;
@@ -132,6 +137,7 @@ async fn page(
             ),
         })
         .collect();
+    let requests = moves_for_player(&state.db, user.id).await?.into_iter().map(|m| move_row(m, &tz)).collect();
     let user_id = user.id;
     Ok(render(&Me {
         user: Some(viewer_of(state, user).await?),
@@ -142,6 +148,8 @@ async fn page(
         teams,
         reregistrable,
         slots,
+        requests,
+        move_error,
         return_to: safe_return_to(Some(return_to)).unwrap_or_default().to_string(),
         value,
         error,
@@ -158,7 +166,7 @@ pub async fn show(
     Query(q): Query<MeQuery>,
 ) -> Result<Html<String>, AppError> {
     let user = require_user(&state, &jar, &uri).await?;
-    page(&state, user, q.return_to.as_deref().unwrap_or(""), String::new(), None, None).await
+    page(&state, user, q.return_to.as_deref().unwrap_or(""), String::new(), None, None, None).await
 }
 
 /// POST /moi : même protection que la déconnexion (cookie `SameSite=Lax`, pas de jeton CSRF).
@@ -175,14 +183,41 @@ pub async fn declare(
                 return Ok(Redirect::to(to).into_response());
             }
             let notice = if changed { "Pseudo en jeu enregistré." } else { "Pseudo en jeu inchangé." };
-            Ok(page(&state, user, "", String::new(), None, Some(notice)).await?.into_response())
+            Ok(page(&state, user, "", String::new(), None, Some(notice), None).await?.into_response())
         }
         Err(Error::InvalidInGameName(_)) => {
             let msg = format!("Pseudo en jeu invalide. {FORMAT_HELP}");
-            let body = page(&state, user, &f.return_to, f.in_game_name, Some(msg), None).await?;
+            let body = page(&state, user, &f.return_to, f.in_game_name, Some(msg), None, None).await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, body).into_response())
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RespondForm {
+    accept: bool,
+}
+
+/// POST /moi/mouvements/{move_id} : réponse du joueur à une demande d'ajout ou de transfert.
+pub async fn respond_move(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(move_id): Path<String>,
+    Form(f): Form<RespondForm>,
+) -> Result<Response, AppError> {
+    let user = require_user(&state, &jar, &crate::admin::parent(&uri, 1)).await?;
+    let move_id: Uuid = move_id.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))?;
+    match respond_to_move(&state.db, move_id, user.id, f.accept, Timestamp::now()).await {
+        Ok(()) => Ok(Redirect::to("/moi").into_response()),
+        Err(e @ Error::MoveNotFound) => Err(AppError::status(StatusCode::NOT_FOUND, e.to_string())),
+        Err(Error::NotMovePlayer) => Err(AppError::status(StatusCode::FORBIDDEN, "Accès refusé")),
+        Err(Error::Sqlx(e)) => Err(e.into()),
+        Err(e) => {
+            let body = page(&state, user, "", String::new(), None, None, Some(e.to_string())).await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, body).into_response())
+        }
     }
 }
 

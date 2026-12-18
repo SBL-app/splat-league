@@ -1,8 +1,8 @@
 //! Back-office `/admin/a-traiter` : file « à traiter » du staff (litiges, décisions du staff) et corrections de score.
 //!
 //! Chaque route passe par `require_role(Staff)` ; l'élément traité doit appartenir à l'organisation courante (404 sinon).
-//! Les sections « Mouvements » (#76) et « Reports » (#79) s'ajoutent dans `queue` : un partiel `admin/queue_*.html`
-//! et un appel de service.
+//! Section « Mouvements » (#76) : `admin/queue_moves.html`. La section « Reports » (#79) s'ajoute dans `queue_page` :
+//! un partiel `admin/queue_*.html` et un appel de service.
 
 use std::collections::HashMap;
 
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use splat_core::postpone::StaffReason;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_core::{Game, Side};
+use splat_db::moves::{decide_move, pending_moves};
 use splat_db::scores::{self, Outcome};
 use splat_db::staff_queue::{self, MatchHead};
 use splat_db::standings::list_seasons_with_divisions;
@@ -27,6 +28,7 @@ use uuid::Uuid;
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
 use crate::public::fmt_datetime;
+use crate::team::{MoveRow, move_row};
 use crate::ui::BreadcrumbItem;
 use crate::{AppError, AppState, render};
 
@@ -78,6 +80,8 @@ struct QueuePage {
     selected: String,
     disputes: Vec<DisputeView>,
     decisions: Vec<DecisionView>,
+    moves: Vec<MoveRow>,
+    move_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -92,9 +96,17 @@ pub async fn queue(
     Query(q): Query<QueueQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    let org = current_organization(&state).await?;
+    Ok(render(&queue_page(&state, user, q.division.unwrap_or_default(), None).await?).into_response())
+}
+
+async fn queue_page(
+    state: &AppState,
+    user: crate::auth::User,
+    selected: String,
+    move_error: Option<String>,
+) -> Result<QueuePage, AppError> {
+    let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
-    let selected = q.division.unwrap_or_default();
     // Par défaut : les divisions dont l'utilisateur est référent, sinon toutes.
     let filter: Option<Vec<Uuid>> = match selected.as_str() {
         "toutes" => None,
@@ -130,15 +142,66 @@ pub async fn queue(
             when: d.scheduled_at.map_or_else(|| "à planifier".into(), |t| fmt_datetime(&t, &tz)),
         })
         .collect();
-    let t = QueuePage {
-        user: Some(viewer_of(&state, user).await?),
+    let moves = match &filter {
+        None => pending_moves(&state.db, org.id, None).await?,
+        Some(divs) => {
+            let mut all: Vec<splat_db::moves::MoveInfo> = vec![];
+            for d in divs {
+                for m in pending_moves(&state.db, org.id, Some(*d)).await? {
+                    if !all.iter().any(|a| a.id == m.id) {
+                        all.push(m);
+                    }
+                }
+            }
+            all
+        }
+    };
+    let moves = moves.into_iter().map(|m| move_row(m, &tz)).collect();
+    Ok(QueuePage {
+        user: Some(viewer_of(state, user).await?),
         crumbs: vec![BreadcrumbItem::link("Admin", "/admin"), BreadcrumbItem::current("À traiter")],
         divisions,
         selected,
         disputes,
         decisions,
-    };
-    Ok(render(&t).into_response())
+        moves,
+        move_error,
+    })
+}
+
+// ---------- /admin/a-traiter/mouvements/{move_id}/… ----------
+
+pub async fn move_approve_post(s: State<AppState>, j: CookieJar, u: OriginalUri, p: Path<String>) -> Result<Response, AppError> {
+    decide(s, j, u, p, true).await
+}
+
+pub async fn move_reject_post(s: State<AppState>, j: CookieJar, u: OriginalUri, p: Path<String>) -> Result<Response, AppError> {
+    decide(s, j, u, p, false).await
+}
+
+/// Validation ou refus d'un mouvement en attente du staff ; refus du service → file en 422 avec le motif.
+async fn decide(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+    approve: bool,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let org = current_organization(&state).await?;
+    // Cloisonnement : seul un mouvement en attente de l'organisation courante se traite ici.
+    if !pending_moves(&state.db, org.id, None).await?.iter().any(|m| m.id == id) {
+        return Err(AppError::status(StatusCode::NOT_FOUND, "Mouvement introuvable ou déjà traité"));
+    }
+    match decide_move(&state.db, id, user.id, approve, jiff::Timestamp::now()).await {
+        Ok(_) => Ok(Redirect::to(BASE).into_response()),
+        Err(Error::Sqlx(e)) => Err(e.into()),
+        Err(e) => {
+            let t = queue_page(&state, user, String::new(), Some(e.to_string())).await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
+        }
+    }
 }
 
 // ---------- /admin/a-traiter/{match_id} ----------
