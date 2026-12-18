@@ -1,0 +1,12 @@
+{# Liens Discord et X de la ligue (barre du haut et pied de page). #}
+{% macro social_links() %}
+<a class="social-link" href="https://discord.gg/SJgnEYQwcV" target="_blank" rel="noopener noreferrer" aria-label="Rejoindre le serveur Discord (nouvel onglet)"><img src="/img/discord-logo.png" alt="" width="20" height="20"></a>
+<a class="social-link" href="https://x.com/sbaguetteleague" target="_blank" rel="noopener noreferrer" aria-label="Suivre la ligue sur X (nouvel onglet)"><img src="/img/x-logo.png" alt="" width="20" height="20"></a>
+{% endmacro %}
+
+{% macro site_footer() %}
+<footer class="footer">
+  <p>Splatoon Baguette League — site non officiel, non affilié à Nintendo. Splatoon est une marque de Nintendo.</p>
+  <div class="footer-social">{% call social_links() %}{% endcall %}</div>
+</footer>
+{% endmacro %}

@@ -12,7 +12,7 @@ use crate::{AppError, AppState, render};
 #[derive(Template)]
 #[template(path = "error.html")]
 pub struct ErrorPage {
-    pub user: Option<String>,
+    pub user: Option<Viewer>,
     pub title: String,
     pub details: String,
 }
@@ -20,7 +20,7 @@ pub struct ErrorPage {
 #[derive(Template)]
 #[template(path = "home.html")]
 struct Home {
-    user: Option<String>,
+    user: Option<Viewer>,
     organization: String,
     seasons: Vec<SeasonWithDivisions>,
 }
@@ -28,18 +28,37 @@ struct Home {
 #[derive(Template)]
 #[template(path = "division.html")]
 pub struct Division {
-    pub user: Option<String>,
+    pub user: Option<Viewer>,
     pub standings: DivisionStandings,
 }
 
 #[derive(Template)]
 #[template(path = "admin.html")]
 struct Admin {
-    user: Option<String>,
+    user: Option<Viewer>,
 }
 
-async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<String>, AppError> {
-    Ok(get_user(state, jar).await?.map(|u| u.discord_username))
+/// Utilisateur connecté tel qu'affiché par le gabarit (affichage seulement : l'accès reste protégé par `require_role`).
+#[derive(Debug, Clone)]
+pub struct Viewer {
+    pub name: String,
+    pub staff: bool,
+}
+
+impl std::fmt::Display for Viewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+impl From<crate::auth::User> for Viewer {
+    fn from(u: crate::auth::User) -> Self {
+        Viewer { name: u.discord_username, staff: u.roles.staff }
+    }
+}
+
+async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<Viewer>, AppError> {
+    Ok(get_user(state, jar).await?.map(Viewer::from))
 }
 
 pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
@@ -63,5 +82,5 @@ pub async fn admin(
     OriginalUri(uri): OriginalUri,
 ) -> Result<Html<String>, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    Ok(render(&Admin { user: Some(user.discord_username) }))
+    Ok(render(&Admin { user: Some(user.into()) }))
 }
