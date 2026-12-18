@@ -204,6 +204,11 @@ impl Seed {
             .unwrap();
     }
 
+    /// Événements du bot enfilés jusqu'ici : `(kind, payload)`, dans l'ordre de création.
+    pub async fn events(&self) -> Vec<(String, serde_json::Value)> {
+        sqlx::query_as("select kind, payload from bot_events order by created_at, id").fetch_all(&self.db).await.unwrap()
+    }
+
     pub async fn count(&self, sql: &'static str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.db).await.unwrap()
     }

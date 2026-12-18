@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update matches set status = 'validated'\n         where status = 'awaiting_validation' and validation_deadline <= $1 returning id",
+  "query": "insert into disputes (organization_id, match_id, opened_by, reason) values ($1, $2, $3, $4) returning id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "matches",
+            "table": "disputes",
             "name": "id"
           }
         }
@@ -17,12 +17,15 @@
     ],
     "parameters": {
       "Left": [
-        "Timestamptz"
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "059818ac7548acc827c91110e118875a08ca6df30d9e31f2f7a5844e7948cf8c"
+  "hash": "e181b94e7cd16ded73a6c103225dc8bdc3296177af6fcfa1e49bf7ba35434d5d"
 }

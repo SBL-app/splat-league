@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.discord_id from roster_entries r join users u on u.id = r.user_id\n         where r.season_team_id = $1 and r.is_captain and r.left_at is null order by r.joined_at, u.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "discord_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c939fd89aeb19cd7ab655115873de92749f29f0897462a65b0351195052ef50c"
+}

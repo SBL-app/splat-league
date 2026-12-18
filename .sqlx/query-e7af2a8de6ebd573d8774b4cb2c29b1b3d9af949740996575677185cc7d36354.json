@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select reason from disputes where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e7af2a8de6ebd573d8774b4cb2c29b1b3d9af949740996575677185cc7d36354"
+}

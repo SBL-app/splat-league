@@ -1,0 +1,106 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.organization_id, coalesce(ts.division_id, fs.division_id) as division_id, m.kind as \"kind: _\",\n                  u.discord_username as player, m.from_season_team_id, ft.name as \"from_team?\", tt.name as \"to_team?\"\n           from roster_moves m join users u on u.id = m.user_id\n           left join season_teams fs on fs.id = m.from_season_team_id left join teams ft on ft.id = fs.team_id\n           left join season_teams ts on ts.id = m.to_season_team_id left join teams tt on tt.id = ts.team_id\n           where m.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_moves",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "roster_move_kind",
+            "kind": {
+              "Enum": [
+                "add",
+                "transfer",
+                "leave"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "roster_moves",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "player",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "from_season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_moves",
+            "name": "from_season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "from_team?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "to_team?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "842689a0ee288e9d66c50e82322b92abe4c38e9d26501647240764e1f0ed3d92"
+}

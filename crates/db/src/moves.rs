@@ -15,6 +15,7 @@ use splat_core::roster::{
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
 use crate::teams::{assert_captain, season_roster_phase};
 use crate::{Db, Error, Result, RosterMoveKind, RosterMoveStatus, Ts, ts};
 
@@ -176,6 +177,7 @@ pub async fn request_join(db: &Db, to_season_team_id: Uuid, user_id: Uuid, by_us
 }
 
 struct MoveRow {
+    organization_id: Uuid,
     season_id: Uuid,
     kind: RosterMoveKind,
     status: RosterMoveStatus,
@@ -187,7 +189,7 @@ struct MoveRow {
 async fn lock_move(conn: &mut PgConnection, move_id: Uuid) -> Result<MoveRow> {
     sqlx::query_as!(
         MoveRow,
-        r#"select season_id, kind as "kind: _", status as "status: _", user_id,
+        r#"select organization_id, season_id, kind as "kind: _", status as "status: _", user_id,
                   from_season_team_id as "from", to_season_team_id as "to"
            from roster_moves where id = $1 for update"#,
         move_id
@@ -199,6 +201,12 @@ async fn lock_move(conn: &mut PgConnection, move_id: Uuid) -> Result<MoveRow> {
 
 async fn set_status(conn: &mut PgConnection, move_id: Uuid, status: RosterMoveStatus) -> Result<()> {
     sqlx::query!("update roster_moves set status = $2 where id = $1", move_id, status as _).execute(conn).await?;
+    Ok(())
+}
+
+/// Événement `move.pending_staff` : le mouvement entre dans la file « à traiter » du staff.
+async fn enqueue_pending_staff(conn: &mut PgConnection, org: Uuid, move_id: Uuid) -> Result<()> {
+    enqueue_bot_event(conn, org, "move.pending_staff", &serde_json::json!({ "move_id": move_id })).await?;
     Ok(())
 }
 
@@ -214,6 +222,9 @@ pub async fn respond_to_move(db: &Db, move_id: Uuid, user_id: Uuid, accept: bool
     }
     assert_in_season(&mut tx, m.season_id, now).await?;
     set_status(&mut tx, move_id, if accept { RosterMoveStatus::PendingStaff } else { RosterMoveStatus::Rejected }).await?;
+    if accept {
+        enqueue_pending_staff(&mut tx, m.organization_id, move_id).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -249,6 +260,7 @@ pub async fn request_leave(db: &Db, season_team_id: Uuid, user_id: Uuid, by_user
     )
     .fetch_one(&mut *tx)
     .await?;
+    enqueue_pending_staff(&mut tx, org, id).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -320,6 +332,9 @@ pub async fn decide_move(
     )
     .execute(&mut *tx)
     .await?;
+    if approve && m.kind == RosterMoveKind::Transfer {
+        enqueue_bot_event(&mut tx, m.organization_id, "move.approved", &serde_json::json!({ "move_id": move_id })).await?;
+    }
     tx.commit().await?;
     Ok((m.from, m.to))
 }

@@ -1,0 +1,334 @@
+use std::sync::{Arc, Mutex};
+
+use jiff::Timestamp;
+use serde_json::json;
+use splat_bot::announcements::{Env, register};
+use splat_bot::events::{Registry, process_batch};
+use splat_bot::messages::{Message, Messenger};
+use splat_core::Side;
+use splat_db::bot_events::enqueue_bot_event;
+use splat_db::scores::{Outcome, auto_validate_scores, confirm_score, contest_score, staff_set_result};
+use sqlx::PgPool;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+/// Discord factice : tout ce qui est envoyé, `(cible, message)`. Les messages privés ont la cible `dm:<id>`.
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<Vec<(String, Message)>>>);
+
+impl Fake {
+    fn sent(&self) -> Vec<(String, Message)> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Messenger for Fake {
+    async fn post_to_channel(&self, channel_id: &str, msg: &Message) -> anyhow::Result<()> {
+        self.0.lock().unwrap().push((channel_id.into(), msg.clone()));
+        Ok(())
+    }
+    async fn send_dm(&self, user_id: &str, msg: &Message) -> anyhow::Result<()> {
+        self.0.lock().unwrap().push((format!("dm:{user_id}"), msg.clone()));
+        Ok(())
+    }
+}
+
+struct World {
+    db: PgPool,
+    org: Uuid,
+    division: Uuid,
+    week: Uuid,
+    team_a: Uuid,
+    team_b: Uuid,
+    cap_a: Uuid,
+    cap_b: Uuid,
+    m: Uuid,
+}
+
+/// Organisation configurée (salon staff 900, rôle staff 800), division avec `#résultats` 700, match `status` entre « @everyone » et B.
+async fn world(db: PgPool, name_a: &str, status: &str) -> World {
+    let org: Uuid = sqlx::query_scalar("insert into organizations (discord_guild_id, name, staff_channel_id, staff_role_id) values ('1', 'Org', '900', '800') returning id")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let league: Uuid = sqlx::query_scalar("insert into leagues (organization_id, name) values ($1, 'L') returning id")
+        .bind(org)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let season: Uuid = sqlx::query_scalar(
+        "insert into seasons (organization_id, league_id, name, status, first_monday) values ($1, $2, 'S1', 'running', '2027-01-04') returning id",
+    )
+    .bind(org)
+    .bind(league)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let division: Uuid = sqlx::query_scalar(
+        "insert into divisions (organization_id, season_id, rank, name, results_channel_id) values ($1, $2, 1, 'D1', '700') returning id",
+    )
+    .bind(org)
+    .bind(season)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let week: Uuid = sqlx::query_scalar(
+        "insert into weeks (organization_id, division_id, index, starts_at, ends_at) values ($1, $2, 3, '2027-01-18T00:00:00Z', '2027-01-24T23:59:59Z') returning id",
+    )
+    .bind(org)
+    .bind(division)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let team = |name: &str, discord: &str| {
+        let (db, name, discord) = (db.clone(), name.to_string(), discord.to_string());
+        async move {
+            let t: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+                .bind(org)
+                .bind(&name)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            let st: Uuid = sqlx::query_scalar("insert into season_teams (organization_id, season_id, team_id, division_id) values ($1, $2, $3, $4) returning id")
+                .bind(org).bind(season).bind(t).bind(division).fetch_one(&db).await.unwrap();
+            let u: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ($1, $2) returning id")
+                .bind(&discord)
+                .bind(format!("cap-{name}"))
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at) values ($1, $2, $3, $4, true, '2020-01-01T00:00:00Z')")
+                .bind(org).bind(season).bind(st).bind(u).execute(&db).await.unwrap();
+            (st, u)
+        }
+    };
+    let (team_a, cap_a) = team(name_a, "1001").await;
+    let (team_b, cap_b) = team("Les Calamars", "1002").await;
+    let m: Uuid = sqlx::query_scalar(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, scheduled_at, reported_by, validation_deadline)
+         values ($1, $2, $3, $3, $4, $5, $6::match_status, '2027-01-20T20:00:00Z', $7, '2027-01-21T20:00:00Z') returning id",
+    )
+    .bind(org).bind(division).bind(week).bind(team_a).bind(team_b).bind(status).bind(cap_a)
+    .fetch_one(&db).await.unwrap();
+    for (n, w) in "AABAA".chars().enumerate() {
+        sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', 'scorch-gorge', $4)")
+            .bind(org).bind(m).bind(n as i32 + 1).bind(w.to_string()).execute(&db).await.unwrap();
+    }
+    World { db, org, division, week, team_a, team_b, cap_a, cap_b, m }
+}
+
+/// Traite la file avec les six gestionnaires branchés sur un Discord factice.
+async fn drain(db: &PgPool) -> Fake {
+    let fake = Fake::default();
+    drain_with(db, &fake).await;
+    fake
+}
+
+async fn drain_with(db: &PgPool, fake: &Fake) {
+    let mut handlers = Registry::new();
+    register(&mut handlers, Arc::new(Env { db: db.clone(), discord: fake.clone(), site_url: "https://ligue.test".into() }));
+    let (_tx, stop) = watch::channel(false);
+    process_batch(db, &handlers, &stop).await.unwrap();
+}
+
+fn at(s: &str) -> Timestamp {
+    s.parse().unwrap()
+}
+
+async fn pending(db: &PgPool) -> i64 {
+    sqlx::query_scalar("select count(*) from bot_events where processed_at is null and failed_at is null")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn confirmation_annonce_le_resultat_dans_le_salon_resultats(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "awaiting_validation").await;
+    confirm_score(&w.db, w.m, w.cap_b, at("2027-01-20T22:00:00Z")).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "700");
+    let c = &sent[0].1.content;
+    assert!(c.contains("**Les Pieuvres** 4 – 1 **Les Calamars**"), "{c}");
+    assert!(c.contains("semaine 3") && c.contains(&format!("https://ligue.test/matchs/{}", w.m)), "{c}");
+    assert!(!c.contains("corrigé"));
+    assert!(sent[0].1.users.is_empty() && sent[0].1.roles.is_empty());
+    assert_eq!(pending(&w.db).await, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn la_validation_automatique_du_service_produit_l_annonce(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "awaiting_validation").await;
+    assert_eq!(auto_validate_scores(&w.db, at("2027-01-21T20:00:01Z")).await.unwrap(), [w.m]);
+    // Un second passage ne revalide rien et n'enfile rien de plus.
+    assert!(auto_validate_scores(&w.db, at("2027-01-21T20:05:00Z")).await.unwrap().is_empty());
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].1.content.contains("4 – 1"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn correction_et_forfait_du_staff(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "validated").await;
+    let staff = w.cap_a;
+    staff_set_result(&w.db, w.m, staff, Outcome::Forfeit(Side::B), None, at("2027-01-22T00:00:00Z")).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    let c = &sent[0].1.content;
+    assert!(c.starts_with("Résultat corrigé : ") && c.contains("forfait de **Les Calamars**"), "{c}");
+
+    // Premier résultat posé par le staff (match en décision staff) : pas « corrigé ».
+    sqlx::query("update matches set status = 'staff_decision', forfeit_loser = null where id = $1")
+        .bind(w.m)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    staff_set_result(&w.db, w.m, staff, Outcome::Forfeit(Side::A), None, at("2027-01-22T01:00:00Z")).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    assert!(!sent[0].1.content.contains("corrigé") && sent[0].1.content.contains("forfait de **Les Pieuvres**"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn nom_d_equipe_neutralise_et_aucune_mention(db: PgPool) {
+    let w = world(db, "@everyone <@1> **gras**", "awaiting_validation").await;
+    confirm_score(&w.db, w.m, w.cap_b, at("2027-01-20T22:00:00Z")).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    let msg = &sent[0].1;
+    assert!(!msg.content.contains("@everyone") && !msg.content.contains("<@1>"), "{}", msg.content);
+    assert!(msg.users.is_empty() && msg.roles.is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn litige_notifie_le_staff_avec_le_motif(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "awaiting_validation").await;
+    // Sans référent : mention du rôle staff.
+    contest_score(&w.db, w.m, w.cap_b, "score faux @everyone", at("2027-01-20T22:00:00Z")).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "900");
+    let msg = &sent[0].1;
+    assert!(msg.content.starts_with("<@&800> Litige ouvert") && msg.content.contains("score faux"), "{}", msg.content);
+    assert!(!msg.content.contains("@everyone"));
+    assert_eq!(msg.roles, ["800"]);
+    assert!(msg.users.is_empty());
+    assert!(msg.content.contains(&format!("https://ligue.test/admin/a-traiter?division={}", w.division)));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn referents_de_la_division_a_la_place_du_role(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "awaiting_validation").await;
+    let r: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('555', 'ref') returning id")
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    sqlx::query("insert into division_staff (organization_id, division_id, user_id) values ($1, $2, $3)")
+        .bind(w.org)
+        .bind(w.division)
+        .bind(r)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    contest_score(&w.db, w.m, w.cap_b, "motif", at("2027-01-20T22:00:00Z")).await.unwrap();
+    let msg = &drain(&w.db).await.sent()[0].1;
+    assert!(msg.content.starts_with("<@555> "), "{}", msg.content);
+    assert_eq!(msg.users, ["555"]);
+    assert!(msg.roles.is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn sans_salon_staff_l_evenement_echoue_avec_un_message_clair(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "awaiting_validation").await;
+    sqlx::query("update organizations set staff_channel_id = null").execute(&w.db).await.unwrap();
+    contest_score(&w.db, w.m, w.cap_b, "motif", at("2027-01-20T22:00:00Z")).await.unwrap();
+    let fake = drain(&w.db).await;
+    assert!(fake.sent().is_empty());
+    let (attempts, err): (i32, String) =
+        sqlx::query_as("select attempts, last_error from bot_events where kind = 'dispute.opened'")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    assert_eq!(attempts, 1);
+    assert!(err.contains("salon staff non configuré"), "{err}");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn mouvement_report_et_decision_staff_notifient_le_staff(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "scheduled").await;
+    let player: Uuid =
+        sqlx::query_scalar("insert into users (discord_id, discord_username) values ('3001', 'Joueur') returning id")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    let season: Uuid =
+        sqlx::query_scalar("select season_id from season_teams where id = $1").bind(w.team_a).fetch_one(&w.db).await.unwrap();
+    let mv: Uuid = sqlx::query_scalar(
+        "insert into roster_moves (organization_id, season_id, kind, user_id, from_season_team_id, to_season_team_id, status)
+         values ($1, $2, 'transfer', $3, $4, $5, 'pending_staff') returning id",
+    )
+    .bind(w.org)
+    .bind(season)
+    .bind(player)
+    .bind(w.team_a)
+    .bind(w.team_b)
+    .fetch_one(&w.db)
+    .await
+    .unwrap();
+    let pp: Uuid = sqlx::query_scalar("insert into postponements (organization_id, match_id, season_team_id, status) values ($1, $2, $3, 'pending_staff') returning id")
+        .bind(w.org).bind(w.m).bind(w.team_b).fetch_one(&w.db).await.unwrap();
+    let mut conn = w.db.acquire().await.unwrap();
+    enqueue_bot_event(&mut conn, w.org, "move.pending_staff", &json!({ "move_id": mv })).await.unwrap();
+    enqueue_bot_event(&mut conn, w.org, "postponement.pending_staff", &json!({ "postponement_id": pp })).await.unwrap();
+    enqueue_bot_event(&mut conn, w.org, "match.staff_decision", &json!({ "match_id": w.m, "reason": "scheduled_not_played" }))
+        .await
+        .unwrap();
+    drop(conn);
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|s| s.0 == "900" && s.1.roles == ["800"]));
+    assert!(
+        sent[0].1.content.contains("Mouvement à valider")
+            && sent[0].1.content.contains("transfert de **Les Pieuvres** vers **Les Calamars**")
+    );
+    assert!(sent[1].1.content.contains("Report à valider") && sent[1].1.content.contains("**Les Calamars** demande"));
+    assert!(
+        sent[2].1.content.contains("Décision du staff requise") && sent[2].1.content.contains("match planifié mais non joué")
+    );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn transfert_valide_previent_l_equipe_quittee(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "scheduled").await;
+    let player: Uuid =
+        sqlx::query_scalar("insert into users (discord_id, discord_username) values ('3001', 'Joueur') returning id")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+    let season: Uuid =
+        sqlx::query_scalar("select season_id from season_teams where id = $1").bind(w.team_a).fetch_one(&w.db).await.unwrap();
+    let mv: Uuid = sqlx::query_scalar(
+        "insert into roster_moves (organization_id, season_id, kind, user_id, from_season_team_id, to_season_team_id, status)
+         values ($1, $2, 'transfer', $3, $4, $5, 'approved') returning id",
+    )
+    .bind(w.org)
+    .bind(season)
+    .bind(player)
+    .bind(w.team_a)
+    .bind(w.team_b)
+    .fetch_one(&w.db)
+    .await
+    .unwrap();
+    let ev = json!({ "move_id": mv });
+    // Sans fil : message privé au capitaine de l'équipe quittée.
+    enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, "move.approved", &ev).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "dm:1001");
+    assert!(sent[0].1.content.contains("**Joueur** a quitté **Les Pieuvres** pour **Les Calamars**"), "{}", sent[0].1.content);
+    // Avec un fil de match : message dans le fil le plus récent.
+    sqlx::query("update matches set discord_thread_id = '4242' where id = $1").bind(w.m).execute(&w.db).await.unwrap();
+    enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, "move.approved", &ev).await.unwrap();
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "4242");
+    let _ = (w.week, w.cap_a);
+}

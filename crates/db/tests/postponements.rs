@@ -86,7 +86,9 @@ async fn report_complet(db: PgPool) {
     // la demandeuse ne peut pas répondre à sa propre demande
     assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_a, true).await, Err(Error::NotCaptain)));
     assert!(matches!(decide_postponement(&w.s.db, p, w.cap_b, true, now).await, Err(Error::PostponementWrongState)));
+    assert!(w.s.events().await.is_empty());
     respond_to_postponement(&w.s.db, p, w.cap_b, true).await.unwrap();
+    assert_eq!(w.s.events().await, [("postponement.pending_staff".to_string(), serde_json::json!({ "postponement_id": p }))]);
     assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_b, true).await, Err(Error::PostponementWrongState)));
     let pending = pending_postponements(&w.s.db, w.s.org, Some(w.division)).await.unwrap();
     assert_eq!((pending.len(), pending[0].id, pending[0].team_name.as_str()), (1, p, "A"));
@@ -129,6 +131,7 @@ async fn refus_adverse_et_staff(db: PgPool) {
     let now = at(NOW);
     let p = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
     respond_to_postponement(&w.s.db, p, w.cap_b, false).await.unwrap();
+    assert!(w.s.events().await.is_empty(), "un refus n'arrive pas au staff");
     assert_eq!(week_of(&w, w.m).await.0, w.week);
     // refusé : ne consomme plus de quota, on peut redemander
     assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().used, 0);
@@ -191,6 +194,10 @@ async fn echeance_forfait_hors_quota(db: PgPool) {
     use_quota(&w, w.a, 2).await;
     let now = at(AFTER);
     assert_eq!(apply_deadline(&w.s.db, w.m, now).await.unwrap(), Some(DeadlineOutcome::Forfeit { loser: Side::A }));
+    assert_eq!(
+        w.s.events().await,
+        [("match.result_final".to_string(), serde_json::json!({ "match_id": w.m, "corrected": false }))]
+    );
     let (_, _, status) = week_of(&w, w.m).await;
     assert_eq!(status, "forfeit");
     let loser: String =
@@ -209,6 +216,8 @@ async fn echeance_forfait_b_et_double_hors_quota(db: PgPool) {
     use_quota(&w, w.a, 2).await;
     let staff = Some(DeadlineOutcome::StaffDecision { reason: StaffReason::BothOverQuota });
     assert_eq!(apply_deadline(&w.s.db, m2, now).await.unwrap(), staff);
+    let last = w.s.events().await.pop().unwrap();
+    assert_eq!(last, ("match.staff_decision".to_string(), serde_json::json!({ "match_id": m2, "reason": "both_over_quota" })));
     assert_eq!(week_of(&w, m2).await.2, "staff_decision");
 }
 

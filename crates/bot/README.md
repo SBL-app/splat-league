@@ -32,3 +32,29 @@ Les salons héritent des permissions du serveur (visibles par tous). Code : `cra
 
 Permission requise : **Gérer les salons** (`MANAGE_CHANNELS`, valeur `16`), à ajouter au lien d'invitation du bot de test
 (`permissions=16`).
+
+## Annonces et notifications staff (#91)
+
+Les services `splat_db` enfilent ces événements dans leur transaction (`crates/bot/src/announcements.rs`). Chaque
+gestionnaire relit l'état en base : le payload ne porte que des identifiants.
+
+| Événement | Émis par | Effet |
+|---|---|---|
+| `match.result_final` `{match_id, corrected}` | confirmation, validation automatique (`auto_validate_scores`), décision ou correction staff, litige rejeté, forfait d'échéance | Message dans `#résultats` de la division (« Résultat corrigé : » si `corrected`) |
+| `move.pending_staff` `{move_id}` | réponse positive du joueur, départ demandé | Salon staff |
+| `postponement.pending_staff` `{postponement_id}` | accord de l'équipe adverse | Salon staff |
+| `dispute.opened` `{match_id, dispute_id}` | contestation | Salon staff, avec le motif |
+| `match.staff_decision` `{match_id, reason}` | échéance de semaine | Salon staff, avec la raison |
+| `move.approved` `{move_id}` | transfert validé | Fil du match le plus récent de l'équipe quittée, sinon message privé à ses capitaines |
+
+Salon staff : `notify_staff(env, organization_id, division_id, texte)` mentionne les référents de la division
+(`division_staff`), à défaut le rôle `organizations.staff_role_id`, et ajoute le lien `/admin/a-traiter?division=…`.
+Sans `staff_channel_id` (ou sans `#résultats` pour une annonce), l'événement échoue avec un message explicite
+(`last_error`) et est rejoué selon le délai habituel. Un message privé refusé (MP fermés) est journalisé sans échec.
+
+Mentions : `allowed_mentions` ne contient que les référents ou le rôle visés, jamais `@everyone`/`@here` ; les noms
+d'équipe, de joueur et les motifs passent par `messages::neutralize`.
+
+Un rejeu après crash entre l'envoi et `processed_at` peut dupliquer un message (livraison au moins une fois).
+
+Permissions Discord ajoutées : **Voir les salons**, **Envoyer des messages**, **Envoyer des messages dans les fils** ; total avec `MANAGE_CHANNELS` : `permissions=274877910032`.

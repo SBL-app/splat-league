@@ -4,10 +4,14 @@
 
 use jiff::Timestamp;
 use splat_core::Side;
-use splat_core::postpone::{DeadlineInput, DeadlineOutcome, TeamPostponeCtx, can_request_postpone, resolve_deadline};
+use splat_core::postpone::{
+    DeadlineInput, DeadlineOutcome, StaffReason, TeamPostponeCtx, can_request_postpone, resolve_deadline,
+};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
+use crate::scores::enqueue_result_final;
 use crate::teams::{assert_captain, captain_side};
 use crate::{Db, Error, MatchKind, MatchStatus, PostponementStatus, Result, Ts, WeekKind};
 
@@ -143,6 +147,10 @@ pub async fn respond_to_postponement(db: &Db, postponement_id: Uuid, by_user_id:
     assert_captain(&mut tx, by_user_id, other).await?;
     set_status(&mut tx, postponement_id, if accept { PostponementStatus::PendingStaff } else { PostponementStatus::Rejected })
         .await?;
+    if accept {
+        let payload = serde_json::json!({ "postponement_id": postponement_id });
+        enqueue_bot_event(&mut tx, m.organization_id, "postponement.pending_staff", &payload).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -240,9 +248,18 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
             sqlx::query!("update matches set status = 'forfeit', forfeit_loser = $2 where id = $1", match_id, loser)
                 .execute(&mut *tx)
                 .await?;
+            enqueue_result_final(&mut tx, m.organization_id, match_id, false).await?;
         }
-        DeadlineOutcome::StaffDecision { .. } => {
+        DeadlineOutcome::StaffDecision { reason } => {
             sqlx::query!("update matches set status = 'staff_decision' where id = $1", match_id).execute(&mut *tx).await?;
+            let reason = match reason {
+                StaffReason::BothOverQuota => "both_over_quota",
+                StaffReason::ScheduledNotPlayed => "scheduled_not_played",
+                StaffReason::CatchupNotPlayed => "catchup_not_played",
+                StaffReason::PlayoffNotPlayed => "playoff_not_played",
+            };
+            let payload = serde_json::json!({ "match_id": match_id, "reason": reason });
+            enqueue_bot_event(&mut tx, m.organization_id, "match.staff_decision", &payload).await?;
         }
         // Pré-saison : aucune ligne `preseason` en base avant #20 ; rien à écrire.
         DeadlineOutcome::NotPlayed => {}
