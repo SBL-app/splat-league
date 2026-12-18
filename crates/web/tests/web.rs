@@ -280,10 +280,12 @@ async fn classement_de_division(db: PgPool) {
             .await
             .unwrap();
     }
-    let html = body(send(&app, "/", "").await).await;
+    let html = body(send(&app, "/saisons", "").await).await;
     assert!(html.contains(&format!("href=\"/divisions/{div}\"")));
     let html = body(send(&app, &format!("/divisions/{div}"), "").await).await;
-    for expected in ["<h1>Division 1</h1>", "Saison 1", "<th>Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"] {
+    for expected in
+        ["<h1>Division 1</h1>", "Saison 1", "<th scope=\"col\">Manches gagnées</th>", "<td>Alpha</td>", "<td>Bravo</td>"]
+    {
         assert!(html.contains(expected), "{expected} absent de {html}");
     }
 }

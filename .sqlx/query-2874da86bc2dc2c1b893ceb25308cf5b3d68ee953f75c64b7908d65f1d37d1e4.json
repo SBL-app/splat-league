@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select 1 from roster_moves where season_id = $1 and user_id = $2\n                        and status in ('pending_player', 'pending_staff'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2874da86bc2dc2c1b893ceb25308cf5b3d68ee953f75c64b7908d65f1d37d1e4"
+}

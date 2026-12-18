@@ -22,6 +22,11 @@ main { max-width: var(--content-width); margin: 0 auto; padding: var(--space-3);
 table { border-collapse: collapse; width: 100%; background: var(--color-surface); }
 th, td { padding: var(--space-1) 0.6rem; border-bottom: 1px solid var(--color-border); text-align: right; }
 th:nth-child(2), td:nth-child(2) { text-align: left; }
+caption { text-align: left; font-weight: bold; padding: var(--space-1) 0; }
+nav[aria-label] { margin-bottom: var(--space-2); }
+.division-week-current { border-left: 4px solid var(--color-text); padding-left: var(--space-2); }
+.division-schedule td, .division-schedule th { text-align: left; }
+progress { width: 100%; display: block; }
 a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .banner { margin: 0; padding: var(--space-2) var(--space-3); background: #fff3cd; border-bottom: 1px solid var(--color-border); }
 .field label { display: block; font-weight: bold; }

@@ -85,11 +85,19 @@ pub enum Error {
     UseRosterMove,
     #[error("règle de roster : {0}")]
     RosterRule(#[from] splat_core::roster::MoveError),
-    #[error("seul le capitaine de l'autre équipe peut accepter ce créneau")]
-    NotOpponentCaptain,
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 
+    #[error("mouvements de joueurs possibles uniquement à partir de la semaine 1 de la saison")]
+    NotInSeason,
+    #[error("mouvement refusé : {0}")]
+    RosterRule(splat_core::roster::MoveError),
+    #[error("le joueur a déjà un mouvement en attente pour cette saison")]
+    MovePending,
+    #[error("mouvement introuvable")]
+    MoveNotFound,
+    #[error("seul le joueur concerné peut répondre à ce mouvement")]
+    NotMovePlayer,
     #[error("ce match n'est pas planifiable dans cet état")]
     MatchNotSchedulable,
     #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
@@ -105,6 +113,19 @@ pub enum Error {
     InvalidWeekConfig(String),
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]
     WeekLocked,
+
+    #[error("le match n'accepte plus de saisie de score")]
+    MatchNotPlayable,
+    #[error("semaine en pick/ban : les manches se saisissent pendant le pick/ban")]
+    PickbanMatch,
+    #[error("cartes de la semaine non configurées")]
+    WeekNotConfigured,
+    #[error("score invalide : {0}")]
+    InvalidScore(#[from] splat_core::score::ScoreError),
+    #[error("pas capitaine de l'équipe adverse")]
+    NotOpponentCaptain,
+    #[error("la raison est obligatoire")]
+    EmptyReason,
 
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),
