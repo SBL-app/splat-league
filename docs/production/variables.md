@@ -16,7 +16,7 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `POSTGRES_USER` | postgres, migrate, web, bot, backup | non | générée | oui | nouvelle valeur, nouvelle base |
 | `POSTGRES_DB` | postgres, migrate, web, bot, backup | non | générée | oui | nouvelle valeur, nouvelle base |
 | `POSTGRES_PASSWORD` | postgres, migrate, web, bot, backup | **oui** | générée : `openssl rand -hex 32` | oui | nouveau, ne pas réutiliser l'ancien |
-| `DATABASE_URL` | migrate, web, bot | **oui** (contient le mot de passe) | dérivée | oui | composée dans `docker-compose.prod.yml` à partir des trois précédentes, jamais écrite à la main |
+| `DATABASE_URL` | migrate, web, bot, backup | **oui** (contient le mot de passe) | dérivée | oui | composée dans `docker-compose.prod.yml` à partir des trois précédentes, jamais écrite à la main |
 | `SESSION_SECRET` | web | **oui** | générée : `openssl rand -hex 32` | oui | liste séparée par des virgules : le premier signe, tous sont acceptés à la vérification (rotation) |
 | `DISCORD_CLIENT_ID` | web, bot, `register-commands` | non | Discord (application de production) | oui | reprise de l'application existante |
 | `DISCORD_CLIENT_SECRET` | web | **oui** | reprise | oui | |
@@ -29,11 +29,19 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `LEGACY_API_DOMAIN` | caddy | non | — | oui | redirigé vers le site |
 | `MONITORING_DOMAIN` | caddy | non | reprise | oui | |
 | `ACME_EMAIL` | caddy | non | — | oui | |
-| `ACME_CA` | caddy | non | — | non | vide en production ; environnement de test de Let's Encrypt pour une répétition |
+| `ACME_CA` | caddy | non | — | non | non définie en production (définie mais vide, Caddy plante) ; environnement de test de Let's Encrypt pour une répétition |
 | `APP_VERSION`, `APP_COMMIT` | tous (images) | non | dérivée | oui | écrites par le CD dans `deploy.env`, pas dans `.env` |
 | `IMAGE_PREFIX` | compose | non | dérivée | oui | écrite par le CD dans `deploy.env`, pas dans `.env` |
 | `COMPOSE_PROFILES` | compose | non | — | non | vide avant la bascule, `live` après |
-| `BACKUP_*`, `TZ` | backup | non | — | selon #37 | liste exacte fixée par #37, sauf `BACKUP_UPTIME_KUMA_PUSH_URL` (secret, ci-dessous) |
+| `TZ` | backup | non | — | non | défaut `Europe/Paris` ; fuseau de `BACKUP_CRON` |
+| `BACKUP_CRON` | backup | non | — | non | défaut `30 3 * * *` |
+| `BACKUP_KEEP_DAILY` | backup | non | — | non | défaut `7` |
+| `BACKUP_KEEP_WEEKLY` | backup | non | — | non | défaut `4` |
+| `BACKUP_WEEKLY_DAY` | backup | non | — | non | défaut `7` (1 = lundi … 7 = dimanche) |
+| `BACKUP_COMPRESSION_LEVEL` | backup | non | — | non | défaut `6` |
+| `BACKUP_RUN_ON_START` | backup | non | — | non | défaut `0` ; `1` : un dump au démarrage |
+| `BACKUP_POST_HOOK` | backup | **secret possible** (peut contenir des identifiants de copie hors serveur) | — | non | commande shell après un dump réussi, chemin du dump en `$1` |
+| `BACKUP_HOST_PATH` | compose (backup) | non | — | oui | dossier de l'hôte monté sur `/backups` |
 | `BACKUP_UPTIME_KUMA_PUSH_URL` | backup | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | |
 | `UPTIME_KUMA_PUSH_URL` | bot | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | |
 | `ALERT_DISCORD_WEBHOOK` | backup, web | **oui** | Discord ; reprise possible | non | |
