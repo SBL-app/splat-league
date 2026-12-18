@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.id, s.name from divisions d join seasons s on s.id = d.season_id\n         where d.id = $1 and d.kind = 'preseason' and s.status <> 'draft'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dfa34a186e71397ed4181bd86b0b9bee92945cdd41d587b30c808de0372169f8"
+}
