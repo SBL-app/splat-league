@@ -48,6 +48,7 @@ pub fn match_status_badge(status: MatchStatus) -> Badge {
         MatchStatus::Disputed => badge("contesté", Tone::Danger),
         MatchStatus::StaffDecision => badge("décision du staff", Tone::Warning),
         MatchStatus::Forfeit => badge("forfait", Tone::Danger),
+        MatchStatus::NotPlayed => badge("non joué", Tone::Neutral),
     }
 }
 

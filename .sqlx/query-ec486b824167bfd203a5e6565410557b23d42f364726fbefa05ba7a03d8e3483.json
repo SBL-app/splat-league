@@ -30,7 +30,8 @@
                 "regular",
                 "catchup",
                 "tiebreak",
-                "playoff"
+                "playoff",
+                "preseason"
               ]
             }
           }

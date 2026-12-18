@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% block title %}{{ team_name }} – Splat League{% endblock %}
+{% block content %}
+<div class="team-head">
+  {% call data::team_avatar(team_name.as_str(), 64) %}{% endcall %}
+  <div>
+    {% call ui::page_header(title=team_name.as_str(), subtitle=season_name.as_str()) %}{% endcall %}
+  </div>
+</div>
+<p>{% call data::season_status_badge(season_status) %}{% endcall %}{% if let Some(d) = division %} Division : {{ d }}{% endif %}</p>
+
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+
+{% if in_season %}
+<p class="team-notice" role="status">La saison est en cours : les mouvements de roster passent par une demande validée par le staff.</p>
+{% endif %}
+
+{% if let Some(i) = invite %}
+{% call ui::card(accent=true) %}
+<h2>Lien d'invitation</h2>
+<div class="team-invite">
+  <input id="invite-link" type="text" readonly value="{{ i.url }}" aria-label="Lien d'invitation">
+  <span data-copy-for="invite-link">{% call ui::button(variant="secondary", type="button") %}Copier{% endcall %}</span>
+</div>
+<p class="field-hint">Valable jusqu'au {{ i.expires }}. Chaque personne qui ouvre ce lien peut rejoindre l'équipe.</p>
+{% endcall %}
+<script>
+document.querySelectorAll("[data-copy-for]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var f = document.getElementById(b.dataset.copyFor);
+    f.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(f.value);
+  });
+});
+</script>
+{% endif %}
+
+<h2>Roster</h2>
+{% call data::table(caption="Roster") %}
+<thead><tr><th>Joueur</th><th>Compte Discord</th><th>Rôle</th><th>Depuis</th>{% if is_captain && roster_open %}<th>Actions</th>{% endif %}</tr></thead>
+<tbody>
+  {% for m in rows %}
+  <tr>
+    <td>{{ m.name }}{% if m.is_me %} (moi){% endif %}</td>
+    <td>{{ m.discord }}</td>
+    <td>{% if m.is_captain %}{% call data::status_badge("info", false) %}Capitaine{% endcall %}{% else %}Joueur{% endif %}</td>
+    <td>{{ m.joined }}</td>
+    {% if is_captain && roster_open %}
+    <td class="team-actions">
+      <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/capitaine">
+        <input type="hidden" name="user_id" value="{{ m.user_id }}">
+        <input type="hidden" name="captain" value="{% if m.is_captain %}false{% else %}true{% endif %}">
+        {% call ui::button(variant="secondary") %}{% if m.is_captain %}Retirer capitaine{% else %}Nommer capitaine{% endif %}{% endcall %}
+      </form>
+      {% if !m.is_me %}
+      <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/retirer">
+        <input type="hidden" name="user_id" value="{{ m.user_id }}">
+        {% call ui::button(variant="danger") %}Retirer du roster{% endcall %}
+      </form>
+      {% endif %}
+    </td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+</tbody>
+{% endcall %}
+
+{% if roster_open %}
+<div class="team-buttons">
+  {% if is_captain %}
+  <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/invitation">
+    {% call ui::button() %}Créer un lien d'invitation{% endcall %}
+  </form>
+  {% endif %}
+  <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/quitter">
+    {% call ui::button(variant="danger") %}Quitter l'équipe{% endcall %}
+  </form>
+</div>
+{% endif %}
+{% endblock %}
