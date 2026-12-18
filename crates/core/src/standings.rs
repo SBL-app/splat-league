@@ -13,6 +13,7 @@ pub enum MatchKind {
     Regular,
     Tiebreak,
     Playoff,
+    Preseason,
 }
 
 #[derive(Debug, Clone)]
@@ -250,6 +251,14 @@ mod tests {
     fn playoffs_hors_classement() {
         let po = PlayedMatch { kind: MatchKind::Playoff, team_a: "B", team_b: "A", score_a: 4, score_b: 0 };
         let rows = compute_standings(&["A", "B"], &[reg("A", "B", 4, 3), po]).unwrap();
+        assert_eq!((rows[0].team_id, rows[0].played, rows[0].points, rows[0].games_won, rows[0].rank), ("A", 1, 3, 4, 1));
+        assert_eq!((rows[1].team_id, rows[1].played, rows[1].points, rows[1].games_won, rows[1].rank), ("B", 1, 0, 3, 2));
+    }
+
+    #[test]
+    fn preseason_hors_classement() {
+        let pre = PlayedMatch { kind: MatchKind::Preseason, team_a: "B", team_b: "A", score_a: 4, score_b: 0 };
+        let rows = compute_standings(&["A", "B"], &[reg("A", "B", 4, 3), pre]).unwrap();
         assert_eq!((rows[0].team_id, rows[0].played, rows[0].points, rows[0].games_won, rows[0].rank), ("A", 1, 3, 4, 1));
         assert_eq!((rows[1].team_id, rows[1].played, rows[1].points, rows[1].games_won, rows[1].rank), ("B", 1, 0, 3, 2));
     }

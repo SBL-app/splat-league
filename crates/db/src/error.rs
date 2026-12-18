@@ -92,11 +92,34 @@ pub enum Error {
     MoveNotFound,
     #[error("seul le joueur concerné peut répondre à ce mouvement")]
     NotMovePlayer,
+    #[error("ce match n'est pas planifiable dans cet état")]
+    MatchNotSchedulable,
+    #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
+    SlotOutOfWeek,
+    #[error("créneau introuvable")]
+    SlotNotFound,
+    #[error("créneau plus ouvert ou dépassé")]
+    SlotNotOpen,
+    #[error("seul l'auteur peut retirer ce créneau")]
+    NotSlotAuthor,
 
     #[error("configuration de semaine invalide : {0}")]
     InvalidWeekConfig(String),
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]
     WeekLocked,
+
+    #[error("le match n'accepte plus de saisie de score")]
+    MatchNotPlayable,
+    #[error("semaine en pick/ban : les manches se saisissent pendant le pick/ban")]
+    PickbanMatch,
+    #[error("cartes de la semaine non configurées")]
+    WeekNotConfigured,
+    #[error("score invalide : {0}")]
+    InvalidScore(#[from] splat_core::score::ScoreError),
+    #[error("pas capitaine de l'équipe adverse")]
+    NotOpponentCaptain,
+    #[error("la raison est obligatoire")]
+    EmptyReason,
 
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),
