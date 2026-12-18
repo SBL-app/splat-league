@@ -165,7 +165,10 @@ async fn rapport_avec_alerte_d_egalite(db: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Clôture de la saison") && html.contains("Tous les matchs sont terminés."), "{html}");
     assert!(html.contains("card-accent") && html.contains("role=\"alert\"") && html.contains("Égalité persistante au rang 1"));
-    assert!(html.contains("Alpha contre Bravo") && html.contains("rank-badge"));
+    // Paires du groupe dans l'ordre du classement (ids aléatoires) : une case par paire, ordre libre.
+    assert!(html.contains("Alpha contre Bravo") || html.contains("Bravo contre Alpha"), "{html}");
+    assert_eq!(html.matches("name=\"pair\"").count(), 3);
+    assert!(html.contains("rank-badge"));
     assert!(html.contains("Clore la saison"));
     assert_eq!(c.count("select count(*) from bot_events where kind = 'season.tie_detected'").await, 1);
     c.get(&c.base(), &c.admin).await;
