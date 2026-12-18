@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, organization_id, division_id, week_id, team_a_id, team_b_id,\n                  kind as \"kind: _\", status as \"status: _\", scheduled_at as \"scheduled_at: _\",\n                  forfeit_loser, playoff_round, playoff_position\n           from matches where division_id = $1\n           order by playoff_round nulls first, playoff_position nulls first, created_at, id",
+  "query": "select id, organization_id, division_id, week_id, team_a_id, team_b_id,\n                  kind as \"kind: _\", status as \"status: _\", scheduled_at as \"scheduled_at: _\",\n                  forfeit_loser, playoff_round, playoff_position, historical_score_a, historical_score_b\n           from matches where division_id = $1\n           order by playoff_round nulls first, playoff_position nulls first, created_at, id",
   "describe": {
     "columns": [
       {
@@ -161,6 +161,28 @@
             "name": "playoff_position"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "historical_score_a",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "historical_score_a"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "historical_score_b",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "historical_score_b"
+          }
+        }
       }
     ],
     "parameters": {
@@ -180,8 +202,10 @@
       true,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "7f4a544c36649c5fff5ac6a497c9d3056478b4b200f974c1b1a321393d4b8833"
+  "hash": "ca7de487bbe9441431d4c69e92f2e6242eaa2f2524aa2282a59dd4c5984a5e39"
 }
