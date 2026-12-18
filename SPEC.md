@@ -116,6 +116,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
   - cartes imposées : saisie à la fin du match.
 - Score final soumis au **capitaine adverse** : validation explicite ou **automatique après 24 h**. Contestation → décision du staff (référent notifié).
 - Points : victoire **3**, défaite **0**. Forfait = **4-0**. Pas de double forfait.
+- **Matchs repris de l'ancienne plateforme** : seul le score du match est connu, pas les manches. Il est stocké tel quel sur le match et compte au classement comme un score saisi (points, différence de manches, confrontation directe). Il n'apparaît pas dans les statistiques par carte, mode ou joueur. L'application ne crée jamais un tel score.
 - Départage : points → **différence de manches** → confrontation directe → **match(s) de départage**.
 - Égalité en cours de saison : normale, rang partagé, aucune alerte.
 - Égalité persistante à la clôture (cas possible : égalité circulaire à 3+ équipes) : alerte staff ; le staff crée un ou plusieurs **matchs de départage** (Bo7, même déroulé qu'un match normal) dans une semaine de départage. Ils ne comptent ni dans les points ni dans la différence de manches : ils ne servent qu'à ordonner les équipes encore à égalité.
@@ -183,8 +184,8 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ## 15. Exploitation
 
-- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md` (à venir, #36).
-- **Sauvegarde** : dump PostgreSQL quotidien, rétention 7 quotidiens + 4 hebdomadaires, restauration testée automatiquement. Détail : `docs/production/sauvegarde.md` (à venir, #37).
+- **Migrations** : jamais au démarrage d'un service ; une étape de déploiement explicite et unique, avant le redémarrage des services ; migrations « expand/contract » pour qu'un retour au code précédent reste possible sans retour de base. Détail : `docs/production/migrations.md`.
+- **Sauvegarde** : dump PostgreSQL quotidien, rétention 7 quotidiens + 4 hebdomadaires, restauration testée automatiquement. Détail : `docs/production/sauvegarde.md` (restauration testée par `deploy/backup/test-restore.sh`).
 - **Déploiement** : sur push de `main` et déclenchement manuel uniquement ; un workflow qui lit une clé de déploiement n'est jamais déclenchable par une pull request (le dépôt est public).
-- **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` (à venir, #39) ; aucune valeur dans le dépôt.
+- **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` ; aucune valeur dans le dépôt.
 - **Supervision** : chaque service expose ou pousse un signal de santé ; la version déployée est lisible publiquement.

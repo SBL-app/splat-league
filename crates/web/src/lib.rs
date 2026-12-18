@@ -3,8 +3,10 @@
 pub mod admin;
 pub mod auth;
 pub mod config;
+mod legacy;
 mod me;
 mod pages;
+mod public;
 pub mod roles;
 pub mod session;
 
@@ -35,8 +37,12 @@ impl AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(pages::home))
-        .route("/divisions/{division_id}", get(pages::division))
+        .route("/", get(public::home))
+        .route("/saisons", get(public::seasons))
+        .route("/saisons/{season_id}", get(public::season))
+        .route("/divisions/{division_id}", get(public::division))
+        .route("/matchs/{match_id}", get(public::match_detail))
+        .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
@@ -48,7 +54,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
         .route("/admin/saisons/{season_id}/divisions", post(admin::division_create))
         .route("/admin/saisons/{season_id}/divisions/{division_id}/{action}", post(admin::division_action))
-        .route("/moi", get(me::show).post(me::declare))
+        .merge(legacy::routes())
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))

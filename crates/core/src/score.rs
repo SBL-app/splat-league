@@ -96,6 +96,43 @@ pub fn forfeit_score(loser: Side) -> Score {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcludedStatus {
+    Validated,
+    Forfeit,
+}
+
+/// Match terminé : ce qu'il faut pour en déduire le score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConcludedMatch {
+    pub status: ConcludedStatus,
+    pub forfeit_loser: Option<Side>,
+    /// Score repris de l'ancienne plateforme, sans manches (#46).
+    pub historical_score: Option<(i32, i32)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MatchScoreError {
+    #[error(transparent)]
+    Score(#[from] ScoreError),
+    #[error("score historique et manches à la fois")]
+    HistoricalWithGames,
+}
+
+/// Score d'un match terminé : forfait, sinon score historique, sinon manches.
+pub fn match_score(m: &ConcludedMatch, games: &[Game]) -> Result<Score, MatchScoreError> {
+    match (m.status, m.historical_score) {
+        (ConcludedStatus::Forfeit, _) => Ok(forfeit_score(m.forfeit_loser.unwrap_or(Side::B))),
+        (ConcludedStatus::Validated, Some((a, b))) => {
+            if games.iter().any(|g| g.number >= 1) {
+                return Err(MatchScoreError::HistoricalWithGames);
+            }
+            Ok(Score { a, b, winner: if a > b { Side::A } else { Side::B } })
+        }
+        (ConcludedStatus::Validated, None) => Ok(compute_score(games)?),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +167,28 @@ mod tests {
     fn forfait() {
         assert_eq!(forfeit_score(B), Score { a: 4, b: 0, winner: A });
         assert_eq!(forfeit_score(A), Score { a: 0, b: 4, winner: B });
+    }
+
+    fn cm(status: ConcludedStatus, loser: Option<Side>, hist: Option<(i32, i32)>) -> ConcludedMatch {
+        ConcludedMatch { status, forfeit_loser: loser, historical_score: hist }
+    }
+    fn hist(a: i32, b: i32) -> ConcludedMatch {
+        cm(ConcludedStatus::Validated, None, Some((a, b)))
+    }
+    #[test]
+    fn match_score_historique() {
+        assert_eq!(match_score(&hist(4, 1), &[]), Ok(Score { a: 4, b: 1, winner: A }));
+        assert_eq!(match_score(&hist(2, 4), &[]), Ok(Score { a: 2, b: 4, winner: B }));
+        assert_eq!(match_score(&hist(3, 2), &[]), Ok(Score { a: 3, b: 2, winner: A }));
+        assert_eq!(match_score(&hist(4, 1), &[g(1, A)]), Err(MatchScoreError::HistoricalWithGames));
+        assert_eq!(match_score(&hist(4, 1), &[g(0, B)]), Ok(Score { a: 4, b: 1, winner: A }));
+    }
+    #[test]
+    fn match_score_forfait_et_manches() {
+        let f = cm(ConcludedStatus::Forfeit, Some(B), None);
+        assert_eq!(match_score(&f, &[]), Ok(forfeit_score(B)));
+        let v = cm(ConcludedStatus::Validated, None, None);
+        assert_eq!(match_score(&v, &[]), Err(MatchScoreError::Score(ScoreError::Empty)));
+        assert_eq!(match_score(&v, &seq(&[A, A, A, A])), Ok(Score { a: 4, b: 0, winner: A }));
     }
 }

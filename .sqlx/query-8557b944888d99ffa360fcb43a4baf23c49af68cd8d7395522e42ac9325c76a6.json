@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, match_id, opened_by, reason, status as \"status: _\", resolved_by, resolution\n           from disputes where match_id = $1 order by created_at desc, id limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "match_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "opened_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "opened_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "dispute_status",
+            "kind": {
+              "Enum": [
+                "open",
+                "resolved"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "resolved_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "resolved_by"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "resolution",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "disputes",
+            "name": "resolution"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8557b944888d99ffa360fcb43a4baf23c49af68cd8d7395522e42ac9325c76a6"
+}
