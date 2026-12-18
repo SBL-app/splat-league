@@ -67,7 +67,7 @@ async fn active_season_team_of(conn: &mut PgConnection, season_id: Uuid, user_id
     .await?)
 }
 
-pub(crate) async fn is_captain(conn: &mut PgConnection, user_id: Uuid, season_team_id: Uuid) -> Result<bool> {
+pub async fn is_captain(conn: &mut PgConnection, user_id: Uuid, season_team_id: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar!(
         "select exists (select 1 from roster_entries where season_team_id = $1 and user_id = $2 and is_captain and left_at is null)",
         season_team_id,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select organization_id, week_id, team_a_id, team_b_id, status as \"status: _\", reported_by\n           from matches where id = $1 for update",
+  "query": "select organization_id, week_id, team_a_id, team_b_id, status as \"status: _\", reported_by, validation_deadline as \"validation_deadline: _\"\n           from matches where id = $1 for update",
   "describe": {
     "columns": [
       {
@@ -84,6 +84,17 @@
             "name": "reported_by"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "validation_deadline: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "validation_deadline"
+          }
+        }
       }
     ],
     "parameters": {
@@ -97,8 +108,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "5cbd729863cf72d4249ce8fc40f28384bfaa92338da645364f1945dff8337bac"
+  "hash": "f080d56344a892e120c5a1c39876f5df1dbcc5411fff73739f451c0ae4675bb1"
 }

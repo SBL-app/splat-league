@@ -86,12 +86,12 @@ async fn saisie_puis_confirmation_adverse(db: PgPool) {
     assert_eq!(r.validation_deadline, Some(at("2027-01-07T21:00:00Z")));
     assert_eq!(r.games.len(), 6);
 
-    assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_a).await, Err(Error::NotOpponentCaptain)));
+    assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_a, now).await, Err(Error::NotOpponentCaptain)));
     let outsider = c.s.user("x").await;
-    assert!(matches!(confirm_score(&c.s.db, c.m, outsider).await, Err(Error::NotOpponentCaptain)));
-    confirm_score(&c.s.db, c.m, c.cap_b).await.unwrap();
+    assert!(matches!(confirm_score(&c.s.db, c.m, outsider, now).await, Err(Error::NotOpponentCaptain)));
+    confirm_score(&c.s.db, c.m, c.cap_b, now).await.unwrap();
     assert_eq!(match_result(&c.s.db, c.m).await.unwrap().status, MatchStatus::Validated);
-    assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_b).await, Err(Error::InvalidTransition(_))));
+    assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_b, now).await, Err(Error::InvalidTransition(_))));
     assert!(matches!(submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await, Err(Error::MatchNotPlayable)));
 
     let st = division_standings(&c.s.db, c.division).await.unwrap().unwrap();
@@ -126,9 +126,9 @@ async fn contestation_puis_decision_staff(db: PgPool) {
     let c = ctx(db, "imposed").await;
     let now = at("2027-01-06T21:00:00Z");
     submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await.unwrap();
-    assert!(matches!(contest_score(&c.s.db, c.m, c.cap_b, "  ").await, Err(Error::EmptyReason)));
-    assert!(matches!(contest_score(&c.s.db, c.m, c.cap_a, "non").await, Err(Error::NotOpponentCaptain)));
-    contest_score(&c.s.db, c.m, c.cap_b, "mauvais score").await.unwrap();
+    assert!(matches!(contest_score(&c.s.db, c.m, c.cap_b, "  ", now).await, Err(Error::EmptyReason)));
+    assert!(matches!(contest_score(&c.s.db, c.m, c.cap_a, "non", now).await, Err(Error::NotOpponentCaptain)));
+    contest_score(&c.s.db, c.m, c.cap_b, "mauvais score", now).await.unwrap();
     assert_eq!(match_result(&c.s.db, c.m).await.unwrap().status, MatchStatus::Disputed);
     assert_eq!(open_disputes(&c.s.db, c.s.org, None).await.unwrap().len(), 1);
     assert_eq!(open_disputes(&c.s.db, c.s.org, Some(c.division)).await.unwrap().len(), 1);
@@ -150,7 +150,7 @@ async fn litige_rejete_score_conserve(db: PgPool) {
     let now = at("2027-01-06T21:00:00Z");
     assert!(matches!(resolve_dispute_keep_score(&c.s.db, c.m, c.staff, "x").await, Err(Error::InvalidTransition(_))));
     submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await.unwrap();
-    contest_score(&c.s.db, c.m, c.cap_b, "non").await.unwrap();
+    contest_score(&c.s.db, c.m, c.cap_b, "non", now).await.unwrap();
     resolve_dispute_keep_score(&c.s.db, c.m, c.staff, "score correct").await.unwrap();
     let r = match_result(&c.s.db, c.m).await.unwrap();
     assert_eq!((r.status, r.score.unwrap().a), (MatchStatus::Validated, 4));
@@ -188,4 +188,29 @@ async fn file_staff_decision(db: PgPool) {
     assert!(matches_awaiting_staff(&c.s.db, c.s.org, None).await.unwrap().is_empty());
     sqlx::query("update matches set status = 'staff_decision' where id = $1").bind(c.m).execute(&c.s.db).await.unwrap();
     assert_eq!(matches_awaiting_staff(&c.s.db, c.s.org, Some(c.division)).await.unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn auteur_plus_capitaine_et_echeance(db: PgPool) {
+    let c = ctx(db, "imposed").await;
+    let now = at("2027-01-06T21:00:00Z");
+    submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await.unwrap();
+    // L'auteur perd le rôle de capitaine ; un autre joueur de son équipe le devient.
+    sqlx::query("update roster_entries set is_captain = false where user_id = $1").bind(c.cap_a).execute(&c.s.db).await.unwrap();
+    let new_cap: Uuid = sqlx::query_scalar(
+        "update roster_entries set is_captain = true where id = (select id from roster_entries
+           where season_team_id = (select team_a_id from matches where id = $1) and not is_captain limit 1) returning user_id",
+    )
+    .bind(c.m)
+    .fetch_one(&c.s.db)
+    .await
+    .unwrap();
+    assert!(matches!(confirm_score(&c.s.db, c.m, new_cap, now).await, Err(Error::NotOpponentCaptain)));
+    assert!(matches!(contest_score(&c.s.db, c.m, new_cap, "non", now).await, Err(Error::NotOpponentCaptain)));
+
+    // Échéance passée : plus de confirmation ni de contestation, seule la tâche automatique valide.
+    let late = at("2027-01-07T21:00:00Z");
+    assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_b, late).await, Err(Error::InvalidTransition(_))));
+    assert!(matches!(contest_score(&c.s.db, c.m, c.cap_b, "non", late).await, Err(Error::InvalidTransition(_))));
+    confirm_score(&c.s.db, c.m, c.cap_b, at("2027-01-07T20:59:59Z")).await.unwrap();
 }
