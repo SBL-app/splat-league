@@ -82,6 +82,16 @@ pub enum Error {
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 
+    #[error("mouvements de joueurs possibles uniquement à partir de la semaine 1 de la saison")]
+    NotInSeason,
+    #[error("mouvement refusé : {0}")]
+    RosterRule(splat_core::roster::MoveError),
+    #[error("le joueur a déjà un mouvement en attente pour cette saison")]
+    MovePending,
+    #[error("mouvement introuvable")]
+    MoveNotFound,
+    #[error("seul le joueur concerné peut répondre à ce mouvement")]
+    NotMovePlayer,
     #[error("ce match n'est pas planifiable dans cet état")]
     MatchNotSchedulable,
     #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
