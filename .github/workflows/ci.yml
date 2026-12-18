@@ -106,3 +106,7 @@ jobs:
 
       - name: Smoke test des images web et bot
         run: scripts/docker-smoke-web.sh
+
+      # Image `backup` : dump, restauration dans une base neuve, comparaison ligne à ligne, rotation, alertes.
+      - name: Test de sauvegarde et restauration
+        run: deploy/backup/test-restore.sh
