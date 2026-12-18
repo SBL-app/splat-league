@@ -1,0 +1,45 @@
+{% import "components/layout.html" as ui %}
+{% if let Some(sec) = slots %}
+{% call ui::card(class="match-slots") %}
+<h2>Planification</h2>
+<p>Semaine du match : {{ sec.week }} (heure de l'organisation).</p>
+{% if sec.slots.is_empty() %}
+<p>Aucun créneau proposé pour le moment.</p>
+{% else %}
+<ul class="match-slots-list">
+  {% for s in sec.slots %}
+  <li>
+    <strong>{{ s.when }}</strong> — proposé par {{ s.author }}{% if !s.team.is_empty() %} ({{ s.team }}){% endif %}, {{ s.status }}
+    {% if s.can_accept %}
+    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/accepter" class="match-slots-action">
+      {% call ui::button() %}Accepter{% endcall %}
+    </form>
+    {% endif %}
+    {% if s.can_withdraw %}
+    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/retirer" class="match-slots-action">
+      {% call ui::button(variant="secondary") %}Retirer{% endcall %}
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% call ui::form_error(sec.error.as_str()) %}{% endcall %}
+{% if sec.can_propose %}
+<form method="post" action="/matchs/{{ sec.match_id }}/creneaux">
+  {% call ui::field("Proposer un créneau", "slot-starts-at", hint=sec.week.as_str()) %}
+  <input id="slot-starts-at" type="datetime-local" name="starts_at" value="{{ sec.value }}" min="{{ sec.min }}" max="{{ sec.max }}" required aria-describedby="slot-starts-at-hint">
+  {% endcall %}
+  {% call ui::button() %}Proposer{% endcall %}
+</form>
+{% endif %}
+{% if sec.can_set %}
+<form method="post" action="/matchs/{{ sec.match_id }}/creneaux/fixer">
+  {% call ui::field("Fixer l'heure (staff)", "slot-set-at", hint="Sans contrainte de semaine ; retire les créneaux ouverts.") %}
+  <input id="slot-set-at" type="datetime-local" name="starts_at" value="{{ sec.value }}" required aria-describedby="slot-set-at-hint">
+  {% endcall %}
+  {% call ui::button(variant="secondary") %}Fixer l'heure{% endcall %}
+</form>
+{% endif %}
+{% endcall %}
+{% endif %}
