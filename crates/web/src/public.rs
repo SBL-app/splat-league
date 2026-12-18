@@ -17,7 +17,7 @@ use splat_db::{MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::current_organization;
-use crate::pages::username;
+use crate::pages::{Viewer, username};
 use crate::{AppError, AppState, render};
 
 fn not_found(what: &str) -> AppError {
@@ -92,7 +92,7 @@ async fn timezone(state: &AppState) -> Result<(String, TimeZone), AppError> {
 #[derive(Template)]
 #[template(path = "public/home.html")]
 struct Home {
-    user: Option<String>,
+    user: Option<Viewer>,
     organization: String,
     summary: HomeSummary,
 }
@@ -108,7 +108,7 @@ pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<
 #[derive(Template)]
 #[template(path = "public/seasons.html")]
 struct Seasons {
-    user: Option<String>,
+    user: Option<Viewer>,
     seasons: Vec<(SeasonWithDivisions, &'static str)>,
 }
 
@@ -143,7 +143,7 @@ struct WeekView {
 #[derive(Template)]
 #[template(path = "public/season.html")]
 struct Season {
-    user: Option<String>,
+    user: Option<Viewer>,
     name: String,
     status_label: &'static str,
     divisions: Vec<DivisionView>,
@@ -203,7 +203,7 @@ struct ScheduleWeekView {
 #[derive(Template)]
 #[template(path = "public/division.html")]
 struct Division {
-    user: Option<String>,
+    user: Option<Viewer>,
     standings: DivisionStandings,
     season_id: Uuid,
     weeks: Vec<ScheduleWeekView>,
@@ -268,7 +268,7 @@ struct RosterView {
 #[derive(Template)]
 #[template(path = "public/match.html")]
 struct MatchDetail {
-    user: Option<String>,
+    user: Option<Viewer>,
     m: MatchPage,
     team_a: String,
     team_b: String,

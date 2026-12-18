@@ -137,7 +137,7 @@ pub struct SeasonPage {
 pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>> {
     let Some(s) = sqlx::query!(
         r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
-           from seasons where id = $1"#,
+           from seasons where id = $1 and status <> 'draft'"#,
         season_id
     )
     .fetch_optional(db)
@@ -245,7 +245,10 @@ async fn team_ref(db: &Db, known: &HashMap<Uuid, TeamRef>, season_team_id: Uuid)
 }
 
 pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<DivisionSchedule>> {
-    let Some(head) = crate::standings::division_head(db, division_id).await? else { return Ok(None) };
+    let Some(head) = crate::standings::division_head(db, division_id).await?.filter(|h| h.season_status != SeasonStatus::Draft)
+    else {
+        return Ok(None);
+    };
     let teams = division_teams(db, division_id).await?;
     let mut conn = db.acquire().await?;
     let matches = division_matches(&mut conn, division_id).await?;
@@ -383,6 +386,9 @@ pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
     })
     .collect();
     let head = crate::standings::division_head(db, m.division_id).await?.ok_or(Error::DivisionNotFound)?;
+    if head.season_status == SeasonStatus::Draft {
+        return Ok(None);
+    }
     let known = HashMap::new();
     let (roster_a, roster_b) = (team_roster(db, m.team_a_id).await?, team_roster(db, m.team_b_id).await?);
     Ok(Some(MatchPage {
@@ -421,7 +427,7 @@ pub async fn teams_directory(db: &Db, organization_id: Uuid) -> Result<Vec<TeamE
            from teams t
            left join lateral (
                select st.season_id, st.division_id from season_teams st join seasons s on s.id = st.season_id
-               where st.team_id = t.id order by s.first_monday desc limit 1
+               where st.team_id = t.id and s.status <> 'draft' order by s.first_monday desc limit 1
            ) last on true
            left join seasons s on s.id = last.season_id
            left join divisions d on d.id = last.division_id
@@ -492,7 +498,7 @@ pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
     let rows = sqlx::query!(
         r#"select st.id, st.division_id, s.id as season_id, s.name as season_name, s.status as "status: SeasonStatus"
            from season_teams st join seasons s on s.id = st.season_id
-           where st.team_id = $1 order by s.first_monday desc"#,
+           where st.team_id = $1 and s.status <> 'draft' order by s.first_monday desc"#,
         team_id
     )
     .fetch_all(db)
@@ -546,13 +552,15 @@ pub async fn player_page(db: &Db, user_id: Uuid) -> Result<Option<PlayerPage>> {
         Err(e) => return Err(e),
     };
     let rows = sqlx::query!(
-        r#"select distinct s.first_monday as "first_monday: SqlDate", s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,
+        r#"select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,
                   t.id as team_id, t.name as team_name
            from roster_entries re
            join season_teams st on st.id = re.season_team_id
            join seasons s on s.id = st.season_id
            join teams t on t.id = st.team_id
-           where re.user_id = $1 order by s.first_monday desc, s.id"#,
+           where re.user_id = $1 and s.status <> 'draft'
+           group by s.id, s.first_monday, st.id, t.id
+           order by s.first_monday desc, min(re.joined_at) desc, st.id"#,
         user_id
     )
     .fetch_all(db)

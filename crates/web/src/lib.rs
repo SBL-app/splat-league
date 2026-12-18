@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod config;
+mod me;
 mod pages;
 mod public;
 pub mod roles;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/saisons/{season_id}", get(public::season))
         .route("/divisions/{division_id}", get(public::division))
         .route("/matchs/{match_id}", get(public::match_detail))
+        .route("/moi", get(me::show).post(me::declare))
         .route("/admin", get(pages::admin))
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
