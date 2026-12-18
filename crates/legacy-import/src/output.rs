@@ -132,8 +132,6 @@ fn write_private(path: &Path, content: &str) -> Result<()> {
 
 /// Écrit les fichiers dans `dir` (déjà validé hors dépôt) et renvoie leurs chemins.
 pub fn write_all(dir: &Path, findings: &[Finding], summary: &Summary, problems: Option<&[Problem]>) -> Result<Vec<PathBuf>> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
     let model: serde_json::Map<_, _> = findings
         .iter()
         .filter(|f| f.needs_decision())
@@ -148,6 +146,13 @@ pub fn write_all(dir: &Path, findings: &[Finding], summary: &Summary, problems: 
     if let Some(p) = problems {
         files.push(("problemes.json", serde_json::to_string_pretty(p)?));
     }
+    write_files(dir, files)
+}
+
+/// Crée `dir` (déjà validé hors dépôt) en `0700` et y écrit les fichiers en `0600`. Renvoie leurs chemins.
+pub fn write_files(dir: &Path, files: Vec<(&str, String)>) -> Result<Vec<PathBuf>> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
     files
         .into_iter()
         .map(|(name, content)| {

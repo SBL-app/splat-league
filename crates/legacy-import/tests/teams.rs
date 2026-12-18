@@ -23,7 +23,7 @@ fn deux_variantes_sur_des_saisons_disjointes() {
     let mut s = with_teams(&[(1, "Foo Bar"), (2, "foo bar"), (3, "Rival")]);
     play(&mut s, 1, 1, 3, 1);
     play(&mut s, 2, 3, 2, 2);
-    s.registrations = vec![Registration { season_id: 2, team_id: 2 }];
+    s.registrations = vec![Registration { season_id: 2, team_id: 2, created_at: None }];
     s.users = vec![user(10, true), user(11, true), user(12, false)];
     s.members = vec![
         member(1, 10, "captain", "2024-05-01"),
@@ -84,7 +84,10 @@ fn near_keys(names: &[&str], same_season: bool) -> Vec<(String, bool)> {
     play(&mut s, 1, 1, 2, 1);
     if !same_season {
         s.games.clear(); // saisons distinctes : 1 en saison 1, 2 en saison 2
-        s.registrations = vec![Registration { season_id: 1, team_id: 1 }, Registration { season_id: 2, team_id: 2 }];
+        s.registrations = vec![
+            Registration { season_id: 1, team_id: 1, created_at: None },
+            Registration { season_id: 2, team_id: 2, created_at: None },
+        ];
     }
     analyze(&s, None)
         .findings

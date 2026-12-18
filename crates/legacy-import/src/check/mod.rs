@@ -13,6 +13,7 @@ mod rosters;
 mod structure;
 mod teams;
 
+pub use structure::rank;
 pub use teams::CaseMerge;
 
 /// Un cas à remettre au propriétaire. Les champs de contexte contiennent des noms : jamais dans un journal.

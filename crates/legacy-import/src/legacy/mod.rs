@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime};
 
 pub mod read;
 pub mod status;
@@ -49,6 +49,8 @@ pub struct Game {
     pub is_forfeit: bool,
     /// 1 ou 2 : l'équipe **forfaitaire**.
     pub forfeit_team: Option<i64>,
+    /// Heure locale sans fuseau (Doctrine), souvent NULL.
+    pub date: Option<DateTime>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,12 +58,14 @@ pub struct User {
     pub id: i64,
     pub discord_id: Option<String>,
     pub discord_username: Option<String>,
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Registration {
     pub season_id: i64,
     pub team_id: i64,
+    pub created_at: Option<DateTime>,
 }
 
 #[derive(Debug, Clone)]

@@ -1,6 +1,6 @@
 [package]
 name = "splat-legacy-import"
-description = "Reprise des données de l'ancienne base : lecture de la copie, constats et mode « à blanc » (binaire `etl`)."
+description = "Reprise des données de l'ancienne base : lecture de la copie, constats, mode « à blanc » et import (binaire `etl`)."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
@@ -10,13 +10,15 @@ rust-version.workspace = true
 name = "etl"
 path = "src/main.rs"
 
-# `splat-core` et `splat-db` (nouveau schéma) seront ajoutés avec #51 : ce ticket n'écrit rien dans la nouvelle base.
 [dependencies]
+splat-core.workspace = true
+splat-db.workspace = true
 anyhow.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 # Décomposition NFD des noms d'équipe (quasi-doublons) : déjà présente dans le graphe via sqlx.
 unicode-normalization = "0.1"
