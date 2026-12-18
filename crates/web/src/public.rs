@@ -68,6 +68,7 @@ pub fn match_status_label(s: MatchStatus) -> &'static str {
         MatchStatus::Disputed => "contesté",
         MatchStatus::StaffDecision => "décision du staff",
         MatchStatus::Forfeit => "forfait",
+        MatchStatus::NotPlayed => "non joué",
     }
 }
 
@@ -77,6 +78,7 @@ fn week_label(index: i32, kind: WeekKind) -> String {
         WeekKind::Catchup => format!("Semaine {index} (rattrapage)"),
         WeekKind::Tiebreak => format!("Semaine {index} (départage)"),
         WeekKind::Playoff => format!("Semaine {index} (playoffs)"),
+        WeekKind::Preseason => format!("Ronde {index} (pré-saison)"),
     }
 }
 

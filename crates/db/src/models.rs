@@ -16,14 +16,15 @@ macro_rules! pg_enum {
 pg_enum!(SeasonStatus, "season_status", [Draft, Registration, Running, Finished]);
 pg_enum!(RosterMoveKind, "roster_move_kind", [Add, Transfer, Leave]);
 pg_enum!(RosterMoveStatus, "roster_move_status", [PendingPlayer, PendingStaff, Approved, Rejected]);
-pg_enum!(WeekKind, "week_kind", [Regular, Catchup, Tiebreak, Playoff]);
+pg_enum!(WeekKind, "week_kind", [Regular, Catchup, Tiebreak, Playoff, Preseason]);
 pg_enum!(MapMode, "map_mode", [Imposed, Pickban]);
-pg_enum!(MatchKind, "match_kind", [Regular, Tiebreak, Playoff]);
+pg_enum!(MatchKind, "match_kind", [Regular, Tiebreak, Playoff, Preseason]);
 pg_enum!(
     MatchStatus,
     "match_status",
-    [Unscheduled, Scheduled, InProgress, AwaitingValidation, Validated, Disputed, StaffDecision, Forfeit]
+    [Unscheduled, Scheduled, InProgress, AwaitingValidation, Validated, Disputed, StaffDecision, Forfeit, NotPlayed]
 );
+pg_enum!(DivisionKind, "division_kind", [Division, Preseason]);
 pg_enum!(SlotStatus, "slot_status", [Open, Accepted, Withdrawn]);
 pg_enum!(PostponementStatus, "postponement_status", [PendingTeam, PendingStaff, Approved, Rejected]);
 pg_enum!(PickbanKind, "pickban_kind", [Ban, Pick]);
@@ -46,6 +47,7 @@ impl MatchKind {
             MatchKind::Regular => splat_core::standings::MatchKind::Regular,
             MatchKind::Tiebreak => splat_core::standings::MatchKind::Tiebreak,
             MatchKind::Playoff => splat_core::standings::MatchKind::Playoff,
+            MatchKind::Preseason => splat_core::standings::MatchKind::Preseason,
         }
     }
 }
