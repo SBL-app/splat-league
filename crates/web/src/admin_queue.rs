@@ -1,8 +1,8 @@
 //! Back-office `/admin/a-traiter` : file « à traiter » du staff (litiges, décisions du staff) et corrections de score.
 //!
 //! Chaque route passe par `require_role(Staff)` ; l'élément traité doit appartenir à l'organisation courante (404 sinon).
-//! Les sections « Mouvements » (#76) et « Reports » (#79) s'ajoutent dans `queue` : un partiel `admin/queue_*.html`
-//! et un appel de service.
+//! Section « Mouvements » (#76) : `admin/queue_moves.html`. La section « Reports » (#79) s'ajoute dans `queue_page` :
+//! un partiel `admin/queue_*.html` et un appel de service.
 
 use std::collections::HashMap;
 
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use splat_core::postpone::StaffReason;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_core::{Game, Side};
+use splat_db::moves::{decide_move, pending_moves};
 use splat_db::postponements::{self, QueuePostponement};
 use splat_db::scores::{self, Outcome};
 use splat_db::staff_queue::{self, MatchHead};
@@ -28,6 +29,7 @@ use uuid::Uuid;
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
 use crate::public::{fmt_date, fmt_datetime};
+use crate::team::{MoveRow, move_row};
 use crate::ui::BreadcrumbItem;
 use crate::{AppError, AppState, render};
 
@@ -109,6 +111,8 @@ struct QueuePage {
     postponements: Vec<PostponementRow>,
     /// Refus du service sur une décision de report, affiché dans la section « Reports ».
     postponement_error: String,
+    moves: Vec<MoveRow>,
+    move_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +127,7 @@ pub async fn queue(
     Query(q): Query<QueueQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    let t = queue_page(&state, user, q.division.unwrap_or_default(), String::new()).await?;
+    let t = queue_page(&state, user, q.division.unwrap_or_default(), String::new(), None).await?;
     Ok(render(&t).into_response())
 }
 
@@ -132,6 +136,7 @@ async fn queue_page(
     user: crate::auth::User,
     selected: String,
     postponement_error: String,
+    move_error: Option<String>,
 ) -> Result<QueuePage, AppError> {
     let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
@@ -175,6 +180,21 @@ async fn queue_page(
         .into_iter()
         .map(|p| postponement_row(p, &tz))
         .collect();
+    let moves = match &filter {
+        None => pending_moves(&state.db, org.id, None).await?,
+        Some(divs) => {
+            let mut all: Vec<splat_db::moves::MoveInfo> = vec![];
+            for d in divs {
+                for m in pending_moves(&state.db, org.id, Some(*d)).await? {
+                    if !all.iter().any(|a| a.id == m.id) {
+                        all.push(m);
+                    }
+                }
+            }
+            all
+        }
+    };
+    let moves = moves.into_iter().map(|m| move_row(m, &tz)).collect();
     Ok(QueuePage {
         user: Some(viewer_of(state, user).await?),
         crumbs: vec![BreadcrumbItem::link("Admin", "/admin"), BreadcrumbItem::current("À traiter")],
@@ -184,6 +204,8 @@ async fn queue_page(
         decisions,
         postponements,
         postponement_error,
+        moves,
+        move_error,
     })
 }
 
@@ -195,7 +217,7 @@ pub async fn postponement_approve(
     u: OriginalUri,
     p: Path<String>,
 ) -> Result<Response, AppError> {
-    decide(s, j, u, p, true).await
+    decide_postponement_post(s, j, u, p, true).await
 }
 
 pub async fn postponement_reject(
@@ -204,11 +226,11 @@ pub async fn postponement_reject(
     u: OriginalUri,
     p: Path<String>,
 ) -> Result<Response, AppError> {
-    decide(s, j, u, p, false).await
+    decide_postponement_post(s, j, u, p, false).await
 }
 
 /// Valider envoie le match dans la première semaine de rattrapage de la division ; refus du service → file en 422.
-async fn decide(
+async fn decide_postponement_post(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
@@ -228,8 +250,43 @@ async fn decide(
         Err(Error::WeekNotFound) => "Aucune semaine de rattrapage dans cette division : crée-la avant de valider ce report.",
         Err(e) => return Err(e.into()),
     };
-    let t = queue_page(&state, user, String::new(), error.into()).await?;
+    let t = queue_page(&state, user, String::new(), error.into(), None).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
+}
+
+// ---------- /admin/a-traiter/mouvements/{move_id}/… ----------
+
+pub async fn move_approve_post(s: State<AppState>, j: CookieJar, u: OriginalUri, p: Path<String>) -> Result<Response, AppError> {
+    decide(s, j, u, p, true).await
+}
+
+pub async fn move_reject_post(s: State<AppState>, j: CookieJar, u: OriginalUri, p: Path<String>) -> Result<Response, AppError> {
+    decide(s, j, u, p, false).await
+}
+
+/// Validation ou refus d'un mouvement en attente du staff ; refus du service → file en 422 avec le motif.
+async fn decide(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+    approve: bool,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let org = current_organization(&state).await?;
+    // Cloisonnement : seul un mouvement en attente de l'organisation courante se traite ici.
+    if !pending_moves(&state.db, org.id, None).await?.iter().any(|m| m.id == id) {
+        return Err(AppError::status(StatusCode::NOT_FOUND, "Mouvement introuvable ou déjà traité"));
+    }
+    match decide_move(&state.db, id, user.id, approve, jiff::Timestamp::now()).await {
+        Ok(_) => Ok(Redirect::to(BASE).into_response()),
+        Err(Error::Sqlx(e)) => Err(e.into()),
+        Err(e) => {
+            let t = queue_page(&state, user, String::new(), String::new(), Some(e.to_string())).await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
+        }
+    }
 }
 
 // ---------- /admin/a-traiter/{match_id} ----------

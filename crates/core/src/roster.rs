@@ -39,7 +39,7 @@ pub enum MoveKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MoveError {
-    #[error("le roster passerait sous le minimum")]
+    #[error("le roster passerait sous le minimum de {} joueurs", ROSTER_MIN)]
     RosterMin,
     #[error("roster complet")]
     RosterFull,
@@ -47,8 +47,9 @@ pub enum MoveError {
     AddQuota,
     #[error("quota de transferts atteint")]
     TransferQuota,
-    #[error("règle de division : descente d'au plus une division")]
-    DivisionRule,
+    /// `from` : rang de la division d'origine du joueur.
+    #[error("un joueur de D{from} ne peut rejoindre qu'une division ≤ D{}", .from + 1)]
+    DivisionRule { from: i32 },
     #[error("déjà dans cette équipe")]
     SameTeam,
 }
@@ -99,8 +100,8 @@ pub fn classify_join<Id: PartialEq>(
     };
     let in_season = phase == RosterPhase::InSeason;
     if in_season {
-        if from_rank.is_some_and(|r| !can_transfer_division(r, target.division_rank)) {
-            return Err(MoveError::DivisionRule);
+        if let Some(from) = from_rank.filter(|&r| !can_transfer_division(r, target.division_rank)) {
+            return Err(MoveError::DivisionRule { from });
         }
         if off_quota {
             return Ok(JoinClass { kind, consumes_quota: false });
@@ -181,7 +182,7 @@ mod tests {
     fn joueur_parti() {
         assert_eq!(
             classify_join(&left(1), &SeasonTeamCtx { division_rank: 3, ..team() }, InSeason, false),
-            Err(MoveError::DivisionRule)
+            Err(MoveError::DivisionRule { from: 1 })
         );
         assert_eq!(classify_join(&left(1), &SeasonTeamCtx { division_rank: 2, ..team() }, InSeason, false), Ok(TRANSFER));
     }
@@ -236,10 +237,12 @@ mod tests {
         assert_eq!(classify_join(&PlayerSeasonCtx::None, &full, InSeason, true), Err(MoveError::RosterFull));
         assert_eq!(
             classify_join(&active("a", 1, 5), &SeasonTeamCtx { division_rank: 3, ..team() }, InSeason, true),
-            Err(MoveError::DivisionRule)
+            Err(MoveError::DivisionRule { from: 1 })
         );
         assert_eq!(classify_join(&active("t", 2, 5), &team(), InSeason, true), Err(MoveError::SameTeam));
         assert!(!meets_roster_minimum(3));
+        assert_eq!(MoveError::DivisionRule { from: 2 }.to_string(), "un joueur de D2 ne peut rejoindre qu'une division ≤ D3");
+        assert_eq!(MoveError::RosterMin.to_string(), "le roster passerait sous le minimum de 4 joueurs");
         assert!(meets_roster_minimum(4));
     }
 }
