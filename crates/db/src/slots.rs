@@ -1,11 +1,20 @@
 //! Planification : créneaux proposés, acceptation, heure du match fixée (SPEC §7).
 
 use jiff::Timestamp;
+use splat_core::Side;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::teams::captain_side;
+use crate::teams::is_captain;
 use crate::{Db, Error, MatchStatus, Result, SlotStatus, Ts, ts};
+
+/// Comme `teams::captain_side`, mais sur la connexion de la transaction (pas de seconde connexion du pool).
+async fn side_of(conn: &mut PgConnection, user_id: Uuid, m: &MatchRow) -> Result<Option<Side>> {
+    if is_captain(conn, user_id, m.team_a_id).await? {
+        return Ok(Some(Side::A));
+    }
+    Ok(is_captain(conn, user_id, m.team_b_id).await?.then_some(Side::B))
+}
 
 struct MatchRow {
     team_a_id: Uuid,
@@ -53,7 +62,7 @@ async fn load_slot(conn: &mut PgConnection, slot_id: Uuid) -> Result<SlotRow> {
 pub async fn propose_slot(db: &Db, match_id: Uuid, by_user_id: Uuid, starts_at: Timestamp, now: Timestamp) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
-    if captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.is_none() {
+    if side_of(&mut tx, by_user_id, &m).await?.is_none() {
         return Err(Error::NotCaptain);
     }
     if m.status != MatchStatus::Unscheduled {
@@ -97,9 +106,9 @@ pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestam
     let mut tx = db.begin().await?;
     let slot = load_slot(&mut tx, slot_id).await?;
     let m = lock_match(&mut tx, slot.match_id).await?;
-    let side = captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.ok_or(Error::NotCaptain)?;
+    let side = side_of(&mut tx, by_user_id, &m).await?.ok_or(Error::NotCaptain)?;
     // ponytail: si l'auteur a quitté le capitanat (None), tout capitaine du match peut accepter.
-    if captain_side(db, slot.proposed_by, m.team_a_id, m.team_b_id).await? == Some(side) {
+    if side_of(&mut tx, slot.proposed_by, &m).await? == Some(side) {
         return Err(Error::NotOpponentCaptain);
     }
     if slot.status != SlotStatus::Open || slot.starts_at.to_jiff() <= now {
@@ -108,10 +117,16 @@ pub async fn accept_slot(db: &Db, slot_id: Uuid, by_user_id: Uuid, now: Timestam
     if m.status != MatchStatus::Unscheduled {
         return Err(Error::MatchNotSchedulable);
     }
+    // Garde sur le statut : un retrait concurrent validé entre la lecture et ici laisse 0 ligne.
+    let done = sqlx::query!("update slot_proposals set status = 'accepted' where id = $1 and status = 'open'", slot_id)
+        .execute(&mut *tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::SlotNotOpen);
+    }
     sqlx::query!("update slot_proposals set status = 'withdrawn' where match_id = $1 and status = 'open'", slot.match_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query!("update slot_proposals set status = 'accepted' where id = $1", slot_id).execute(&mut *tx).await?;
     set_schedule(&mut tx, slot.match_id, slot.starts_at.to_jiff()).await?;
     tx.commit().await?;
     Ok(())

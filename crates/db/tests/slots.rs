@@ -117,3 +117,41 @@ async fn staff_fixe_et_deplace(db: PgPool) {
     sqlx::query("update matches set status = 'validated' where id = $1").bind(f.m).execute(&f.s.db).await.unwrap();
     assert!(matches!(staff_set_schedule(&f.s.db, f.m, far, staff).await, Err(Error::MatchNotSchedulable)));
 }
+
+/// Retrait et acceptation concurrents : jamais de match planifié sur un créneau retiré.
+#[sqlx::test]
+async fn acceptation_et_retrait_concurrents(db: PgPool) {
+    let f = fx(db).await;
+    let now = at(NOW);
+    for _ in 0..8 {
+        sqlx::query("update matches set status = 'unscheduled', scheduled_at = null where id = $1")
+            .bind(f.m)
+            .execute(&f.s.db)
+            .await
+            .unwrap();
+        let id = propose_slot(&f.s.db, f.m, f.cap_a, at("2027-01-06T20:00:00Z"), now).await.unwrap();
+        let (acc, wd) = tokio::join!(accept_slot(&f.s.db, id, f.cap_b, now), withdraw_slot(&f.s.db, id, f.cap_a));
+        let (slot_status, match_status): (String, String) = sqlx::query_as(
+            "select sp.status::text, m.status::text from slot_proposals sp join matches m on m.id = sp.match_id where sp.id = $1",
+        )
+        .bind(id)
+        .fetch_one(&f.s.db)
+        .await
+        .unwrap();
+        assert_eq!(
+            acc.is_ok(),
+            slot_status == "accepted" && match_status == "scheduled",
+            "{acc:?} {wd:?} {slot_status} {match_status}"
+        );
+        assert_eq!(
+            wd.is_ok(),
+            slot_status == "withdrawn" && match_status == "unscheduled",
+            "{acc:?} {wd:?} {slot_status} {match_status}"
+        );
+        sqlx::query("update slot_proposals set status = 'withdrawn' where match_id = $1")
+            .bind(f.m)
+            .execute(&f.s.db)
+            .await
+            .unwrap();
+    }
+}
