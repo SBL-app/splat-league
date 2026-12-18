@@ -14,6 +14,7 @@ pub mod players;
 pub mod playoffs;
 pub mod public;
 pub mod season;
+pub mod slots;
 pub mod standings;
 pub mod stats;
 pub mod teams;
