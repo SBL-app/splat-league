@@ -236,3 +236,38 @@ async fn departs(db: PgPool) {
     assert!(matches!(remove_member(&s.db, st2, m2, cap2, now).await, Err(Error::RosterRule(_))));
     assert!(matches!(leave_team(&s.db, st2, m2, at("2027-06-08T00:00:00Z")).await, Err(Error::UseRosterMove)));
 }
+
+#[sqlx::test]
+async fn changement_d_equipe_du_dernier_capitaine(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (a, a_cap) = team_with(&s, season, "A", 1).await;
+    let (b, b_cap) = team_with(&s, season, "B", 0).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let (token, _) = create_invite(&s.db, b, b_cap, now).await.unwrap();
+    assert!(matches!(accept_invite(&s.db, &token, a_cap, now).await, Err(Error::LastCaptain)));
+    assert_eq!(team_roster(&s.db, a).await.unwrap().members.len(), 2, "rien n'a bougé");
+}
+
+#[sqlx::test]
+async fn changement_d_equipe_verrouille_l_ancienne(db: PgPool) {
+    use std::time::Duration;
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "running", "2027-06-07").await; // locked
+    let (a, _) = team_with(&s, season, "A", 4).await; // 5 joueurs
+    let (b, b_cap) = team_with(&s, season, "B", 0).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let (token, _) = create_invite(&s.db, b, b_cap, now).await.unwrap();
+    let member = team_roster(&s.db, a).await.unwrap().members.into_iter().find(|m| !m.is_captain).unwrap().user_id;
+
+    // Une transaction concurrente tient l'ancienne équipe : l'acceptation doit attendre.
+    let mut tx = s.db.begin().await.unwrap();
+    sqlx::query("select id from season_teams where id = $1 for update").bind(a).fetch_all(&mut *tx).await.unwrap();
+    let db2 = s.db.clone();
+    let task = tokio::spawn(async move { accept_invite(&db2, &token, member, now).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!task.is_finished(), "l'ancienne équipe doit être verrouillée");
+    tx.commit().await.unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(team_roster(&s.db, a).await.unwrap().members.len(), 4);
+}

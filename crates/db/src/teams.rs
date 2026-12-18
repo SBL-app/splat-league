@@ -432,10 +432,16 @@ async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i6
 }
 
 async fn season_of_team(conn: &mut PgConnection, season_team_id: Uuid) -> Result<Uuid> {
-    sqlx::query_scalar!("select season_id from season_teams where id = $1 for update", season_team_id)
+    sqlx::query_scalar!("select season_id from season_teams where id = $1", season_team_id)
         .fetch_optional(conn)
         .await?
         .ok_or(Error::TeamNotFound)
+}
+
+/// Verrouille les inscriptions en ordre d'id croissant (pas de deadlock entre transactions concurrentes).
+async fn lock_season_teams(conn: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    sqlx::query!("select id from season_teams where id = any($1) order by id for update", ids).fetch_all(conn).await?;
+    Ok(())
 }
 
 /// Capitaine : crée un lien d'invitation valable 7 jours ; les précédents restent valides.
@@ -507,6 +513,8 @@ pub async fn accept_invite(db: &Db, token: &str, user_id: Uuid, now: Timestamp) 
         None => return Err(Error::RegistrationClosed),
     };
     let season = load_season(&mut tx, season_id).await?;
+    let previous = active_season_team_of(&mut tx, season_id, user_id).await?;
+    lock_season_teams(&mut tx, &[invite.season_team_id].into_iter().chain(previous).collect::<Vec<_>>()).await?;
     // Pas de division / quotas avant la semaine 1 : rangs et compteurs sans effet.
     let target = SeasonTeamCtx {
         season_team_id: invite.season_team_id,
@@ -515,7 +523,6 @@ pub async fn accept_invite(db: &Db, token: &str, user_id: Uuid, now: Timestamp) 
         adds_used: 0,
         transfers_in_used: 0,
     };
-    let previous = active_season_team_of(&mut tx, season_id, user_id).await?;
     let player = match previous {
         Some(id) => {
             PlayerSeasonCtx::Active { season_team_id: id, division_rank: 0, roster_size: roster_size(&mut tx, id).await? }
@@ -523,6 +530,9 @@ pub async fn accept_invite(db: &Db, token: &str, user_id: Uuid, now: Timestamp) 
         None => PlayerSeasonCtx::None,
     };
     classify_join(&player, &target, phase, false)?;
+    if let Some(id) = previous {
+        check_not_last_captain(&mut tx, id, user_id).await?;
+    }
     if previous.is_some() {
         sqlx::query!(
             "update roster_entries set left_at = $3 where season_id = $1 and user_id = $2 and left_at is null",
@@ -536,6 +546,19 @@ pub async fn accept_invite(db: &Db, token: &str, user_id: Uuid, now: Timestamp) 
     insert_entry(&mut tx, &season, invite.season_team_id, user_id, false, now).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Un capitaine ne quitte pas une équipe qui garderait des membres sans capitaine.
+async fn check_not_last_captain(conn: &mut PgConnection, season_team_id: Uuid, user_id: Uuid) -> Result<()> {
+    let blocked = sqlx::query_scalar!(
+        r#"select coalesce(bool_or(user_id = $2 and is_captain), false) and count(*) > 1 and count(*) filter (where is_captain) = 1
+           as "blocked!" from roster_entries where season_team_id = $1 and left_at is null"#,
+        season_team_id,
+        user_id
+    )
+    .fetch_one(conn)
+    .await?;
+    if blocked { Err(Error::LastCaptain) } else { Ok(()) }
 }
 
 /// Le joueur quitte son équipe (avant la semaine 1).
@@ -562,6 +585,7 @@ async fn depart(conn: &mut PgConnection, season_team_id: Uuid, user_id: Uuid, no
         Some(p) => p,
         None => return Err(Error::RegistrationClosed),
     };
+    lock_season_teams(conn, &[season_team_id]).await?;
     let active = sqlx::query!(
         "select id, user_id, is_captain from roster_entries where season_team_id = $1 and left_at is null",
         season_team_id
@@ -569,9 +593,7 @@ async fn depart(conn: &mut PgConnection, season_team_id: Uuid, user_id: Uuid, no
     .fetch_all(&mut *conn)
     .await?;
     let entry = active.iter().find(|e| e.user_id == user_id).ok_or(Error::NotAMember)?;
-    if entry.is_captain && active.len() > 1 && active.iter().filter(|e| e.is_captain).count() == 1 {
-        return Err(Error::LastCaptain);
-    }
+    check_not_last_captain(conn, season_team_id, user_id).await?;
     classify_leave(active.len() as i64, phase, LeaveBy::Member)?;
     sqlx::query!("update roster_entries set left_at = $2 where id = $1", entry.id, ts(now) as _).execute(conn).await?;
     Ok(())
