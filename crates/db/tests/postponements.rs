@@ -348,8 +348,17 @@ async fn file_staff_des_reports(db: PgPool) {
 async fn report_staff_hors_quota(db: PgPool) {
     let w = world(db).await;
     sqlx::query("update matches set status = 'staff_decision' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
-    // Une demande refusée et une approuvée ailleurs : les compteurs ne doivent pas bouger.
+    let db = w.s.db.clone();
+    let ctx = |t| {
+        let db = db.clone();
+        async move {
+            let c = team_postpone_ctx(&db, t).await.unwrap();
+            (c.used, c.pending)
+        }
+    };
+    // A a déjà un report approuvé ; état de B sans demande, puis B demande un report resté sans réponse.
     use_quota(&w, w.a, 1).await;
+    let (a_before, b_without) = (ctx(w.a).await, ctx(w.b).await);
     sqlx::query(
         "insert into postponements (organization_id, match_id, season_team_id, status) values ($1, $2, $3, 'pending_team')",
     )
@@ -359,21 +368,13 @@ async fn report_staff_hors_quota(db: PgPool) {
     .execute(&w.s.db)
     .await
     .unwrap();
-    let db = w.s.db.clone();
-    let ctx = |t| {
-        let db = db.clone();
-        async move {
-            let c = team_postpone_ctx(&db, t).await.unwrap();
-            (c.used, c.pending)
-        }
-    };
-    let before = (ctx(w.a).await, ctx(w.b).await);
     let rows = w.s.count("select count(*) from postponements").await;
     staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await.unwrap();
     assert_eq!(week_of(&w, w.m).await, (w.catchup, w.week, "unscheduled".into()));
-    assert_eq!((ctx(w.a).await, ctx(w.b).await), before);
-    assert_eq!(w.s.count("select count(*) from postponements").await, rows, "aucune ligne écrite");
-    assert_eq!(w.s.count("select count(*) from postponements where status = 'pending_team'").await, 1, "rien de rejeté");
+    assert_eq!(w.s.count("select count(*) from postponements").await, rows, "aucune ligne créée");
+    assert_eq!(w.s.count("select count(*) from postponements where status = 'pending_team'").await, 0, "demande rejetée");
+    assert_eq!(ctx(w.a).await, a_before, "autre équipe inchangée");
+    assert_eq!(ctx(w.b).await, b_without, "demandeuse revenue à l'état sans demande");
     assert!(w.s.events().await.is_empty());
     assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::AlreadyInCatchup)));
 }

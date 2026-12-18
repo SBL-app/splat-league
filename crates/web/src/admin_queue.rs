@@ -176,7 +176,7 @@ async fn queue_page(
             match_id: d.match_id,
             teams: format!("{} contre {}", d.team_a, d.team_b),
             division: d.division_name,
-            can_postpone: d.reason != StaffReason::CatchupNotPlayed,
+            can_postpone: !d.in_catchup,
             reason: reason_label(d.reason),
             when: d.scheduled_at.map_or_else(|| "à planifier".into(), |t| fmt_datetime(&t, &tz)),
         })

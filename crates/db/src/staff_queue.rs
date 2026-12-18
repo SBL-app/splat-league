@@ -31,6 +31,8 @@ pub struct QueueDecision {
     pub team_b: String,
     pub reason: StaffReason,
     pub scheduled_at: Option<Ts>,
+    /// Match déjà dans une semaine de rattrapage.
+    pub in_catchup: bool,
 }
 
 /// Même ordre de décision que `splat_core::postpone::resolve_deadline` (la raison n'est pas stockée).
@@ -119,6 +121,7 @@ pub async fn queue_decisions(db: &Db, organization_id: Uuid, divisions: Option<&
         team_b: r.team_b,
         reason: staff_reason(r.kind, r.week_kind, r.scheduled_at.is_some()),
         scheduled_at: r.scheduled_at,
+        in_catchup: r.week_kind == WeekKind::Catchup,
     })
     .collect())
 }

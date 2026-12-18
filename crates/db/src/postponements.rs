@@ -184,21 +184,8 @@ pub async fn decide_postponement(
     Ok(())
 }
 
-/// Report d'une demande d'équipe : déplacement, puis les autres demandes en attente sur ce match sont rejetées.
+/// Première semaine de rattrapage de la division ; `original_week_id` ne change pas.
 async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: Uuid) -> Result<()> {
-    move_match_to_catchup(&mut *conn, match_id, division_id).await?;
-    // Les autres demandes en attente sur ce match n'ont plus d'objet (sinon elles bloquent le quota).
-    sqlx::query!(
-        "update postponements set status = 'rejected' where match_id = $1 and status in ('pending_team', 'pending_staff')",
-        match_id
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-/// Première semaine de rattrapage de la division ; `original_week_id` ne change pas. Ne touche pas `postponements`.
-async fn move_match_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: Uuid) -> Result<()> {
     let week = sqlx::query_scalar!(
         "select id from weeks where division_id = $1 and kind = 'catchup' order by index limit 1",
         division_id
@@ -210,14 +197,22 @@ async fn move_match_to_catchup(conn: &mut PgConnection, match_id: Uuid, division
         .execute(&mut *conn)
         .await?;
     sqlx::query!("update slot_proposals set status = 'withdrawn' where match_id = $1 and status = 'open'", match_id)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
+    // Les autres demandes en attente sur ce match n'ont plus d'objet (sinon elles bloquent le quota).
+    sqlx::query!(
+        "update postponements set status = 'rejected' where match_id = $1 and status in ('pending_team', 'pending_staff')",
+        match_id
+    )
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
 /// Report en rattrapage décidé par le staff (E13) : ne compte dans le quota de personne. Aucune ligne
-/// `postponements` n'est écrite ni modifiée, les quotas des deux équipes restent intacts (reports utilisés et en
-/// attente). `postponement.decided` n'existe pas encore côté bot : aucun événement émis.
+/// `postponements` n'est créée ; les demandes d'équipe encore en attente sur ce match sont rejetées (sans objet :
+/// sinon elles garderaient un quota bloqué). `postponement.decided` n'existe pas encore côté bot : aucun événement.
+// ponytail: `staff_user_id` et `now` non historisés (aucune colonne, pas de migration) ; à ajouter avec un journal d'audit.
 pub async fn staff_postpone(db: &Db, match_id: Uuid, _staff_user_id: Uuid, _now: Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
@@ -227,7 +222,7 @@ pub async fn staff_postpone(db: &Db, match_id: Uuid, _staff_user_id: Uuid, _now:
     if m.week_kind == WeekKind::Catchup {
         return Err(Error::AlreadyInCatchup);
     }
-    move_match_to_catchup(&mut tx, match_id, m.division_id).await?;
+    move_to_catchup(&mut tx, match_id, m.division_id).await?;
     tx.commit().await?;
     Ok(())
 }
