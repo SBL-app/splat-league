@@ -51,7 +51,9 @@ async fn ajout_complet_et_quota(db: PgPool) {
     assert!(matches!(request_join(&s.db, team, u1, players[0], now).await, Err(Error::MovePending)));
     assert!(matches!(respond_to_move(&s.db, id, players[0], true, now).await, Err(Error::NotMovePlayer)));
     assert!(matches!(decide_move(&s.db, id, staff, true, now).await, Err(Error::InvalidTransition(_))));
+    assert!(s.events().await.is_empty());
     respond_to_move(&s.db, id, u1, true, now).await.unwrap();
+    assert_eq!(s.events().await, [("move.pending_staff".to_string(), serde_json::json!({ "move_id": id }))]);
     assert!(moves_for_player(&s.db, u1).await.unwrap().is_empty());
     let pending = pending_moves(&s.db, s.org, Some(d1)).await.unwrap();
     assert_eq!((pending.len(), pending[0].kind, pending[0].to_division.as_deref()), (1, RosterMoveKind::Add, Some("D1")));
@@ -102,6 +104,8 @@ async fn transfert_et_regle_de_division(db: PgPool) {
     let id = request_join(&s.db, b, pa[1], pb[0], now).await.unwrap();
     respond_to_move(&s.db, id, pa[1], true, now).await.unwrap();
     assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap(), (Some(a), Some(b)));
+    let kinds: Vec<_> = s.events().await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["move.pending_staff", "move.approved"]);
     assert_eq!((active(&s, a).await, active(&s, b).await), (4, 6));
     let q = moves_for_team(&s.db, b).await.unwrap();
     assert_eq!((q.transfers_in_used, q.adds_used, q.transfers_left), (1, 0, 1));
@@ -150,7 +154,9 @@ async fn departs(db: PgPool) {
     assert!(matches!(request_leave(&s.db, team5, q[1], p[0], now).await, Err(Error::NotCaptain)));
     let id = request_leave(&s.db, team5, q[1], q[0], now).await.unwrap();
     assert!(matches!(request_leave(&s.db, team5, q[1], q[1], now).await, Err(Error::MovePending)));
+    assert_eq!(s.events().await.last().unwrap().0, "move.pending_staff", "un départ attend le staff");
     assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap(), (Some(team5), None));
+    assert_eq!(s.events().await.len(), 1, "seul un transfert prévient l'équipe quittée");
     assert_eq!(active(&s, team5).await, 4);
     // Le staff valide un départ qui passe sous le minimum.
     let id = request_leave(&s.db, team5, q[2], q[2], now).await;

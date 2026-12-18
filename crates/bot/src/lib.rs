@@ -7,9 +7,20 @@ use std::collections::HashMap;
 use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
+pub mod announcements;
 pub mod divisions;
 pub mod events;
 pub mod jobs;
+pub mod messages;
+
+/// Registre de la file d'événements tel qu'en production : un gestionnaire pour chaque `splat_db::bot_events::KINDS`.
+pub fn event_registry(db: &Db, http: std::sync::Arc<serenity::Http>, site_url: &str) -> events::Registry {
+    let mut handlers = events::Registry::new();
+    divisions::register(&mut handlers, db.clone(), std::sync::Arc::new(divisions::SerenityChannels(http.clone())));
+    let env = announcements::Env { db: db.clone(), discord: messages::SerenityMessenger(http), site_url: site_url.to_string() };
+    announcements::register(&mut handlers, std::sync::Arc::new(env));
+    handlers
+}
 
 pub struct Data {
     pub db: Db,

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select staff_channel_id, staff_role_id from organizations where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "staff_channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "staff_role_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "staff_role_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "ab04acead61edd2a454f5f54b809a85a2c6706539d23f6b82d6302398447aec0"
+}

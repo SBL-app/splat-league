@@ -1,0 +1,183 @@
+//! Annonces de résultats et notifications staff (SPEC §3, §5, §11) : un gestionnaire par événement de la file.
+//!
+//! Chaque gestionnaire relit l'état en base (le payload ne porte que des identifiants) : un rejeu renvoie le même
+//! message d'après l'état courant. Un crash entre l'envoi et `processed_at` peut donc dupliquer un message, jamais le perdre.
+
+use std::sync::Arc;
+
+use anyhow::{Context as _, bail};
+use splat_db::bot_events::BotEventRow;
+use splat_db::notices::{self, MatchNotice};
+use splat_db::{Db, MatchStatus, RosterMoveKind, WeekKind};
+use uuid::Uuid;
+
+use crate::events::Registry;
+use crate::messages::{Message, Messenger, neutralize, role_mention, user_mention};
+
+/// Tout ce que les gestionnaires partagent.
+pub struct Env<M> {
+    pub db: Db,
+    pub discord: M,
+    /// `SITE_URL`, vide si non configurée : les messages omettent alors les liens.
+    pub site_url: String,
+}
+
+impl<M> Env<M> {
+    fn link(&self, path: &str) -> Option<String> {
+        (!self.site_url.is_empty()).then(|| format!("{}{path}", self.site_url))
+    }
+}
+
+fn payload_id(ev: &BotEventRow, key: &str) -> anyhow::Result<Uuid> {
+    let v = ev.payload.get(key).and_then(|v| v.as_str()).with_context(|| format!("payload sans {key}"))?;
+    Ok(v.parse()?)
+}
+
+fn week_label(index: i32, kind: WeekKind) -> String {
+    if kind == WeekKind::Catchup { "rattrapage".into() } else { format!("semaine {index}") }
+}
+
+fn versus(n: &MatchNotice) -> String {
+    format!("**{}** – **{}**", neutralize(&n.team_a), neutralize(&n.team_b))
+}
+
+/// Message dans le salon staff : mention des référents de la division, à défaut du rôle staff, avec le lien vers la file.
+/// Sans `staff_channel_id`, erreur claire (l'événement échoue et reste visible au diagnostic).
+pub async fn notify_staff<M: Messenger>(env: &Env<M>, org: Uuid, division: Option<Uuid>, text: &str) -> anyhow::Result<()> {
+    let target = notices::staff_target(&env.db, org, division).await?;
+    let Some(channel) = target.channel_id else {
+        bail!("salon staff non configuré (organisation > salon staff) : notification impossible");
+    };
+    // Référents d'abord ; à défaut le rôle staff. Jamais autre chose que des snowflakes dans les mentions.
+    let users: Vec<String> = target.referents.into_iter().filter(|r| user_mention(r).is_some()).collect();
+    let roles: Vec<String> =
+        if users.is_empty() { target.role_id.filter(|r| role_mention(r).is_some()).into_iter().collect() } else { vec![] };
+    let mentions: Vec<String> =
+        users.iter().filter_map(|u| user_mention(u)).chain(roles.iter().filter_map(|r| role_mention(r))).collect();
+    let mut content = format!("{} {text}", mentions.join(" "));
+    if let Some(url) = env.link(&division.map_or("/admin/a-traiter".into(), |d| format!("/admin/a-traiter?division={d}"))) {
+        content += &format!("\nÀ traiter : {url}");
+    }
+    let msg = Message { users, roles, ..Message::new(content.trim_start()) };
+    env.discord.post_to_channel(&channel, &msg).await
+}
+
+/// `match.result_final` : annonce dans `#résultats` de la division.
+pub async fn handle_result_final<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let match_id = payload_id(ev, "match_id")?;
+    let corrected = ev.payload.get("corrected").and_then(|v| v.as_bool()).unwrap_or(false);
+    let Some(n) = notices::match_notice(&env.db, match_id).await? else { return Ok(()) };
+    // Le match a pu quitter l'état final depuis (nouvelle décision en attente) : rien à annoncer.
+    if !matches!(n.status, MatchStatus::Validated | MatchStatus::Forfeit) {
+        return Ok(());
+    }
+    let Some(channel) = &n.results_channel_id else { bail!("la division n'a pas de salon #résultats") };
+    let body = match (&n.forfeit_team, n.score) {
+        (Some(loser), _) => format!("{} : forfait de **{}**", versus(&n), neutralize(loser)),
+        (None, Some(s)) => format!("**{}** {} – {} **{}**", neutralize(&n.team_a), s.a, s.b, neutralize(&n.team_b)),
+        (None, None) => bail!("match {match_id} sans score"),
+    };
+    let mut content =
+        format!("{}{body} ({})", if corrected { "Résultat corrigé : " } else { "" }, week_label(n.week_index, n.week_kind));
+    if let Some(url) = env.link(&format!("/matchs/{match_id}")) {
+        content += &format!("\n{url}");
+    }
+    env.discord.post_to_channel(channel, &Message::new(content)).await
+}
+
+pub async fn handle_move_pending(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::move_notice(&env.db, payload_id(ev, "move_id")?).await? else { return Ok(()) };
+    let name = |t: &Option<String>| neutralize(t.as_deref().unwrap_or("?"));
+    let what = match n.kind {
+        RosterMoveKind::Add => format!("ajout à **{}**", name(&n.to_team)),
+        RosterMoveKind::Transfer => format!("transfert de **{}** vers **{}**", name(&n.from_team), name(&n.to_team)),
+        RosterMoveKind::Leave => format!("départ de **{}**", name(&n.from_team)),
+    };
+    notify_staff(env, n.organization_id, n.division_id, &format!("Mouvement à valider : **{}**, {what}.", neutralize(&n.player)))
+        .await
+}
+
+pub async fn handle_postponement_pending(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::postponement_notice(&env.db, payload_id(ev, "postponement_id")?).await? else { return Ok(()) };
+    let text = format!(
+        "Report à valider : **{}** demande de reporter {} – {} ({}).",
+        neutralize(&n.requester),
+        neutralize(&n.team_a),
+        neutralize(&n.team_b),
+        week_label(n.week_index, WeekKind::Regular)
+    );
+    notify_staff(env, n.organization_id, Some(n.division_id), &text).await
+}
+
+pub async fn handle_dispute_opened(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
+    let reason = notices::dispute_reason(&env.db, payload_id(ev, "dispute_id")?).await?.unwrap_or_default();
+    let reason: String = neutralize(&reason).chars().take(500).collect();
+    let text = format!("Litige ouvert sur {} ({}) : {reason}", versus(&n), week_label(n.week_index, n.week_kind));
+    notify_staff(env, n.organization_id, Some(n.division_id), &text).await
+}
+
+pub async fn handle_staff_decision(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
+    let reason = match ev.payload.get("reason").and_then(|v| v.as_str()) {
+        Some("both_over_quota") => "les deux équipes ont épuisé leurs reports",
+        Some("scheduled_not_played") => "match planifié mais non joué",
+        Some("catchup_not_played") => "match de rattrapage non joué",
+        Some("playoff_not_played") => "match de playoffs non joué",
+        _ => "décision nécessaire",
+    };
+    let text = format!("Décision du staff requise sur {} ({}) : {reason}.", versus(&n), week_label(n.week_index, n.week_kind));
+    notify_staff(env, n.organization_id, Some(n.division_id), &text).await
+}
+
+/// `move.approved` (transfert) : l'équipe quittée est prévenue dans son fil le plus récent, sinon en message privé à ses
+/// capitaines (un message privé refusé est journalisé, pas réessayé : il ne bloquerait que les autres capitaines).
+pub async fn handle_move_approved<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::move_notice(&env.db, payload_id(ev, "move_id")?).await? else { return Ok(()) };
+    let (Some(from), Some(from_team)) = (n.from_season_team_id, &n.from_team) else { return Ok(()) };
+    let to = n.to_team.as_deref().map(|t| format!(" pour **{}**", neutralize(t))).unwrap_or_default();
+    let msg = Message::new(format!(
+        "**{}** a quitté **{}**{to} : transfert validé par le staff.",
+        neutralize(&n.player),
+        neutralize(from_team)
+    ));
+    let target = notices::team_target(&env.db, from).await?;
+    if let Some(thread) = target.thread_id {
+        match env.discord.post_to_channel(&thread, &msg).await {
+            Ok(()) => return Ok(()),
+            // Fil supprimé, archivé ou inaccessible : repli sur les messages privés.
+            Err(e) => tracing::warn!("fil {thread} inaccessible, repli en message privé : {e:#}"),
+        }
+    }
+    for captain in &target.captains {
+        if let Err(e) = env.discord.send_dm(captain, &msg).await {
+            tracing::warn!("message privé au capitaine {captain} impossible : {e:#}");
+        }
+    }
+    Ok(())
+}
+
+macro_rules! register_all {
+    ($registry:expr, $env:expr, $( $kind:literal => $handler:path ),+ $(,)?) => {$(
+        let env = $env.clone();
+        $registry.insert(
+            $kind,
+            Box::new(move |ev| {
+                let env = env.clone();
+                Box::pin(async move { $handler(&env, &ev).await })
+            }),
+        );
+    )+};
+}
+
+/// Enregistre les six gestionnaires dans le registre de la file d'événements.
+pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
+    register_all!(registry, env,
+        "match.result_final" => handle_result_final,
+        "move.pending_staff" => handle_move_pending,
+        "postponement.pending_staff" => handle_postponement_pending,
+        "dispute.opened" => handle_dispute_opened,
+        "match.staff_decision" => handle_staff_decision,
+        "move.approved" => handle_move_approved,
+    );
+}

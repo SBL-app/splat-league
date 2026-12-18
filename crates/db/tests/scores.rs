@@ -90,6 +90,10 @@ async fn saisie_puis_confirmation_adverse(db: PgPool) {
     let outsider = c.s.user("x").await;
     assert!(matches!(confirm_score(&c.s.db, c.m, outsider, now).await, Err(Error::NotOpponentCaptain)));
     confirm_score(&c.s.db, c.m, c.cap_b, now).await.unwrap();
+    assert_eq!(
+        c.s.events().await,
+        [("match.result_final".to_string(), serde_json::json!({ "match_id": c.m, "corrected": false }))]
+    );
     assert_eq!(match_result(&c.s.db, c.m).await.unwrap().status, MatchStatus::Validated);
     assert!(matches!(confirm_score(&c.s.db, c.m, c.cap_b, now).await, Err(Error::InvalidTransition(_))));
     assert!(matches!(submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await, Err(Error::MatchNotPlayable)));
@@ -129,12 +133,17 @@ async fn contestation_puis_decision_staff(db: PgPool) {
     assert!(matches!(contest_score(&c.s.db, c.m, c.cap_b, "  ", now).await, Err(Error::EmptyReason)));
     assert!(matches!(contest_score(&c.s.db, c.m, c.cap_a, "non", now).await, Err(Error::NotOpponentCaptain)));
     contest_score(&c.s.db, c.m, c.cap_b, "mauvais score", now).await.unwrap();
+    let ev = c.s.events().await;
+    assert_eq!((ev.len(), ev[0].0.as_str(), &ev[0].1["match_id"]), (1, "dispute.opened", &serde_json::json!(c.m)));
     assert_eq!(match_result(&c.s.db, c.m).await.unwrap().status, MatchStatus::Disputed);
     assert_eq!(open_disputes(&c.s.db, c.s.org, None).await.unwrap().len(), 1);
     assert_eq!(open_disputes(&c.s.db, c.s.org, Some(c.division)).await.unwrap().len(), 1);
     assert!(open_disputes(&c.s.db, c.s.org, Some(Uuid::nil())).await.unwrap().is_empty());
 
     staff_set_result(&c.s.db, c.m, c.staff, Outcome::Games(four_zero()), Some("capture vue"), now).await.unwrap();
+    let last = c.s.events().await.pop().unwrap();
+    assert_eq!(last.0, "match.result_final");
+    assert_eq!(last.1["corrected"], serde_json::json!(false));
     let r = match_result(&c.s.db, c.m).await.unwrap();
     assert_eq!(r.status, MatchStatus::Validated);
     let sc = r.score.unwrap();
@@ -164,8 +173,14 @@ async fn validation_automatique(db: PgPool) {
     let now = at("2027-01-06T21:00:00Z");
     submit_score(&c.s.db, c.m, c.cap_a, &win4_2(), now).await.unwrap();
     assert!(auto_validate_scores(&c.s.db, at("2027-01-07T20:59:59Z")).await.unwrap().is_empty());
+    assert!(c.s.events().await.is_empty());
     assert_eq!(auto_validate_scores(&c.s.db, at("2027-01-07T21:00:00Z")).await.unwrap(), [c.m]);
     assert!(auto_validate_scores(&c.s.db, at("2027-01-08T00:00:00Z")).await.unwrap().is_empty());
+    // L'annonce est enfilée par le service, une seule fois.
+    assert_eq!(
+        c.s.events().await,
+        [("match.result_final".to_string(), serde_json::json!({ "match_id": c.m, "corrected": false }))]
+    );
     assert_eq!(match_result(&c.s.db, c.m).await.unwrap().status, MatchStatus::Validated);
 }
 

@@ -7,6 +7,7 @@ use splat_core::{Game, Side};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
 use crate::teams::{captain_side, is_captain};
 use crate::week_config::{WeekConfig, week_config};
 use crate::{Db, DisputeStatus, Error, MapMode, Match, MatchKind, MatchStatus, Result, Ts, match_scores::games_of, ts};
@@ -40,6 +41,14 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     .fetch_optional(conn)
     .await?
     .ok_or(Error::MatchNotFound)
+}
+
+/// Événement `match.result_final` (annonce dans `#résultats`), dans la transaction qui rend le résultat définitif.
+/// `corrected` : le match était déjà validé ou forfait, le résultat change.
+pub(crate) async fn enqueue_result_final(conn: &mut PgConnection, org: Uuid, match_id: Uuid, corrected: bool) -> Result<()> {
+    enqueue_bot_event(conn, org, "match.result_final", &serde_json::json!({ "match_id": match_id, "corrected": corrected }))
+        .await?;
+    Ok(())
 }
 
 /// Passe le match en attente de validation adverse (aussi utilisée par le pick/ban).
@@ -147,8 +156,9 @@ async fn lock_for_opponent(
 
 /// Le capitaine adverse confirme le score.
 pub async fn confirm_score(db: &Db, match_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
-    let (mut tx, _) = lock_for_opponent(db, match_id, by_user_id, now).await?;
+    let (mut tx, m) = lock_for_opponent(db, match_id, by_user_id, now).await?;
     sqlx::query!("update matches set status = 'validated' where id = $1", match_id).execute(&mut *tx).await?;
+    enqueue_result_final(&mut tx, m.organization_id, match_id, false).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -161,28 +171,37 @@ pub async fn contest_score(db: &Db, match_id: Uuid, by_user_id: Uuid, reason: &s
     }
     let (mut tx, m) = lock_for_opponent(db, match_id, by_user_id, now).await?;
     sqlx::query!("update matches set status = 'disputed' where id = $1", match_id).execute(&mut *tx).await?;
-    sqlx::query!(
-        "insert into disputes (organization_id, match_id, opened_by, reason) values ($1, $2, $3, $4)",
+    let dispute_id = sqlx::query_scalar!(
+        "insert into disputes (organization_id, match_id, opened_by, reason) values ($1, $2, $3, $4) returning id",
         m.organization_id,
         match_id,
         by_user_id,
         reason
     )
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    let payload = serde_json::json!({ "match_id": match_id, "dispute_id": dispute_id });
+    enqueue_bot_event(&mut tx, m.organization_id, "dispute.opened", &payload).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Valide les scores dont l'échéance est passée ; renvoie les matchs validés. Idempotent.
+/// L'annonce est enfilée ici, dans la même transaction (pas par la tâche appelante).
 pub async fn auto_validate_scores(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar!(
+    let mut tx = db.begin().await?;
+    let done = sqlx::query!(
         "update matches set status = 'validated'
-         where status = 'awaiting_validation' and validation_deadline <= $1 returning id",
+         where status = 'awaiting_validation' and validation_deadline <= $1 returning id, organization_id",
         ts(now) as _
     )
-    .fetch_all(db)
-    .await?)
+    .fetch_all(&mut *tx)
+    .await?;
+    for m in &done {
+        enqueue_result_final(&mut tx, m.organization_id, m.id, false).await?;
+    }
+    tx.commit().await?;
+    Ok(done.into_iter().map(|m| m.id).collect())
 }
 
 /// Résultat posé par le staff.
@@ -286,6 +305,8 @@ pub async fn staff_set_result(
         }
     }
     close_dispute(&mut tx, match_id, staff_user_id, resolution).await?;
+    let corrected = matches!(m.status, MatchStatus::Validated | MatchStatus::Forfeit);
+    enqueue_result_final(&mut tx, m.organization_id, match_id, corrected).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -303,6 +324,7 @@ pub async fn resolve_dispute_keep_score(db: &Db, match_id: Uuid, staff_user_id: 
     }
     sqlx::query!("update matches set status = 'validated' where id = $1", match_id).execute(&mut *tx).await?;
     close_dispute(&mut tx, match_id, staff_user_id, Some(resolution)).await?;
+    enqueue_result_final(&mut tx, m.organization_id, match_id, false).await?;
     tx.commit().await?;
     Ok(())
 }

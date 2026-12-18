@@ -38,14 +38,20 @@ async fn une_tache_en_erreur_ou_en_panique_n_arrete_pas_les_autres(db: PgPool) {
 
 /// Match en attente de validation, échéance 24 h après la saisie (clés étrangères ignorées : seul le statut compte ici).
 async fn awaiting_match(db: &PgPool, deadline: &str) -> Uuid {
+    // Vraie organisation : l'événement d'annonce enfilé par le service référence `organizations`.
+    let org: Uuid = sqlx::query_scalar("insert into organizations (discord_guild_id, name) values ('g', 'O') returning id")
+        .fetch_one(db)
+        .await
+        .unwrap();
     let mut conn = db.acquire().await.unwrap();
     sqlx::query("set session_replication_role = replica").execute(&mut *conn).await.unwrap();
     let id = sqlx::query_scalar(
         "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, validation_deadline)
-         values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'awaiting_validation', $1)
+         values ($2, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'awaiting_validation', $1)
          returning id",
     )
     .bind(splat_db::ts(at(deadline)))
+    .bind(org)
     .fetch_one(&mut *conn)
     .await
     .unwrap();
@@ -86,6 +92,12 @@ async fn match_in_week(db: &PgPool, season_status: &str, status: &str, week_ends
     let mut tx = db.begin().await.unwrap();
     sqlx::query("set local session_replication_role = replica").execute(&mut *tx).await.unwrap();
     let (org, season, division, week) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    // Vraie organisation : les services enfilent des événements du bot, qui référencent `organizations`.
+    sqlx::query("insert into organizations (id, discord_guild_id, name) values ($1, $1::text, 'O')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query(
         "insert into seasons (id, organization_id, league_id, name, status, first_monday)
          values ($1, $2, gen_random_uuid(), 'S', $3::season_status, '2027-01-04')",
