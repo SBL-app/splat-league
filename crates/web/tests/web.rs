@@ -343,6 +343,23 @@ async fn post_theme_pose_le_cookie_et_redirige(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn images_des_cartes_servies(db: PgPool) {
+    let app = app(&db, false, None).await;
+    for stage in splat_core::splatoon::STAGES {
+        let res = send(&app, &splat_web::ui::stage_image_url(stage.id), "").await;
+        assert_eq!(res.status(), StatusCode::OK, "{}", stage.id);
+        assert_eq!(res.headers()["content-type"], "image/png");
+        assert!(res.headers()["cache-control"].to_str().unwrap().contains("max-age=31536000"));
+        assert_eq!(&res.into_body().collect().await.unwrap().to_bytes()[..8], b"\x89PNG\r\n\x1a\n");
+    }
+    for uri in
+        ["/img/stages/inconnue.png", "/img/stages/urchin-underpass", "/img/stages/SOURCE.md", "/img/stages/..%2Fsbl-logo.png"]
+    {
+        assert_eq!(send(&app, uri, "").await.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn polices_et_css_servis(db: PgPool) {
     let app = app(&db, false, None).await;
     for f in ["outfit-latin.woff2", "outfit-latin-ext.woff2"] {

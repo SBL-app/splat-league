@@ -19,6 +19,7 @@ pub mod players;
 pub mod playoffs;
 pub mod postponements;
 pub mod preseason;
+pub mod preseason_placement;
 pub mod public;
 pub mod scores;
 pub mod season;
@@ -28,6 +29,7 @@ pub mod standings;
 pub mod stats;
 pub mod teams;
 pub mod week_config;
+pub mod week_start;
 
 pub use error::{Error, PlayoffsError, Result};
 pub use models::*;
