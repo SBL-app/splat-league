@@ -1,0 +1,73 @@
+{#
+  Composants de mise en page. Usage :
+    {% import "components/layout.html" as ui %}
+    {% call ui::card(accent=true) %}contenu{% endcall %}
+  Les paramètres texte valent "" quand ils sont absents ; aucun composant ne lit la base.
+#}
+
+{# Card — tag : "section" (défaut), "article" ou "div" ; accent : filet gauche ; class : classes en plus. #}
+{% macro card(tag="section", accent=false, class="") %}
+<{{ tag }} class="card{% if accent %} card-accent{% endif %}{% if !class.is_empty() %} {{ class }}{% endif %}">{{ caller() }}</{{ tag }}>
+{% endmacro %}
+
+{# Button — variant : primary (défaut), secondary, danger, ghost ; type : submit (défaut), button ou reset.
+   Pour un lien : <a class="btn btn-secondary" href="…">. #}
+{% macro button(variant="primary", type="submit", disabled=false, name="", value="") %}
+<button class="btn btn-{{ variant }}" type="{{ type }}"{% if disabled %} disabled{% endif %}{% if !name.is_empty() %} name="{{ name }}"{% endif %}{% if !value.is_empty() %} value="{{ value }}"{% endif %}>{{ caller() }}</button>
+{% endmacro %}
+
+{# Breadcrumbs — items : &[BreadcrumbItem] ; le dernier est la page courante (pas un lien). #}
+{% macro breadcrumbs(items) %}
+<nav class="breadcrumbs" aria-label="Fil d'Ariane">
+  <ol>
+    {% for item in items %}
+    <li>
+      {% if loop.last %}
+      <span aria-current="page">{{ item.label }}</span>
+      {% else if let Some(to) = item.to %}
+      <a href="{{ to }}">{{ item.label }}</a><span class="breadcrumbs-sep" aria-hidden="true">›</span>
+      {% else %}
+      <span>{{ item.label }}</span><span class="breadcrumbs-sep" aria-hidden="true">›</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</nav>
+{% endmacro %}
+
+{# PageHeader — un seul <h1> par page. crumbs : &[BreadcrumbItem] (défaut `splat_web::ui::NO_CRUMBS` : pas de fil d'Ariane) ;
+   with_actions=true : le bloc de l'appel est affiché à droite du titre (boutons, liens). #}
+{% macro page_header(title, subtitle="", crumbs=splat_web::ui::NO_CRUMBS, with_actions=false) %}
+<header class="page-header">
+  {% if !crumbs.is_empty() %}{% call breadcrumbs(crumbs) %}{% endcall %}{% endif %}
+  <div class="page-header-row">
+    <div class="page-header-text">
+      <h1 class="page-header-title">{{ title }}</h1>
+      {% if !subtitle.is_empty() %}<p class="page-header-subtitle">{{ subtitle }}</p>{% endif %}
+    </div>
+    {% if with_actions %}<div class="page-header-actions">{{ caller() }}</div>{% endif %}
+  </div>
+</header>
+{% endmacro %}
+
+{# EmptyState — message centré (« Aucune saison pour le moment. »). #}
+{% macro empty_state() %}
+<div class="empty-state">{{ caller() }}</div>
+{% endmacro %}
+
+{# Field — label au-dessus du contrôle (le contenu de l'appel).
+   Côté appelant, le contrôle doit porter id="<for_id>", et aria-describedby="<for_id>-hint" si hint,
+   aria-describedby="<for_id>-error" (et aria-invalid="true") si error. #}
+{% macro field(label, for_id, hint="", error="") %}
+<div class="field{% if !error.is_empty() %} field-invalid{% endif %}">
+  <label class="field-label" for="{{ for_id }}">{{ label }}</label>
+  {{ caller() }}
+  {% if !hint.is_empty() %}<p class="field-hint" id="{{ for_id }}-hint">{{ hint }}</p>{% endif %}
+  {% if !error.is_empty() %}<p class="field-error" id="{{ for_id }}-error">{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{# FormError — erreur métier d'un formulaire ; rien si message vide. #}
+{% macro form_error(message="") %}
+{% if !message.is_empty() %}<div class="form-error" role="alert">{{ message }}</div>{% endif %}
+{% endmacro %}

@@ -1,5 +1,7 @@
 //! Site web : rendu serveur (askama), fonctionne sans JavaScript.
 
+extern crate self as splat_web;
+
 pub mod admin;
 pub mod auth;
 pub mod config;
@@ -11,6 +13,7 @@ mod public;
 pub mod roles;
 pub mod session;
 pub mod theme;
+pub mod ui;
 
 use std::sync::Arc;
 
