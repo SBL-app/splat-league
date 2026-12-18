@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select map_mode as \"map_mode: MapMode\" from weeks where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "map_mode: MapMode",
+        "type_info": {
+          "Custom": {
+            "name": "map_mode",
+            "kind": {
+              "Enum": [
+                "imposed",
+                "pickban"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "map_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab3427291cb4eaecdcd0af0438c2e60f9ebd833205337f0614e4961d07c504bb"
+}

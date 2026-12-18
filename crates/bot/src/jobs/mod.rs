@@ -1,0 +1,86 @@
+//! Tâches planifiées du bot (décision #56) : une boucle de 60 s, un registre de tâches idempotentes.
+//!
+//! Ajouter une tâche = écrire une fonction `async fn(JobCtx) -> anyhow::Result<()>` et l'ajouter à [`registry`].
+//! L'idempotence repose sur l'état en base : un redémarrage rattrape ce qui a été manqué.
+
+mod score_auto_validation;
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use poise::serenity_prelude as serenity;
+use splat_db::Db;
+use tokio::sync::watch;
+use tokio::time::{Interval, MissedTickBehavior};
+
+const PERIOD: Duration = Duration::from_secs(60);
+
+/// Ce que reçoit une tâche à chaque tour. `http` est `None` hors Discord (tests).
+#[derive(Clone)]
+pub struct JobCtx {
+    pub db: Db,
+    pub http: Option<Arc<serenity::Http>>,
+    pub now: Timestamp,
+}
+
+pub type JobFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+
+pub struct Job {
+    pub name: &'static str,
+    pub run: Box<dyn Fn(JobCtx) -> JobFuture + Send + Sync>,
+}
+
+impl Job {
+    pub fn new<F, Fut>(name: &'static str, run: F) -> Self
+    where
+        F: Fn(JobCtx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        Job { name, run: Box::new(move |ctx| Box::pin(run(ctx))) }
+    }
+}
+
+/// Les tâches de production : un ticket qui en ajoute une complète cette liste.
+pub fn registry() -> Vec<Job> {
+    vec![Job::new("score-auto-validation", score_auto_validation::run)]
+}
+
+/// Un tour : chaque tâche tourne dans sa propre tâche tokio, donc une erreur ou une panique
+/// est journalisée sans empêcher les suivantes. Renvoie les noms des tâches en échec.
+pub async fn run_tick(jobs: &[Job], ctx: &JobCtx) -> Vec<&'static str> {
+    let mut failed = vec![];
+    for job in jobs {
+        match tokio::spawn((job.run)(ctx.clone())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::warn!("tâche {} en échec : {e:#}", job.name);
+                failed.push(job.name);
+            }
+            Err(e) => {
+                tracing::error!("tâche {} interrompue : {e}", job.name);
+                failed.push(job.name);
+            }
+        }
+    }
+    failed
+}
+
+/// Boucle de 60 s jusqu'à `stop`. Le tour s'exécute dans la boucle : s'il dépasse la période,
+/// les ticks manqués sont sautés (jamais deux tours en parallèle).
+pub async fn run(db: Db, http: Option<Arc<serenity::Http>>, jobs: Vec<Job>, mut stop: watch::Receiver<bool>) {
+    let mut interval: Interval = tokio::time::interval(PERIOD);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {}
+            _ = stop.changed() => {}
+        }
+        if *stop.borrow() {
+            return;
+        }
+        run_tick(&jobs, &JobCtx { db: db.clone(), http: http.clone(), now: Timestamp::now() }).await;
+    }
+}
