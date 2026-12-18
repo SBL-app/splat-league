@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id, st.division_id, s.id as season_id, s.name as season_name, s.status as \"status: SeasonStatus\"\n           from season_teams st join seasons s on s.id = st.season_id\n           where st.team_id = $1 order by s.first_monday desc",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "season_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status: SeasonStatus",
+        "type_info": {
+          "Custom": {
+            "name": "season_status",
+            "kind": {
+              "Enum": [
+                "draft",
+                "registration",
+                "running",
+                "finished"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d2b550189fe207864d98df1828f382c7b921fadc1be091d7378d2179573d7055"
+}

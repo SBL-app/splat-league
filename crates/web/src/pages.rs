@@ -1,13 +1,10 @@
 use askama::Template;
-use axum::extract::{OriginalUri, Path, State};
-use axum::http::StatusCode;
+use axum::extract::{OriginalUri, State};
 use axum::response::Html;
 use axum_extra::extract::CookieJar;
 use splat_db::players::current_in_game_name;
-use splat_db::standings::{DivisionStandings, SeasonWithDivisions, division_standings, list_seasons_with_divisions};
-use uuid::Uuid;
 
-use crate::auth::{Role, User, current_organization, get_user, require_role};
+use crate::auth::{Role, User, get_user, require_role};
 use crate::{AppError, AppState, render};
 
 #[derive(Template)]
@@ -16,21 +13,6 @@ pub struct ErrorPage {
     pub user: Option<Viewer>,
     pub title: String,
     pub details: String,
-}
-
-#[derive(Template)]
-#[template(path = "home.html")]
-struct Home {
-    user: Option<Viewer>,
-    organization: String,
-    seasons: Vec<SeasonWithDivisions>,
-}
-
-#[derive(Template)]
-#[template(path = "division.html")]
-pub struct Division {
-    pub user: Option<Viewer>,
-    pub standings: DivisionStandings,
 }
 
 #[derive(Template)]
@@ -52,26 +34,11 @@ pub(crate) async fn viewer_of(state: &AppState, user: User) -> Result<Viewer, Ap
     Ok(Viewer { name: user.discord_username, needs_name: current.is_none() })
 }
 
-async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<Viewer>, AppError> {
+pub(crate) async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<Viewer>, AppError> {
     match get_user(state, jar).await? {
         Some(u) => Ok(Some(viewer_of(state, u).await?)),
         None => Ok(None),
     }
-}
-
-pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
-    let org = current_organization(&state).await?;
-    let seasons = list_seasons_with_divisions(&state.db, org.id).await?;
-    Ok(render(&Home { user: username(&state, &jar).await?, organization: org.name, seasons }))
-}
-
-pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
-    let standings = match id.parse::<Uuid>() {
-        Ok(id) => division_standings(&state.db, id).await?,
-        Err(_) => None,
-    };
-    let standings = standings.ok_or_else(|| AppError::status(StatusCode::NOT_FOUND, "Division introuvable"))?;
-    Ok(render(&Division { user: username(&state, &jar).await?, standings }))
 }
 
 pub async fn admin(
