@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select division_id, original_week_id from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "original_week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "original_week_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6cdc8491fd6c48b29bfcca388ea0e1c39c8efcd3b2242bcde7a844f3a1807403"
+}
