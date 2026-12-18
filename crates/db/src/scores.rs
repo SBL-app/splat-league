@@ -81,7 +81,8 @@ pub async fn submit_score(db: &Db, match_id: Uuid, by_user_id: Uuid, games: &[(i
 }
 
 async fn replace_games(conn: &mut PgConnection, match_id: Uuid, org: Uuid, games: &[Game]) -> Result<()> {
-    sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *conn).await?;
+    // La manche 0 (pick/ban) est conservée : seules les manches >= 1 sont remplacées.
+    sqlx::query!("delete from games where match_id = $1 and number >= 1", match_id).execute(&mut *conn).await?;
     for g in games {
         sqlx::query!(
             "insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, $4, $5, $6)",
@@ -222,7 +223,7 @@ pub async fn staff_set_result(
             .await?;
         }
         Outcome::Forfeit(loser) => {
-            sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *tx).await?;
+            sqlx::query!("delete from games where match_id = $1 and number >= 1", match_id).execute(&mut *tx).await?;
             sqlx::query!(
                 "update matches set status = 'forfeit', forfeit_loser = $2, validation_deadline = null where id = $1",
                 match_id,
