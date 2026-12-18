@@ -67,6 +67,8 @@ struct DecisionView {
     teams: String,
     reason: &'static str,
     when: String,
+    /// Faux si le match est déjà en rattrapage (le report staff le refuserait).
+    can_postpone: bool,
 }
 
 struct PostponementRow {
@@ -109,6 +111,8 @@ struct QueuePage {
     postponements: Vec<PostponementRow>,
     /// Refus du service sur une décision de report, affiché dans la section « Reports ».
     postponement_error: String,
+    /// Refus du service sur un report staff, affiché dans la section « Décisions du staff ».
+    decision_error: String,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +127,7 @@ pub async fn queue(
     Query(q): Query<QueueQuery>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
-    let t = queue_page(&state, user, q.division.unwrap_or_default(), String::new()).await?;
+    let t = queue_page(&state, user, q.division.unwrap_or_default(), String::new(), String::new()).await?;
     Ok(render(&t).into_response())
 }
 
@@ -132,6 +136,7 @@ async fn queue_page(
     user: crate::auth::User,
     selected: String,
     postponement_error: String,
+    decision_error: String,
 ) -> Result<QueuePage, AppError> {
     let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
@@ -166,6 +171,7 @@ async fn queue_page(
             match_id: d.match_id,
             teams: format!("{} contre {}", d.team_a, d.team_b),
             division: d.division_name,
+            can_postpone: d.reason != StaffReason::CatchupNotPlayed,
             reason: reason_label(d.reason),
             when: d.scheduled_at.map_or_else(|| "à planifier".into(), |t| fmt_datetime(&t, &tz)),
         })
@@ -184,6 +190,7 @@ async fn queue_page(
         decisions,
         postponements,
         postponement_error,
+        decision_error,
     })
 }
 
@@ -228,7 +235,30 @@ async fn decide(
         Err(Error::WeekNotFound) => "Aucune semaine de rattrapage dans cette division : crée-la avant de valider ce report.",
         Err(e) => return Err(e.into()),
     };
-    let t = queue_page(&state, user, String::new(), error.into()).await?;
+    let t = queue_page(&state, user, String::new(), error.into(), String::new()).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
+}
+
+// ---------- /admin/a-traiter/{match_id}/reporter ----------
+
+/// Report en rattrapage décidé par le staff (E13) : hors quota des équipes ; refus du service → file en 422.
+pub async fn staff_postpone_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let (id, _) = load(&state, &raw).await?;
+    let error = match postponements::staff_postpone(&state.db, id, user.id, jiff::Timestamp::now()).await {
+        Ok(()) => return Ok(Redirect::to(BASE).into_response()),
+        Err(Error::MatchNotFound) => return Err(not_found()),
+        Err(Error::AlreadyInCatchup) => "Le match est déjà en semaine de rattrapage.",
+        Err(Error::MatchNotPostponable) => "Seul un match en décision du staff, planifié ou non planifié peut être reporté.",
+        Err(Error::WeekNotFound) => "Aucune semaine de rattrapage dans cette division : crée-la avant de reporter ce match.",
+        Err(e) => return Err(e.into()),
+    };
+    let t = queue_page(&state, user, String::new(), String::new(), error.into()).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
 }
 

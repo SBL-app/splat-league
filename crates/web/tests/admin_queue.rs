@@ -421,3 +421,46 @@ async fn playoffs_correction_refusee_si_le_tour_suivant_existe(db: PgPool) {
     assert!(html.contains("tour suivant"), "{html}");
     assert_eq!(c.post(&format!("/admin/a-traiter/{semi}/forfait"), &c.staff, "loser=B").await.0, StatusCode::SEE_OTHER);
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn report_en_rattrapage_decide_par_le_staff(db: PgPool) {
+    let c = setup(db).await;
+    let s = c.seed(c.org, "").await;
+    let uri = format!("/admin/a-traiter/{}/reporter", s.decision);
+    assert_eq!(c.post(&uri, &c.member, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&uri, "", "").await.0, StatusCode::SEE_OTHER);
+    assert!(c.get("/admin/a-traiter", &c.staff).await.1.contains(&uri));
+
+    let (st, html) = c.post(&uri, &c.staff, "").await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("crée-la avant de reporter ce match"), "{html}");
+    assert_eq!(c.status(s.decision).await, "staff_decision");
+
+    sqlx::query(
+        "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)
+         values ($1, $2, 5, '2027-02-01T00:00:00Z', '2027-02-07T23:59:59Z', 'catchup')",
+    )
+    .bind(c.org)
+    .bind(s.division)
+    .execute(&c.db)
+    .await
+    .unwrap();
+    assert_eq!(c.post(&uri, &c.staff, "").await, (StatusCode::SEE_OTHER, "/admin/a-traiter".into()));
+    assert_eq!(c.status(s.decision).await, "unscheduled");
+    let kind: String = sqlx::query_scalar("select w.kind::text from matches m join weeks w on w.id = m.week_id where m.id = $1")
+        .bind(s.decision)
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+    assert_eq!(kind, "catchup");
+    let n: i64 = sqlx::query_scalar("select count(*) from postponements").fetch_one(&c.db).await.unwrap();
+    assert_eq!(n, 0, "E13 : aucune ligne postponements");
+
+    let (st, html) = c.post(&uri, &c.staff, "").await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Le match est déjà en semaine de rattrapage."), "{html}");
+    let (st, html) = c.post(&format!("/admin/a-traiter/{}/reporter", s.validated), &c.staff, "").await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Seul un match en décision du staff"), "{html}");
+    assert_eq!(
+        c.post(&format!("/admin/a-traiter/{}/reporter", uuid::Uuid::new_v4()), &c.staff, "").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
