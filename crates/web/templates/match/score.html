@@ -28,6 +28,8 @@
 <p>{% call data::status_badge("danger") %}Contesté{% endcall %} En attente du staff.</p>
 <p>Motif : {{ sec.reason }}</p>
 {% if sec.staff %}<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ sec.match_id }}">Trancher le litige</a></p>{% endif %}
+{% elif sec.awaiting_captain %}
+<p>En attente de la saisie par un capitaine.</p>
 {% elif !sec.rows.is_empty() %}
 <form method="post" action="/matchs/{{ sec.match_id }}/score">
 {% call data::table("Saisie manche par manche") %}

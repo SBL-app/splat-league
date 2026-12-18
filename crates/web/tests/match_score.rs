@@ -165,6 +165,8 @@ async fn saisie_du_score(db: PgPool) {
     assert!(html.contains("Soumettre le score") && html.contains("name=\"g7\""), "{html}");
     assert!(html.contains(STAGES[1].name) && html.contains(Mode::SZ.name()), "{html}");
     assert!(!w.page(&w.outsider).await.contains("Soumettre le score"));
+    let html = w.page(&w.staff).await;
+    assert!(html.contains("En attente de la saisie par un capitaine.") && !html.contains("Soumettre le score"), "{html}");
     assert!(!w.page("").await.contains("Soumettre le score"));
     assert_eq!(w.post("", &w.outsider, "g1=A&g2=A&g3=A&g4=A").await.0, StatusCode::FORBIDDEN);
 
@@ -233,4 +235,19 @@ async fn semaine_non_configuree_puis_pickban(db: PgPool) {
         html.contains("Le pick/ban se déroule dans le fil Discord du match.") && !html.contains("Soumettre le score"),
         "{html}"
     );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn auteur_parti_du_roster(db: PgPool) {
+    let w = world(db, true).await;
+    w.submit_4_0().await;
+    sqlx::query("update roster_entries set left_at = now() where user_id = (select reported_by from matches where id = $1)")
+        .bind(w.m)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    let html = w.page(&w.cap_b).await;
+    assert!(html.contains("Valider") && html.contains("Contester"), "{html}");
+    assert_eq!(w.post("/contester", &w.cap_b, "reason=Score+faux").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(w.status().await, "disputed");
 }

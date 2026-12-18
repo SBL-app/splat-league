@@ -13,8 +13,8 @@ use jiff::tz::TimeZone;
 use splat_core::Side;
 use splat_core::score::ScoreError;
 use splat_db::public::MatchPage;
-use splat_db::scores::{confirm_score, contest_score, match_result, submit_score};
-use splat_db::teams::{RosterMember, captain_side};
+use splat_db::scores::{confirm_score, contest_score, match_result, reporter_team, submit_score};
+use splat_db::teams::captain_side;
 use splat_db::week_config::{WeekConfig, week_config};
 use splat_db::{Error, MapMode, MatchStatus, ts};
 use uuid::Uuid;
@@ -46,6 +46,8 @@ pub struct ScoreSection {
     pub(crate) not_configured: bool,
     /// Formulaire de saisie (vide : pas de formulaire).
     pub(crate) rows: Vec<ScoreRow>,
+    /// Staff non capitaine, cartes imposées : la saisie revient aux capitaines.
+    pub(crate) awaiting_captain: bool,
     pub(crate) awaiting: bool,
     pub(crate) can_validate: bool,
     /// Score soumis : `Alpha 4 – 2 Bravo`.
@@ -56,17 +58,6 @@ pub struct ScoreSection {
     pub(crate) staff: bool,
     pub(crate) error: String,
     pub(crate) form_reason: String,
-}
-
-fn side_in(m: &MatchPage, user_id: Uuid) -> Option<Side> {
-    let has = |r: &[RosterMember]| r.iter().any(|p| p.user_id == user_id);
-    if has(&m.roster_a) {
-        Some(Side::A)
-    } else if has(&m.roster_b) {
-        Some(Side::B)
-    } else {
-        None
-    }
 }
 
 /// `None` hors capitaines des deux équipes et staff, et hors états concernés par la saisie.
@@ -94,6 +85,7 @@ pub async fn section(
         pickban: false,
         not_configured: false,
         rows: vec![],
+        awaiting_captain: false,
         awaiting: false,
         can_validate: false,
         submitted: String::new(),
@@ -119,6 +111,8 @@ pub async fn section(
                             winner: form.get(&format!("g{number}")).cloned().unwrap_or_default(),
                         })
                         .collect();
+                } else {
+                    sec.awaiting_captain = true;
                 }
             } else {
                 sec.not_configured = true;
@@ -131,8 +125,15 @@ pub async fn section(
                 sec.submitted = format!("{} {} – {} {}", m.team_a.name, sc.a, sc.b, m.team_b.name);
             }
             sec.deadline = r.validation_deadline.map(|d| fmt_datetime(&ts(d), tz)).unwrap_or_default();
-            // Équipe de l'auteur d'après les rosters actuels : seulement pour l'affichage, le service tranche.
-            let reporter_side = r.reported_by.and_then(|u| side_in(m, u));
+            // Même règle que le service : équipe de l'auteur, même s'il l'a quittée depuis.
+            let (ta, tb) = (m.team_a.season_team_id, m.team_b.season_team_id);
+            let reporter_side = match r.reported_by {
+                Some(u) => {
+                    let mut conn = state.db.acquire().await?;
+                    reporter_team(&mut conn, u, ta, tb).await?.map(|t| if t == ta { Side::A } else { Side::B })
+                }
+                None => None,
+            };
             sec.can_validate = side.is_some()
                 && reporter_side.is_some()
                 && side != reporter_side
