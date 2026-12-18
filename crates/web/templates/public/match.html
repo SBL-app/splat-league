@@ -1,14 +1,16 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
 {% block title %}{{ team_a }} contre {{ team_b }} – {{ m.division.name }}{% endblock %}
 {% block head %}<meta name="description" content="{{ team_a }} contre {{ team_b }} ({{ m.division.name }}, {{ m.season.name }}) : {{ status }}.">{% endblock %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/saisons">Saisons</a> › <a href="/saisons/{{ m.season.id }}">{{ m.season.name }}</a> › <a href="/divisions/{{ m.division.id }}">{{ m.division.name }}</a> › Match</nav>
-<h1>{{ team_a }} contre {{ team_b }}</h1>
-<dl>
-  <dt>Statut</dt><dd>{{ status }}</dd>
-  <dt>Heure</dt><dd>{{ when }}</dd>
-  <dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd>
-  <dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd>
+<div class="page-match">
+{% call ui::page_header(title, subtitle, crumbs) %}{% endcall %}
+<dl class="match-facts">
+  <div><dt>Statut</dt><dd>{{ status }}</dd></div>
+  <div><dt>Heure</dt><dd>{{ when }}</dd></div>
+  <div><dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd></div>
+  <div><dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd></div>
 </dl>
 {% if let Some(u) = user %}{% if u.staff && m.status != splat_db::MatchStatus::Unscheduled %}
 <p><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a></p>
@@ -16,30 +18,31 @@
 {% include "match/slots.html" %}
 {% include "match/postpone.html" %}
 {% if !games.is_empty() %}
-<table>
-  <caption>Manches</caption>
+{% call data::table("Manches") %}
   <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Vainqueur</th></tr></thead>
   <tbody>
     {% for g in games %}
     <tr><th scope="row">{% if g.pickban %}Pick/ban (non comptée){% else %}{{ g.number }}{% endif %}</th><td>{{ g.mode }}</td><td>{{ g.stage }}</td><td><strong>{{ g.winner }}</strong></td></tr>
     {% endfor %}
   </tbody>
-</table>
+{% endcall %}
 {% endif %}
 {% if !pickban.is_empty() %}
-<table>
-  <caption>Bans et picks</caption>
+{% call data::table("Bans et picks") %}
   <thead><tr><th scope="col">Manche</th><th scope="col">Action</th><th scope="col">Équipe</th><th scope="col">Carte</th></tr></thead>
   <tbody>
     {% for p in pickban %}<tr><td>{{ p.game }}</td><td>{{ p.kind }}</td><td>{{ p.team }}</td><td>{{ p.stage }}</td></tr>{% endfor %}
   </tbody>
-</table>
+{% endcall %}
 {% endif %}
 <h2>Rosters</h2>
+<div class="match-rosters">
 {% for r in rosters %}
-<section>
+{% call ui::card() %}
   <h3><a href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
   <ul>{% for (uid, name, captain) in r.players %}<li><a href="/joueurs/{{ uid }}">{{ name }}</a>{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
-</section>
+{% endcall %}
 {% endfor %}
+</div>
+</div>
 {% endblock %}

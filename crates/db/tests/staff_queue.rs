@@ -46,6 +46,28 @@ async fn file_filtree_par_division(db: PgPool) {
     let all_s = queue_decisions(&s.db, s.org, None).await.unwrap();
     assert_eq!((all_s.len(), all_s[0].match_id, all_s[0].reason), (1, m2, StaffReason::ScheduledNotPlayed));
     assert_eq!(queue_count(&s.db, s.org).await.unwrap(), 2);
+    // Un mouvement de joueur en attente du staff compte aussi (lien « À traiter (n) »).
+    sqlx::query(
+        "insert into roster_moves (organization_id, season_id, kind, user_id, status)
+         select $1, season_id, 'add', (select id from users limit 1), 'pending_staff' from divisions where id = $2",
+    )
+    .bind(s.org)
+    .bind(d1)
+    .execute(&s.db)
+    .await
+    .unwrap();
+    assert_eq!(queue_count(&s.db, s.org).await.unwrap(), 3);
+    // En attente du joueur : pas encore pour le staff, donc non compté.
+    sqlx::query(
+        "insert into roster_moves (organization_id, season_id, kind, user_id, status)
+         select $1, season_id, 'add', (select id from users limit 1), 'pending_player' from divisions where id = $2",
+    )
+    .bind(s.org)
+    .bind(d1)
+    .execute(&s.db)
+    .await
+    .unwrap();
+    assert_eq!(queue_count(&s.db, s.org).await.unwrap(), 3);
 
     assert_eq!(queue_disputes(&s.db, s.org, Some(&[d2])).await.unwrap().len(), 0);
     assert_eq!(queue_decisions(&s.db, s.org, Some(&[d2])).await.unwrap().len(), 1);

@@ -317,6 +317,9 @@ struct RosterView {
 #[template(path = "public/match.html")]
 struct MatchDetail {
     user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
+    title: String,
+    subtitle: String,
     m: MatchPage,
     team_a: String,
     team_b: String,
@@ -370,6 +373,14 @@ pub(crate) async fn match_page_html(
         },
         slots,
         postpone,
+        crumbs: vec![
+            home_crumb(),
+            BreadcrumbItem::link(m.season.name.clone(), format!("/saisons/{}", m.season.id)),
+            BreadcrumbItem::link(m.division.name.clone(), format!("/divisions/{}", m.division.id)),
+            BreadcrumbItem::current("Match"),
+        ],
+        title: format!("{} contre {}", m.team_a.name, m.team_b.name),
+        subtitle: format!("{} – {}", m.division.name, m.season.name),
         team_a: m.team_a.name.clone(),
         team_b: m.team_b.name.clone(),
         status: match_status_label(m.status),

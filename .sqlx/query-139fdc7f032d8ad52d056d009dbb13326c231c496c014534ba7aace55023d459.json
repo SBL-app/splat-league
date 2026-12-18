@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select (select count(*) from disputes where organization_id = $1 and status = 'open')\n                + (select count(*) from matches where organization_id = $1 and status = 'staff_decision')\n                + (select count(*) from postponements where organization_id = $1 and status = 'pending_staff')\n                + (select count(*) from roster_moves where organization_id = $1 and status = 'pending_staff') as \"n!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "139fdc7f032d8ad52d056d009dbb13326c231c496c014534ba7aace55023d459"
+}
