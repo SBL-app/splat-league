@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select distinct s.first_monday as \"first_monday: SqlDate\", s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,\n                  t.id as team_id, t.name as team_name\n           from roster_entries re\n           join season_teams st on st.id = re.season_team_id\n           join seasons s on s.id = st.season_id\n           join teams t on t.id = st.team_id\n           where re.user_id = $1 order by s.first_monday desc, s.id",
+  "query": "select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,\n                  t.id as team_id, t.name as team_name\n           from roster_entries re\n           join season_teams st on st.id = re.season_team_id\n           join seasons s on s.id = st.season_id\n           join teams t on t.id = st.team_id\n           where re.user_id = $1 and s.status <> 'draft'\n           group by s.id, s.first_monday, st.id, t.id\n           order by s.first_monday desc, min(re.joined_at) desc, st.id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "first_monday: SqlDate",
-        "type_info": "Date",
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "first_monday"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "season_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +15,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "season_name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +26,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "season_team_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "division_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "team_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "team_name",
         "type_info": "Text",
         "origin": {
@@ -90,11 +79,10 @@
       false,
       false,
       false,
-      false,
       true,
       false,
       false
     ]
   },
-  "hash": "0c26d02a3dfdc06b2d05194c7bbbdac43dc825bb0de5812e53424bc1a46fb4f4"
+  "hash": "dd6397bebfa073d599423f1a268ada68613c7049c0b224a83ac0ba6146e57f42"
 }

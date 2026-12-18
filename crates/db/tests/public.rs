@@ -176,3 +176,56 @@ async fn equipes_et_joueur_sur_deux_saisons(db: PgPool) {
     let out = format!("{dir:?} {page:?} {alpha:?} {p:?}");
     assert!(!out.contains("discord_id") && !out.contains("d-joueur") && !out.contains("session_token"));
 }
+
+#[sqlx::test]
+async fn saison_brouillon_masquee_et_transfert_ordonne(db: PgPool) {
+    let s = Seed::new(db).await;
+    let ok = s.season("Ok", "running", "2026-01-05").await;
+    let draft = s.season("Brouillon", "draft", "2027-01-04").await;
+    let (dok, dd) = (s.division(ok, 1).await, s.division(draft, 1).await);
+    let wd = s.week(dd, 1, "regular").await;
+    let team = s.team("T").await;
+    let other = s.team("U").await;
+    let (t_ok, t_dr) = (s.season_team(ok, team, Some(dok)).await, s.season_team(draft, team, Some(dd)).await);
+    let u_dr = s.season_team(draft, other, Some(dd)).await;
+    let m = scheduled(&s, dd, wd, t_dr, u_dr).await;
+    let u = s.user("joueur").await;
+    s.roster(ok, t_ok, u, false).await;
+    s.roster(draft, t_dr, u, false).await;
+
+    assert!(season_page(&s.db, draft).await.unwrap().is_none());
+    assert!(division_schedule(&s.db, dd).await.unwrap().is_none());
+    assert!(match_page(&s.db, m).await.unwrap().is_none());
+    assert_eq!(team_page(&s.db, team).await.unwrap().unwrap().seasons.len(), 1);
+    assert_eq!(teams_directory(&s.db, s.org).await.unwrap()[0].last_season.as_ref().unwrap().name, "Ok");
+    assert_eq!(player_page(&s.db, u).await.unwrap().unwrap().seasons.len(), 1);
+
+    // Joueur transféré dans la saison : plus récent d'abord, de façon stable.
+    let (ta, tb) = (s.team("A").await, s.team("B").await);
+    let (sa, sb) = (s.season_team(ok, ta, Some(dok)).await, s.season_team(ok, tb, Some(dok)).await);
+    let v = s.user("vagabond").await;
+    for (st, joined) in [(sa, "2026-01-06T00:00:00Z"), (sb, "2026-02-01T00:00:00Z")] {
+        sqlx::query(
+            "insert into roster_entries (organization_id, season_id, season_team_id, user_id, joined_at)
+             values ($1, $2, $3, $4, $5::timestamptz)",
+        )
+        .bind(s.org)
+        .bind(ok)
+        .bind(st)
+        .bind(v)
+        .bind(joined)
+        .execute(&s.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "update roster_entries set left_at = joined_at + interval '1 day' where season_team_id = $1 and user_id = $2",
+        )
+        .bind(st)
+        .bind(v)
+        .execute(&s.db)
+        .await
+        .unwrap();
+    }
+    let names: Vec<_> = player_page(&s.db, v).await.unwrap().unwrap().seasons.into_iter().map(|x| x.team.name).collect();
+    assert_eq!(names, ["B", "A"]);
+}
