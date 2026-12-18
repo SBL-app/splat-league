@@ -311,3 +311,18 @@ async fn decision_et_reponse_concurrentes_sans_interblocage(db: PgPool) {
     assert!(d.is_ok(), "{d:?}");
     assert!(matches!(r, Ok(()) | Err(Error::PostponementWrongState)), "{r:?}");
 }
+
+#[sqlx::test]
+async fn echeance_ignore_les_saisons_non_en_cours(db: PgPool) {
+    let w = world(db).await;
+    let now = at(AFTER);
+    assert_eq!(matches_past_deadline(&w.s.db, now).await.unwrap(), [w.m]);
+    sqlx::query("update seasons set status = 'finished' where id = (select season_id from divisions where id = $1)")
+        .bind(w.division)
+        .execute(&w.s.db)
+        .await
+        .unwrap();
+    assert!(matches_past_deadline(&w.s.db, now).await.unwrap().is_empty());
+    assert_eq!(apply_deadline(&w.s.db, w.m, now).await.unwrap(), None, "appel direct : aucune sanction");
+    assert_eq!(week_of(&w, w.m).await, (w.week, w.week, "unscheduled".into()));
+}

@@ -8,7 +8,7 @@
 | Version | Contenu |
 |---|---|
 | **v1** | Organisations, ligues, saisons, divisions, équipes, rosters, mouvements de joueurs, calendrier round-robin, planification, reports, pick/ban, saisie manuelle des scores, classement, site public, bot Discord, back-office staff. |
-| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels. |
+| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels, pré-saison en rondes suisses et proposition de placement en divisions (§16). |
 | Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo, recherche globale (v1), application installable (PWA) et notifications push du navigateur, calendrier aller-retour. |
 
 ## 2. Modèle du domaine
@@ -189,3 +189,60 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Déploiement** : sur push de `main` et déclenchement manuel uniquement ; un workflow qui lit une clé de déploiement n'est jamais déclenchable par une pull request (le dépôt est public).
 - **Variables d'environnement** : inventaire des noms dans `docs/production/variables.md` ; aucune valeur dans le dépôt.
 - **Supervision** : chaque service expose ou pousse un signal de santé ; la version déployée est lisible publiquement.
+
+## 16. v2 — Pré-saison et placement
+
+Vocabulaire : `GLOSSARY.md`. Décision : `docs/adr/0002-preseason-rondes-suisses.md`.
+
+### Format
+
+- Pré-saison **optionnelle**, activée par saison, au début de la saison, **sans divisions** : toutes les équipes inscrites jouent dans un même classement, en **rondes suisses**.
+- Nombre de rondes fixé par l'admin ; ⌈log₂ N⌉ (minimum 1) est suggéré, N = nombre d'équipes.
+- **Une ronde par semaine**, avec la même planification et le même format de match (Bo7, pick/ban, §7 et §9) qu'un match normal. La ronde suivante est générée le lundi 00:00, même si des matchs de la précédente sont en retard ; le staff peut régénérer une ronde tant qu'aucun de ses matchs n'est planifié.
+- **Ni report ni rattrapage** (§8 ne s'applique pas) : un match non joué à la deadline passe au statut **« non joué »**, sans forfait ni sanction.
+- Matchs et résultats de pré-saison **publics** ; la phase « pré-saison » est disponible dans le filtre des statistiques.
+
+### Appariement
+
+- **Ronde 1** : équipes ordonnées par division puis par classement final de la saison précédente ; les nouvelles équipes (sans historique) sont placées en fin de liste, dans un ordre aléatoire. Appariement haut contre bas.
+- **Rondes suivantes** : équipes au même bilan (nombre de victoires), **sans revanche** ; un groupe impair renvoie sa dernière équipe vers le groupe inférieur.
+- **Un bye au plus par équipe** quand N est impair ; il compte comme une **victoire 4-0**, mais pas comme un match joué.
+
+### Classement suisse
+
+| Critère | Règle |
+|---|---|
+| 1. Victoires | Bye compris ; match non joué : ni victoire ni défaite. |
+| 2. Buchholz | Somme des victoires des adversaires appariés, matchs joués **et** non joués compris ; un bye n'apporte aucun adversaire. |
+| 3. Différence de manches | Un bye compte 4-0. |
+| 4. Confrontation directe | Entre équipes encore à égalité. |
+
+Égalité non tranchée : **rang partagé**, sans alerte staff ni match de départage (la pré-saison est indicative). Pas de points 3/0.
+
+### Roster
+
+- Mouvements **libres et sans quota** pendant la pré-saison (§5), avec un minimum de **4 joueurs** (déjà implémenté : `RosterPhase::Locked` dans `crates/core/src/roster.rs`). Une équipe à moins de 4 joueurs n'entre pas en pré-saison.
+
+### Pré-saison obligatoire et éligibilité
+
+- Option **pré-saison obligatoire** pour accéder à la saison régulière, avec un **minimum de matchs joués** (⌈rondes / 2⌉ par défaut). Les byes et les matchs non joués ne comptent pas.
+- **Forçage d'éligibilité** par l'admin, équipe par équipe : contourne le minimum de matchs, **pas** le minimum de 4 joueurs.
+- Motif d'inéligibilité affiché tel quel dans l'écran de placement (ex. « 1 match joué sur 3 requis »).
+
+### Proposition de placement
+
+- L'admin fixe le nombre de divisions et la taille de chacune. La proposition remplit D1, puis D2…, dans l'ordre du classement suisse.
+- Deux colonnes hors divisions : **« à placer »** (éligibles sans match joué) et **« non éligible »** (avec la raison).
+- L'admin ajuste (glisser-déposer) puis **valide** : **jamais de placement automatique sans validation**. La validation crée les inscriptions en division de la saison régulière ; elle n'oppose aucune règle d'éligibilité ni de taille de division à l'admin, sa seule limite dure est le roster minimum.
+- Sélectionner une équipe affiche son rang suisse, son bilan V-D, son Buchholz, sa différence de manches, la division et le classement final de sa saison précédente, son roster actuel et ses matchs de pré-saison (ronde, adversaire avec son rang suisse et sa division précédente, score, statut joué / non joué / bye, détail des manches).
+
+### Données
+
+- **Conteneur de pré-saison** : une ligne de `divisions` avec `kind = 'preseason'` et `rank = 0` (au plus une par saison), non classée et non affichée comme une division ; elle porte les semaines et les matchs de la pré-saison, ce qui réutilise la planification, le pick/ban et l'import.
+- **Byes** : table dédiée `preseason_byes` (un bye n'a pas d'adversaire, ce n'est pas une ligne de `matches`).
+- **Dates** : `seasons.first_monday` reste le premier lundi de la **saison régulière** ; la pré-saison a sa propre colonne `preseason_first_monday`, antérieure.
+- Configuration de saison : pré-saison activée, nombre de rondes, pré-saison obligatoire, minimum de matchs ; forçage d'éligibilité par équipe.
+
+### Hors scope
+
+Placement entièrement automatique, montée/descente entre saisons, report et rattrapage en pré-saison.
