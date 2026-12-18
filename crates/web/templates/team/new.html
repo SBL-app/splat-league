@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Créer une équipe – Splat League{% endblock %}
+{% block content %}
+{% call ui::page_header(title="Créer une équipe", subtitle="Tu deviens capitaine et premier membre de l'équipe.") %}{% endcall %}
+{% if seasons.is_empty() %}
+{% call ui::empty_state() %}Aucune saison n'est ouverte aux inscriptions pour le moment.{% endcall %}
+{% else %}
+{% call ui::card() %}
+{% if let Some(link) = name_link %}<p class="team-notice" role="status">Déclare d'abord ton pseudo en jeu : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+<form method="post" action="/mon-equipe/nouvelle" class="team-form">
+  {% call ui::field(label="Saison", for_id="season_id") %}
+  <select id="season_id" name="season_id" required>
+    {% for s in seasons %}<option value="{{ s.id }}"{% if s.id.to_string() == season_value %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+  </select>
+  {% endcall %}
+  {% call ui::field(label="Nom de l'équipe", for_id="name", hint="2 à 32 caractères.") %}
+  <input id="name" name="name" value="{{ name_value }}" required minlength="2" maxlength="32" autocomplete="off" aria-describedby="name-hint">
+  {% endcall %}
+  {% call ui::button() %}Créer l'équipe{% endcall %}
+</form>
+{% endcall %}
+{% endif %}
+{% endblock %}

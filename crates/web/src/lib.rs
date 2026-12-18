@@ -13,6 +13,7 @@ mod public;
 pub mod roles;
 pub mod session;
 pub mod status;
+mod team;
 pub mod theme;
 pub mod ui;
 
@@ -49,6 +50,14 @@ pub fn router(state: AppState) -> Router {
         .route("/divisions/{division_id}", get(public::division))
         .route("/matchs/{match_id}", get(public::match_detail))
         .route("/moi", get(me::show).post(me::declare))
+        .route("/mon-equipe/nouvelle", get(team::new_show).post(team::new_post))
+        .route("/mon-equipe/reinscription/{team_id}", get(team::reregister_show).post(team::reregister_post))
+        .route("/mon-equipe/inscription/{id}", get(team::manage))
+        .route("/mon-equipe/inscription/{id}/invitation", post(team::invite_create))
+        .route("/mon-equipe/inscription/{id}/capitaine", post(team::captain_post))
+        .route("/mon-equipe/inscription/{id}/retirer", post(team::remove_post))
+        .route("/mon-equipe/inscription/{id}/quitter", post(team::leave_post))
+        .route("/invitations/{token}", get(team::invite_show).post(team::invite_accept))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))

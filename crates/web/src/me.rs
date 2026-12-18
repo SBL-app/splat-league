@@ -10,7 +10,9 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_db::Error;
+use splat_db::SeasonStatus;
 use splat_db::players::{declare_in_game_name, player_profile};
+use splat_db::teams::my_teams;
 use uuid::Uuid;
 
 use crate::auth::{User, current_organization, require_user};
@@ -25,6 +27,19 @@ struct Row {
     since: String,
 }
 
+struct TeamRow {
+    name: String,
+    season: String,
+    status: SeasonStatus,
+    is_captain: bool,
+    manage_url: String,
+}
+
+struct RegisterRow {
+    name: String,
+    url: String,
+}
+
 #[derive(Template)]
 #[template(path = "me.html")]
 struct Me {
@@ -33,6 +48,8 @@ struct Me {
     discord_username: String,
     current: Option<String>,
     history: Vec<Row>,
+    teams: Vec<TeamRow>,
+    reregistrable: Vec<RegisterRow>,
     return_to: String,
     value: String,
     error: Option<String>,
@@ -41,7 +58,7 @@ struct Me {
 }
 
 /// `lun. 12/01 à 21:00`, dans le fuseau de l'organisation.
-fn format_date(t: Timestamp, tz: &TimeZone) -> String {
+pub(crate) fn format_date(t: Timestamp, tz: &TimeZone) -> String {
     const DAYS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
     let z = t.to_zoned_datetime(tz.clone());
     format!(
@@ -76,7 +93,23 @@ async fn page(
     notice: Option<&'static str>,
 ) -> Result<Html<String>, AppError> {
     let profile = player_profile(&state.db, user.id).await?;
-    let tz = TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(TimeZone::UTC);
+    let org = current_organization(state).await?;
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let (current, to_register) = my_teams(&state.db, user.id, org.id).await?;
+    let teams = current
+        .into_iter()
+        .map(|t| TeamRow {
+            name: t.team_name,
+            season: t.season_name,
+            status: t.season_status,
+            is_captain: t.is_captain,
+            manage_url: format!("/mon-equipe/inscription/{}", t.season_team_id),
+        })
+        .collect();
+    let reregistrable = to_register
+        .into_iter()
+        .map(|r| RegisterRow { name: r.team_name, url: format!("/mon-equipe/reinscription/{}", r.team_id) })
+        .collect();
     let history =
         profile.history.iter().map(|h| Row { name: h.name.clone(), since: format_date(h.valid_from.to_jiff(), &tz) }).collect();
     let user_id = user.id;
@@ -86,6 +119,8 @@ async fn page(
         discord_username: profile.discord_username,
         current: profile.in_game_name,
         history,
+        teams,
+        reregistrable,
         return_to: safe_return_to(Some(return_to)).unwrap_or_default().to_string(),
         value,
         error,
