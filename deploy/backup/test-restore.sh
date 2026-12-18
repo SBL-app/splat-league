@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 D=${DOCKER:-docker}
 suffix="$$-$RANDOM"
-net="splat-bk-net-$suffix"; pg="splat-bk-pg-$suffix"; mock="splat-bk-mock-$suffix"; vol="splat-bk-vol-$suffix"
+net="splat-bk-net-$suffix"; pg="splat-bk-pg-$suffix"; mock="splat-bk-mock-$suffix"; vol="splat-bk-vol-$suffix"; vol2="splat-bk-vol2-$suffix"; prod="splat-bk-prod-$suffix"
 img="splat-league-backup:test-$suffix"
 # Identifiants jetables propres à ce test.
 url="postgres://postgres:test@$pg:5432/src"
@@ -14,8 +14,8 @@ alerts=(-e BACKUP_UPTIME_KUMA_PUSH_URL="http://$mock:8080/api/push/FAKETOKEN" -e
 
 built_migrate=
 cleanup() {
-  $D rm -f "$pg" "$mock" >/dev/null 2>&1 || true
-  $D volume rm -f "$vol" >/dev/null 2>&1 || true
+  $D rm -f "$pg" "$mock" "$prod" >/dev/null 2>&1 || true
+  $D volume rm -f "$vol" "$vol2" >/dev/null 2>&1 || true
   $D network rm "$net" >/dev/null 2>&1 || true
   $D rmi -f "$img" ${built_migrate:+"$built_migrate"} >/dev/null 2>&1 || true
 }
@@ -96,7 +96,8 @@ grep -q '^_sqlx_migrations|[1-9]' <<<"$src_counts" || fail "_sqlx_migrations vid
 
 echo "==> Dump (backup.sh) avec alertes factices"
 backup_run "${alerts[@]}"
-$D logs "$mock" | grep -q 'REQ GET /api/push/FAKETOKEN?status=up&msg=' || fail "signal Uptime Kuma de succès non reçu"
+log=$($D logs "$mock")
+grep -q 'REQ GET /api/push/FAKETOKEN?status=up&msg=' <<<"$log" || fail "signal Uptime Kuma de succès non reçu"
 
 echo "==> Restauration dans une base neuve"
 tool restore.sh "$img" latest -d dst
@@ -131,5 +132,29 @@ fi
 log=$($D logs "$mock")
 grep -q 'REQ GET /api/push/FAKETOKEN?status=down&msg=' <<<"$log" || fail "signal Uptime Kuma 'down' non reçu"
 grep -q 'REQ POST /webhook/FAKE .*Sauvegarde Postgres en échec' <<<"$log" || fail "webhook Discord non reçu"
+
+echo "==> Échec inattendu (sha256sum en échec) : alerte et .tmp nettoyé"
+if $D run --rm --network "$net" -v "$vol:/backups" -e DATABASE_URL="$url" "${alerts[@]}" --entrypoint sh "$img" -c \
+  'mkdir /fk && printf "#!/bin/sh\nexit 1\n" > /fk/sha256sum && chmod +x /fk/sha256sum && PATH=/fk:$PATH backup.sh' 2>/dev/null; then
+  fail "backup.sh a réussi malgré sha256sum en échec"
+fi
+log=$($D logs "$mock")
+grep -q 'REQ GET /api/push/FAKETOKEN?status=down&msg=erreur' <<<"$log" || fail "alerte d'erreur inattendue non reçue"
+n=$(tool sh "$img" -c 'ls -A /backups/.tmp | wc -l')
+[ "$n" = 0 ] || fail ".tmp non nettoyé ($n fichiers)"
+
+echo "==> Chemin de production : entrypoint réel + BACKUP_RUN_ON_START=1"
+$D volume create "$vol2" >/dev/null
+$D run -d --name "$prod" --network "$net" -v "$vol2:/backups" -e DATABASE_URL="$url" -e BACKUP_RUN_ON_START=1 "$img" >/dev/null
+found=0
+for _ in $(seq 1 60); do
+  if $D run --rm -v "$vol2:/backups" --entrypoint sh "$img" -c 'ls /backups/daily | grep -q "\.dump$"' 2>/dev/null; then found=1; break; fi
+  sleep 1
+done
+[ "$found" = 1 ] || { $D logs "$prod" >&2 || true; fail "aucun dump produit par l'entrypoint réel en 60 s"; }
+for _ in $(seq 1 30); do # « OK » est journalisé juste après l'apparition du fichier
+  log=$($D logs "$prod"); grep -q 'backup: OK' <<<"$log" && break; sleep 1
+done
+grep -q 'backup: OK' <<<"$log" || fail "journal du conteneur de production sans « backup: OK »"
 
 echo "OK : restauration identique ligne pour ligne, rotation, crochet et alertes vérifiés."

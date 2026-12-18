@@ -10,8 +10,11 @@ weekly_day=${BACKUP_WEEKLY_DAY:-7}          # 1 = lundi … 7 = dimanche (date +
 level=${BACKUP_COMPRESSION_LEVEL:-6}
 : "${DATABASE_URL:?DATABASE_URL non défini}"
 
+notified=0
+name=
 fail() {
   echo "backup: ÉCHEC : $*" >&2
+  notified=1
   notify.sh fail "$*"
   exit 1
 }
@@ -21,6 +24,17 @@ mkdir -p "$dir/daily" "$dir/weekly" "$dir/invalid" "$dir/.tmp"
 # Un seul dump à la fois (cron + démarrage, ou lancement manuel).
 exec 9>"$dir/.lock"
 flock -n 9 || { echo "backup: un autre dump est en cours, abandon" >&2; exit 0; }
+
+# Toute sortie en erreur non annoncée (sha256sum, mv, ln, du…) : alerte + nettoyage des restes de .tmp.
+on_exit() {
+  rc=$?
+  trap - EXIT
+  [ "$rc" -ne 0 ] || exit 0
+  [ -z "$name" ] || rm -f "$dir/.tmp/$name"*
+  [ "$notified" = 1 ] || { echo "backup: ÉCHEC inattendu (code $rc)" >&2; notify.sh fail "erreur inattendue (code $rc) pendant la sauvegarde"; }
+  exit "$rc"
+}
+trap on_exit EXIT
 
 name=splat-$(date +%Y%m%dT%H%M%S)
 while [ -e "$dir/daily/$name.dump" ]; do sleep 1; name=splat-$(date +%Y%m%dT%H%M%S); done
