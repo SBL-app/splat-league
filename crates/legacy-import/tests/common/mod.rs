@@ -38,11 +38,12 @@ pub fn game(id: i64, t1: i64, t2: i64, score: Option<(i64, i64)>) -> Game {
         division_id: Some(1),
         is_forfeit: false,
         forfeit_team: None,
+        date: None,
     }
 }
 
 pub fn user(id: i64, discord: bool) -> User {
-    User { id, discord_id: discord.then(|| format!("d{id}")), discord_username: Some(format!("pseudo{id}")) }
+    User { id, discord_id: discord.then(|| format!("d{id}")), discord_username: Some(format!("pseudo{id}")), username: None }
 }
 
 pub fn member(team_id: i64, user_id: i64, role: &str, joined: &str) -> TeamMember {

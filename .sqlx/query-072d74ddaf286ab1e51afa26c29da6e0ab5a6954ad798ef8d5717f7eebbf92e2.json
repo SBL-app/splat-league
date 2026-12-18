@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update season_teams set preseason_forced = $3,\n                preseason_forced_by = case when $3 then $4::uuid end,\n                preseason_forced_at = case when $3 then now() end\n         where id = $1 and season_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "072d74ddaf286ab1e51afa26c29da6e0ab5a6954ad798ef8d5717f7eebbf92e2"
+}

@@ -2,7 +2,7 @@
 //! (le schéma de l'ancienne base n'est pas dans le cache `.sqlx`).
 
 use anyhow::{Result, bail};
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime};
 use sqlx::{AssertSqlSafe, PgConnection, Row, postgres::PgRow};
 
 use super::*;
@@ -45,6 +45,11 @@ fn date(r: &PgRow, col: &str) -> Result<Option<Date>> {
     Ok(r.try_get::<Option<String>, _>(col)?.map(|s| s.parse()).transpose()?)
 }
 
+/// Colonne lue avec `to_char(..., 'YYYY-MM-DD"T"HH24:MI:SS')`.
+fn datetime(r: &PgRow, col: &str) -> Result<Option<DateTime>> {
+    Ok(r.try_get::<Option<String>, _>(col)?.map(|s| s.parse()).transpose()?)
+}
+
 async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
     let mut missing = vec![];
     for t in REQUIRED {
@@ -71,7 +76,7 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
     }
     let games = "SELECT id::bigint, week::bigint, team1_id::bigint, team2_id::bigint, score1::bigint, score2::bigint, \
                  winner::bigint, status_id::bigint, division_id::bigint, COALESCE(is_forfeit, false) AS is_forfeit, \
-                 forfeit_team::bigint FROM game ORDER BY id";
+                 forfeit_team::bigint, to_char(date::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS date FROM game ORDER BY id";
     for r in rows(c, games).await? {
         s.games.push(Game {
             id: r.try_get(0)?,
@@ -85,10 +90,16 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
             division_id: r.try_get(8)?,
             is_forfeit: r.try_get("is_forfeit")?,
             forfeit_team: r.try_get(10)?,
+            date: datetime(&r, "date")?,
         });
     }
-    for r in rows(c, "SELECT id::bigint, discord_id, discord_username FROM users ORDER BY id").await? {
-        s.users.push(User { id: r.try_get(0)?, discord_id: r.try_get(1)?, discord_username: r.try_get(2)? });
+    for r in rows(c, "SELECT id::bigint, discord_id, discord_username, username FROM users ORDER BY id").await? {
+        s.users.push(User {
+            id: r.try_get(0)?,
+            discord_id: r.try_get(1)?,
+            discord_username: r.try_get(2)?,
+            username: r.try_get(3)?,
+        });
     }
     for r in rows(c, "SELECT COALESCE(ties, 0)::bigint FROM team_stat").await? {
         s.team_stat_ties.push(r.try_get(0)?);
@@ -102,8 +113,14 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
         }
         match t {
             "registration" => {
-                for r in rows(c, "SELECT season_id::bigint, team_id::bigint FROM registration").await? {
-                    s.registrations.push(Registration { season_id: r.try_get(0)?, team_id: r.try_get(1)? });
+                let sql = "SELECT season_id::bigint, team_id::bigint, \
+                           to_char(created_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS created_at FROM registration";
+                for r in rows(c, sql).await? {
+                    s.registrations.push(Registration {
+                        season_id: r.try_get(0)?,
+                        team_id: r.try_get(1)?,
+                        created_at: datetime(&r, "created_at")?,
+                    });
                 }
             }
             "team_member" => {

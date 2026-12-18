@@ -1,0 +1,133 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select (select count(*) from organizations) as \"organizations!\", (select count(*) from leagues) as \"leagues!\",\n                  (select count(*) from users) as \"users!\", (select count(*) from seasons) as \"seasons!\",\n                  (select count(*) from divisions) as \"divisions!\", (select count(*) from teams) as \"teams!\",\n                  (select count(*) from season_teams) as \"season_teams!\", (select count(*) from weeks) as \"weeks!\",\n                  (select count(*) from matches) as \"matches!\", (select count(*) from games) as \"games!\",\n                  (select count(*) from matches where status = 'validated') as \"validated!\",\n                  (select count(*) from matches where status = 'forfeit') as \"forfeit!\",\n                  (select count(*) from matches where status = 'unscheduled') as \"unscheduled!\",\n                  (select count(*) from legacy_ids where entity = 'season') as \"li_season!\",\n                  (select count(*) from legacy_ids where entity = 'division') as \"li_division!\",\n                  (select count(*) from legacy_ids where entity = 'team') as \"li_team!\",\n                  (select count(*) from legacy_ids where entity = 'user') as \"li_user!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organizations!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "leagues!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "users!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "seasons!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "divisions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "teams!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "season_teams!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "weeks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "matches!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "games!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "validated!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "forfeit!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "unscheduled!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "li_season!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "li_division!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "li_team!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "li_user!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "52255632d560e8dcd383ee61b891e7e0b4c87a644a06976ee5aa4b9eec54b5f7"
+}

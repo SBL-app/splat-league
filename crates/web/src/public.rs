@@ -10,8 +10,8 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::public::{
-    HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, division_schedule,
-    home_summary, match_page, player_page, season_page, team_page, teams_directory,
+    HomeSummary, MatchPage, PlayerPage, PreseasonStandings, ScheduleMatch, SeasonPage, SwissLine, TeamEntry, TeamName, TeamPage,
+    TeamRef, division_schedule, home_summary, match_page, player_page, preseason_page, season_page, team_page, teams_directory,
 };
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
@@ -170,12 +170,13 @@ struct Season {
     divisions: Vec<DivisionView>,
     weeks: Vec<WeekView>,
     registered_teams: Option<Vec<TeamName>>,
+    preseason: Option<Uuid>,
 }
 
 pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Saison")?;
     let (_, tz) = timezone(&state).await?;
-    let SeasonPage { name, status, divisions, weeks, registered_teams, .. } =
+    let SeasonPage { name, status, divisions, weeks, registered_teams, preseason, .. } =
         season_page(&state.db, id).await?.filter(|s| s.status != SeasonStatus::Draft).ok_or_else(|| not_found("Saison"))?;
     let divisions = divisions
         .into_iter()
@@ -204,6 +205,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         divisions,
         weeks,
         registered_teams: if status == SeasonStatus::Registration { registered_teams } else { None },
+        preseason,
     }))
 }
 
@@ -218,6 +220,7 @@ struct ScheduleRow {
     when: String,
     score: String,
     status: &'static str,
+    match_status: MatchStatus,
     postponed: bool,
 }
 
@@ -254,6 +257,7 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
         when: m.scheduled_at.map(|t| fmt_datetime(&t, tz)).unwrap_or_else(|| "à planifier".into()),
         score: m.score.map(|s| format!("{} – {}", s.a, s.b)).unwrap_or_else(|| "–".into()),
         status: match_status_label(m.status),
+        match_status: m.status,
         postponed: m.postponed,
     }
 }
@@ -261,6 +265,10 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
 pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Division")?;
     let (_, tz) = timezone(&state).await?;
+    // Le conteneur de pré-saison est une ligne de `divisions` : même URL, page dédiée.
+    if let Some(p) = preseason_page(&state.db, id).await? {
+        return preseason(&state, &jar, id, p, &tz).await;
+    }
     let mut standings = division_standings(&state.db, id)
         .await?
         .filter(|s| s.division.season_status != SeasonStatus::Draft)
@@ -288,6 +296,78 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,
         weeks,
+    }))
+}
+
+// ---------- Pré-saison ----------
+
+struct SwissRow {
+    rank: i32,
+    line: SwissLine,
+    not_played: usize,
+}
+
+struct RoundView {
+    label: String,
+    period: String,
+    current: bool,
+    rows: Vec<ScheduleRow>,
+    bye: Option<TeamRef>,
+}
+
+#[derive(Template)]
+#[template(path = "public/preseason.html")]
+struct Preseason {
+    user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
+    season_name: String,
+    rows: Vec<SwissRow>,
+    rounds: Vec<RoundView>,
+}
+
+async fn preseason(
+    state: &AppState,
+    jar: &CookieJar,
+    id: Uuid,
+    p: PreseasonStandings,
+    tz: &TimeZone,
+) -> Result<Html<String>, AppError> {
+    let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Pré-saison"))?;
+    let not_played = |st: Uuid| {
+        schedule
+            .weeks
+            .iter()
+            .flat_map(|w| &w.matches)
+            .filter(|m| m.status == MatchStatus::NotPlayed && (m.team_a.season_team_id == st || m.team_b.season_team_id == st))
+            .count()
+    };
+    let rows = p
+        .rows
+        .into_iter()
+        .map(|line| SwissRow { rank: line.row.rank as i32, not_played: not_played(line.row.team_id), line })
+        .collect();
+    let now = Timestamp::now();
+    let rounds = schedule
+        .weeks
+        .into_iter()
+        .map(|w| RoundView {
+            label: format!("Ronde {}", w.index),
+            period: format!("du {} au {}", fmt_date(&w.starts_at, tz), fmt_date(&w.ends_at, tz)),
+            current: w.starts_at.to_jiff() <= now && now <= w.ends_at.to_jiff(),
+            rows: w.matches.into_iter().map(|m| schedule_row(m, tz)).collect(),
+            bye: w.bye,
+        })
+        .collect();
+    Ok(render(&Preseason {
+        user: username(state, jar).await?,
+        crumbs: vec![
+            home_crumb(),
+            BreadcrumbItem::link(p.season_name.clone(), format!("/saisons/{}", p.season_id)),
+            BreadcrumbItem::current("Pré-saison"),
+        ],
+        season_name: p.season_name,
+        rows,
+        rounds,
     }))
 }
 

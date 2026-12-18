@@ -1,7 +1,8 @@
-//! Reprise des données de l'ancienne base (#46). Ce ticket (#50) **lit** une copie et produit les constats ;
-//! rien n'est écrit dans la nouvelle base.
+//! Reprise des données de l'ancienne base (#46) : lecture d'une copie et constats (#50), import en une
+//! transaction dans la nouvelle base (#51).
 
 pub mod check;
 pub mod decisions;
+pub mod import;
 pub mod legacy;
 pub mod output;

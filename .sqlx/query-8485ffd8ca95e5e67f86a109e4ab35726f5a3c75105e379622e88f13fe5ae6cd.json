@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into seasons (id, organization_id, league_id, name, status, first_monday, catchup_weeks)\n             values ($1, $2, $3, $4, 'finished', $5, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8485ffd8ca95e5e67f86a109e4ab35726f5a3c75105e379622e88f13fe5ae6cd"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'not_played' where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "973713d745a88bce6dd8f9ddaf35c168714c742491d01fcb523e1b965114c2cf"
+}

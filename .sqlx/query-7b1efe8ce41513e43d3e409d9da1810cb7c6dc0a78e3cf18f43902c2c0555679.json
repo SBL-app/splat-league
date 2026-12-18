@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into weeks (id, organization_id, division_id, index, starts_at, ends_at, kind, map_mode)\n                 values ($1, $2, $3, $4, $5, $6, 'regular', 'imposed')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b1efe8ce41513e43d3e409d9da1810cb7c6dc0a78e3cf18f43902c2c0555679"
+}

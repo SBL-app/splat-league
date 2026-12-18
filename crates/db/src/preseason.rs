@@ -70,7 +70,7 @@ async fn lock_season(conn: &mut PgConnection, season_id: Uuid) -> Result<SeasonC
     })
 }
 
-async fn container_id(conn: &mut PgConnection, season_id: Uuid) -> Result<Option<Uuid>> {
+pub(crate) async fn container_id(conn: &mut PgConnection, season_id: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!("select id from divisions where season_id = $1 and kind = 'preseason'", season_id)
         .fetch_optional(conn)
         .await?)
@@ -138,7 +138,8 @@ async fn participants(conn: &mut PgConnection, season_id: Uuid) -> Result<Vec<(U
 }
 
 /// Ce que les rondes déjà créées apprennent à l'appariement et au classement.
-struct History {
+#[derive(Default)]
+pub(crate) struct History {
     /// Résultats des rondes d'index < `before` (toutes si `None`).
     results: Vec<SwissResult<Uuid>>,
     /// Toutes les paires déjà créées, jouées ou non.
@@ -148,7 +149,7 @@ struct History {
     teams: HashSet<Uuid>,
 }
 
-async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) -> Result<History> {
+pub(crate) async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) -> Result<History> {
     let index: HashMap<Uuid, i32> = sqlx::query!("select id, index from weeks where division_id = $1", container)
         .fetch_all(&mut *conn)
         .await?
@@ -187,7 +188,7 @@ async fn history(conn: &mut PgConnection, container: Uuid, before: Option<i32>) 
     Ok(h)
 }
 
-fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
+pub(crate) fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
     let mut teams: Vec<Uuid> = ids.iter().copied().chain(h.teams.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
     teams.sort();
     compute_swiss_standings(&teams, &h.results).map_err(|e| Error::InvalidSetting(e.to_string()))
@@ -362,6 +363,26 @@ pub async fn generate_preseason_round(db: &Db, season_id: Uuid, round: i32, opts
     let out = generate_in_tx(&mut tx, &s, season_id, round, opts).await?;
     tx.commit().await?;
     Ok(out)
+}
+
+/// Rondes de pré-saison dues (saison, ronde) : ronde ≥ 2 commencée (`starts_at` <= `now`), pas encore générée, ronde
+/// précédente générée (sinon la génération échouerait à chaque tour), saison non terminée. Ordre : saison, ronde.
+pub async fn due_preseason_rounds(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid, i32)>> {
+    let rows = sqlx::query!(
+        r#"select d.season_id, w.index from weeks w
+           join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id
+           where w.kind = 'preseason' and d.kind = 'preseason' and s.status <> 'finished' and w.index >= 2 and w.starts_at <= $1
+             and not exists (select 1 from matches where week_id = w.id)
+             and not exists (select 1 from preseason_byes where week_id = w.id)
+             and exists (select 1 from weeks p where p.division_id = w.division_id and p.index = w.index - 1
+                         and (exists (select 1 from matches where week_id = p.id)
+                              or exists (select 1 from preseason_byes where week_id = p.id)))
+           order by d.season_id, w.index"#,
+        ts(now) as crate::Ts
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.season_id, r.index)).collect())
 }
 
 /// Supprime les matchs et le bye de la ronde puis la régénère. Refusée dès qu'un match de la ronde est planifié

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set discord_thread_id = $2 where id = $1 and discord_thread_id is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "be986edaa465266397cfb3cc201be91d93e9dc41457727d5ee02d17c5d4c5695"
+}
