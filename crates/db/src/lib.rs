@@ -2,18 +2,22 @@
 //! `DATABASE_URL`, ou contre le cache `.sqlx/` avec `SQLX_OFFLINE=true`.
 
 pub mod admin;
+pub mod bot_events;
 pub mod crypto;
 mod error;
 pub mod import;
 pub mod legacy;
 pub mod match_scores;
 pub mod models;
+pub mod moves;
 pub mod nintendo;
 pub mod placement;
 pub mod players;
 pub mod playoffs;
 pub mod public;
+pub mod scores;
 pub mod season;
+pub mod slots;
 pub mod standings;
 pub mod stats;
 pub mod teams;

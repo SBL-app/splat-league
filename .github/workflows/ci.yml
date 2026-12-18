@@ -71,6 +71,27 @@ jobs:
       - name: Migrations expand/contract
         run: scripts/check-migrations-expand.sh
 
+  # Valide le Caddyfile avec des valeurs d'exemple. Aucun secret.
+  caddy:
+    name: caddy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Caddyfile valide et formaté
+        env:
+          IMAGE: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+        run: |
+          caddy() {
+            docker run --rm -v "$PWD/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              -e SITE_DOMAIN=example.test -e LEGACY_API_DOMAIN=api.example.test \
+              -e MONITORING_DOMAIN=status.example.test -e ACME_EMAIL=admin@example.test \
+              "$IMAGE" caddy "$@"
+          }
+          caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+          caddy fmt --diff /etc/caddy/Caddyfile
+
   # Construit les images `migrate`, `web` et `bot` et les valide contre un Postgres jetable.
   # Aucun secret, aucune image poussée.
   docker:

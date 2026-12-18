@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into roster_moves (organization_id, season_id, kind, user_id, from_season_team_id, status)\n         values ($1, $2, 'leave', $3, $4, 'pending_staff') returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_moves",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7d72d82a47043b25853a07c69b9186ca873e8f14ca7e60ea9ebcb199d7ae0f5a"
+}
