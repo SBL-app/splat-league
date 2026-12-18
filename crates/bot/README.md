@@ -112,8 +112,8 @@ messages dans le fil du match :
   puis `reminder_sent_at`.
 
 Un match sans fil attend le tour suivant. L'horodatage est écrit après l'envoi : un crash entre les deux peut redoubler
-le message. Une relance par match : un match reporté déjà relancé ne l'est pas de nouveau en rattrapage. Aucune
-permission supplémentaire.
+le message. Le passage en rattrapage (`move_to_catchup`) remet `nudge_sent_at` et `reminder_sent_at` à zéro, une nouvelle
+heure (`set_schedule`) remet `reminder_sent_at` à zéro : relance et rappel sont refaits. Aucune permission supplémentaire.
 
 ## Pré-saison (#27)
 

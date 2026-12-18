@@ -193,9 +193,15 @@ async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: U
     .fetch_optional(&mut *conn)
     .await?
     .ok_or(Error::WeekNotFound)?;
-    sqlx::query!("update matches set week_id = $2, status = 'unscheduled', scheduled_at = null where id = $1", match_id, week)
-        .execute(&mut *conn)
-        .await?;
+    // Nouvelle semaine : relance et rappel à refaire (#94).
+    sqlx::query!(
+        "update matches set week_id = $2, status = 'unscheduled', scheduled_at = null, nudge_sent_at = null, reminder_sent_at = null
+         where id = $1",
+        match_id,
+        week
+    )
+    .execute(&mut *conn)
+    .await?;
     sqlx::query!("update slot_proposals set status = 'withdrawn' where match_id = $1 and status = 'open'", match_id)
         .execute(&mut *conn)
         .await?;

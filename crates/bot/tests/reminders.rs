@@ -29,7 +29,7 @@ fn at(s: &str) -> Timestamp {
     s.parse().unwrap()
 }
 
-/// Saison `running` (Europe/Paris), semaine 1 du lundi 4 janvier 2027 (minuit à Paris) ; un match avec le fil 900
+/// Saison `running` (Europe/Paris), semaine 1 du lundi 4 janvier 2027 (minuit à Paris), rattrapage la semaine suivante ; un match avec le fil 900
 /// entre « Les Pieuvres » (capitaine 11, joueur 12) et « Les Calamars » (capitaine 21, ancien capitaine 22 parti).
 async fn world(db: &PgPool) -> Uuid {
     let org: Uuid = sqlx::query_scalar("insert into organizations (discord_guild_id, name) values ('1', 'Org') returning id")
@@ -53,6 +53,8 @@ async fn world(db: &PgPool) -> Uuid {
     .unwrap();
     let week: Uuid = sqlx::query_scalar("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, 1, '2027-01-03T23:00:00Z', '2027-01-10T22:59:59Z', 'regular') returning id")
         .bind(org).bind(division).fetch_one(db).await.unwrap();
+    sqlx::query("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, 2, '2027-01-10T23:00:00Z', '2027-01-17T22:59:59Z', 'catchup')")
+        .bind(org).bind(division).execute(db).await.unwrap();
     let mut teams = [Uuid::nil(); 2];
     for (i, (name, players)) in [
         ("Les Pieuvres", [("11", true, false), ("12", false, false)]),
@@ -112,7 +114,7 @@ async fn relance_le_jeudi_une_seule_fois(db: PgPool) {
     assert_eq!(thread, "900");
     assert_eq!(
         msg.content,
-        "<@11> <@21> Aucun créneau fixé : proposez-en un. Sans horaire à dimanche 23:59, le match sera reporté automatiquement."
+        "<@11> <@21> Aucun créneau fixé : proposez-en un. Sans horaire avant dimanche soir, l'échéance de la semaine s'appliquera (report, forfait ou décision du staff)."
     );
     assert_eq!(msg.users, ["11", "21"], "capitaines actuels des deux équipes seulement");
     let sent: Option<Timestamp> =
@@ -170,4 +172,29 @@ async fn match_fixe_moins_d_une_heure_avant_rappele_aussitot_et_jamais_apres_l_h
         .unwrap();
     assert_eq!(remind(&db, &fake, "2027-01-09T20:00:00Z").await, 0, "heure passée");
     assert_eq!(remind(&db, &fake, "2027-01-09T19:50:00Z").await, 1, "fixé 10 min avant");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_deplace_par_le_staff_rappele_de_nouveau(db: PgPool) {
+    let m = world(&db).await;
+    let fake = Fake::default();
+    let staff = Uuid::new_v4();
+    splat_db::slots::staff_set_schedule(&db, m, at("2027-01-09T20:00:00Z"), staff).await.unwrap();
+    assert_eq!(remind(&db, &fake, "2027-01-09T19:30:00Z").await, 1);
+    splat_db::slots::staff_set_schedule(&db, m, at("2027-01-09T20:00:00Z"), staff).await.unwrap();
+    assert_eq!(remind(&db, &fake, "2027-01-09T19:31:00Z").await, 0, "même heure : pas de second rappel");
+    splat_db::slots::staff_set_schedule(&db, m, at("2027-01-09T21:00:00Z"), staff).await.unwrap();
+    assert_eq!(remind(&db, &fake, "2027-01-09T20:30:00Z").await, 1, "nouvelle heure : nouveau rappel");
+    assert!(fake.posts()[1].1.content.contains("samedi 9 janvier à 22h00"), "{:?}", fake.posts()[1]);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_reporte_en_rattrapage_relance_de_nouveau(db: PgPool) {
+    let m = world(&db).await;
+    let fake = Fake::default();
+    assert_eq!(nudge(&db, &fake, "2027-01-07T12:00:00Z").await, 1);
+    assert!(splat_db::postponements::apply_deadline(&db, m, at("2027-01-10T23:00:00Z")).await.unwrap().is_some());
+    assert_eq!(nudge(&db, &fake, "2027-01-13T22:59:59Z").await, 0, "mercredi du rattrapage");
+    assert_eq!(nudge(&db, &fake, "2027-01-13T23:00:00Z").await, 1, "jeudi du rattrapage");
+    assert_eq!(fake.posts()[1].0, "900", "même fil");
 }
