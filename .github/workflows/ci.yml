@@ -36,6 +36,9 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Historique complet : le contrôle des migrations compare à la branche de base.
+          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -64,7 +67,11 @@ jobs:
           sqlx migrate run --source crates/db/migrations
           cargo sqlx prepare --workspace --check -- --all-targets
 
-  # Construit l'image `migrate` et la valide contre un Postgres jetable.
+      # Expand/contract : une migration destructrice exige `-- contract: <justification>`.
+      - name: Migrations expand/contract
+        run: scripts/check-migrations-expand.sh
+
+  # Construit les images `migrate`, `web` et `bot` et les valide contre un Postgres jetable.
   # Aucun secret, aucune image poussée.
   docker:
     name: docker
@@ -75,3 +82,6 @@ jobs:
 
       - name: Smoke test de l'image migrate
         run: scripts/docker-smoke-migrate.sh
+
+      - name: Smoke test des images web et bot
+        run: scripts/docker-smoke-web.sh

@@ -82,6 +82,17 @@ pub enum Error {
     #[error("pseudo en jeu invalide « {0} » : format attendu « nom#1234 »")]
     InvalidInGameName(String),
 
+    #[error("ce match n'est pas planifiable dans cet état")]
+    MatchNotSchedulable,
+    #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
+    SlotOutOfWeek,
+    #[error("créneau introuvable")]
+    SlotNotFound,
+    #[error("créneau plus ouvert ou dépassé")]
+    SlotNotOpen,
+    #[error("seul l'auteur peut retirer ce créneau")]
+    NotSlotAuthor,
+
     #[error("configuration de semaine invalide : {0}")]
     InvalidWeekConfig(String),
     #[error("un match de la semaine a dépassé l'état « planifié » : règles figées")]

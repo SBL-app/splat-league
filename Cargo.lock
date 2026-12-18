@@ -2295,6 +2295,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-legacy-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "splat-web"
 version = "0.1.0"
 dependencies = [
