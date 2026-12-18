@@ -7,6 +7,7 @@ mod error;
 pub mod import;
 pub mod match_scores;
 pub mod models;
+pub mod moves;
 pub mod nintendo;
 pub mod placement;
 pub mod players;

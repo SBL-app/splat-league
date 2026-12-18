@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select re.season_team_id, re.left_at is null as \"active!\", d.rank as \"rank?\"\n           from roster_entries re join season_teams st on st.id = re.season_team_id\n           left join divisions d on d.id = st.division_id\n           where re.season_id = $1 and re.user_id = $2 order by re.joined_at desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "rank?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "713489feba8773c817163fee5a30747d2bac6740683cf4b4f7dd8a0727591490"
+}
