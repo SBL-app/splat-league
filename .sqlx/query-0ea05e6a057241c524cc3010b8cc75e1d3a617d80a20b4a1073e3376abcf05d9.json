@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select coalesce(bool_or(user_id = $2 and is_captain), false) and count(*) > 1 and count(*) filter (where is_captain) = 1\n           as \"blocked!\" from roster_entries where season_team_id = $1 and left_at is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "blocked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0ea05e6a057241c524cc3010b8cc75e1d3a617d80a20b4a1073e3376abcf05d9"
+}

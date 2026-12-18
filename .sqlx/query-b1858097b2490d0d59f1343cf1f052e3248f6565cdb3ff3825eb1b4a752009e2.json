@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select i.season_team_id, i.expires_at as \"expires_at: Ts\", t.name as team, s.name as season\n           from team_invites i join season_teams st on st.id = i.season_team_id\n           join teams t on t.id = st.team_id join seasons s on s.id = st.season_id where i.token = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_invites",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expires_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "team_invites",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "season",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b1858097b2490d0d59f1343cf1f052e3248f6565cdb3ff3825eb1b4a752009e2"
+}
