@@ -287,3 +287,73 @@ async fn classement_de_division(db: PgPool) {
         assert!(html.contains(expected), "{expected} absent de {html}");
     }
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn theme_depuis_le_cookie(db: PgPool) {
+    let app = app(&db, true, None).await;
+    // 404 : page d'erreur rendue sans erreur, thème du cookie pris en compte.
+    let res = send(&app, "/inconnu", "theme=light").await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert!(body(res).await.contains(r#"<html lang="fr" data-theme="light">"#));
+    for cookie in ["", "theme=neon", "a=1"] {
+        let res = send(&app, "/inconnu", cookie).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert!(!body(res).await.contains("data-theme"), "{cookie}");
+    }
+    let page = body(send(&app, "/", "a=1; theme=dark").await).await;
+    assert!(page.contains(r#"<html lang="fr" data-theme="dark">"#));
+    assert!(page.contains(r#"aria-label="Changer de thème (clair / sombre)""#));
+    assert!(!page.contains("<script") && !page.contains("fonts.g"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn post_theme_pose_le_cookie_et_redirige(db: PgPool) {
+    let app = app(&db, false, None).await;
+    let post = |form: &'static str| {
+        let req =
+            Request::post("/theme").header("content-type", "application/x-www-form-urlencoded").body(Body::from(form)).unwrap();
+        app.clone().oneshot(req)
+    };
+    let res = post("theme=light&next=%2Fdivisions%2F1%3Fx%3D2").await.unwrap();
+    assert!(res.status().is_redirection());
+    assert_eq!(location(&res), "/divisions/1?x=2");
+    let c = set_cookies(&res).join("");
+    assert!(
+        c.starts_with("theme=light;") && c.contains("Path=/") && c.contains("Max-Age=31536000") && c.contains("SameSite=Lax"),
+        "{c}"
+    );
+    // Adresse externe ignorée, valeur inconnue : pas de cookie.
+    let res = post("theme=dark&next=https%3A%2F%2Fevil.com").await.unwrap();
+    assert_eq!(location(&res), "/");
+    assert!(set_cookies(&res)[0].starts_with("theme=dark;"));
+    let res = post("theme=neon&next=%2F%2Fevil.com").await.unwrap();
+    assert_eq!(location(&res), "/");
+    assert!(set_cookies(&res).is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn polices_et_css_servis(db: PgPool) {
+    let app = app(&db, false, None).await;
+    for f in ["outfit-latin.woff2", "outfit-latin-ext.woff2"] {
+        let res = send(&app, &format!("/fonts/outfit/{f}"), "").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["content-type"], "font/woff2");
+        assert!(res.headers()["cache-control"].to_str().unwrap().contains("immutable"));
+        assert_eq!(&res.into_body().collect().await.unwrap().to_bytes()[..4], b"wOF2");
+    }
+    assert_eq!(send(&app, "/fonts/outfit/../x.woff2", "").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(send(&app, "/fonts/outfit/inconnu.woff2", "").await.status(), StatusCode::NOT_FOUND);
+    let res = send(&app, "/app.css", "").await;
+    assert_eq!(res.headers()["content-type"], "text/css; charset=utf-8");
+    let css = body(res).await;
+    for needle in [
+        "--color-bg: #08080f",
+        "[data-theme=\"light\"]",
+        ":root:not([data-theme])",
+        "font-display: swap",
+        "prefers-reduced-motion",
+    ] {
+        assert!(css.contains(needle), "{needle}");
+    }
+    assert!(!css.contains("googleapis") && !css.contains("gstatic"));
+}
