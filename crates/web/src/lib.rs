@@ -84,6 +84,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/a-traiter/{match_id}/valider", post(admin_queue::keep_post))
         .route("/admin/a-traiter/{match_id}/score", post(admin_queue::score_post))
         .route("/admin/a-traiter/{match_id}/forfait", post(admin_queue::forfeit_post))
+        .route("/admin/a-traiter/{match_id}/reporter", post(admin_queue::staff_postpone_post))
         .route("/admin/a-traiter/reports/{postponement_id}/valider", post(admin_queue::postponement_approve))
         .route("/admin/a-traiter/reports/{postponement_id}/refuser", post(admin_queue::postponement_reject))
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))

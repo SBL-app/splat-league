@@ -209,6 +209,24 @@ async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: U
     Ok(())
 }
 
+/// Report en rattrapage décidé par le staff (E13) : ne compte dans le quota de personne. Aucune ligne
+/// `postponements` n'est créée ; les demandes d'équipe encore en attente sur ce match sont rejetées (sans objet :
+/// sinon elles garderaient un quota bloqué). `postponement.decided` n'existe pas encore côté bot : aucun événement.
+// ponytail: `staff_user_id` et `now` non historisés (aucune colonne, pas de migration) ; à ajouter avec un journal d'audit.
+pub async fn staff_postpone(db: &Db, match_id: Uuid, _staff_user_id: Uuid, _now: Timestamp) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let m = lock_match(&mut tx, match_id).await?;
+    if !matches!(m.status, MatchStatus::StaffDecision | MatchStatus::Scheduled | MatchStatus::Unscheduled) {
+        return Err(Error::MatchNotPostponable);
+    }
+    if m.week_kind == WeekKind::Catchup {
+        return Err(Error::AlreadyInCatchup);
+    }
+    move_to_catchup(&mut tx, match_id, m.division_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Traite un match à l'échéance de sa semaine. `None` : rien à faire (statut terminal, ou semaine actuelle pas
 /// encore échue : `now` <= `ends_at`, borne inclusive : garde d'idempotence, un match reporté change de semaine). L'appelant (#93) décide
 /// du moment.

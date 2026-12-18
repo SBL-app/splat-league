@@ -1,6 +1,8 @@
+{% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
 <section class="queue-section" aria-labelledby="queue-decisions">
   <h2 id="queue-decisions">Décisions du staff ({{ decisions.len() }})</h2>
+  {% call ui::form_error(decision_error.as_str()) %}{% endcall %}
   {% if decisions.is_empty() %}<p>Aucun match en attente de décision.</p>{% else %}
   {% call data::table("Matchs en décision du staff") %}
   <thead><tr><th scope="col">Match</th><th scope="col">Division</th><th scope="col">Raison</th><th scope="col">Heure prévue</th><th scope="col"></th></tr></thead>
@@ -9,7 +11,10 @@
     <tr>
       <td>{% call data::status_badge("warning") %}Décision{% endcall %} {{ d.teams }}</td>
       <td>{{ d.division }}</td><td>{{ d.reason }}</td><td>{{ d.when }}</td>
-      <td><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a></td>
+      <td><span class="queue-actions">
+        <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a>
+        {% if d.can_postpone %}<form method="post" action="/admin/a-traiter/{{ d.match_id }}/reporter">{% call ui::button(variant="secondary") %}Reporter en rattrapage{% endcall %}</form>{% endif %}
+      </span></td>
     </tr>
     {% endfor %}
   </tbody>
