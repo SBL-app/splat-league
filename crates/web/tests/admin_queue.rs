@@ -258,7 +258,7 @@ async fn valider_le_score_soumis(db: PgPool) {
     let uri = format!("/admin/a-traiter/{}/valider", s.disputed);
     let (st, html) = c.post(&uri, &c.staff, "resolution=+++").await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("résolution écrite est obligatoire"));
+    assert!(html.contains("obligatoire"));
     assert_eq!(c.status(s.disputed).await, "disputed");
     assert_eq!(c.post(&uri, &c.staff, "resolution=score+correct").await, (StatusCode::SEE_OTHER, "/admin/a-traiter".into()));
     assert_eq!(c.status(s.disputed).await, "validated");
@@ -353,4 +353,38 @@ async fn cloisonnement_par_organisation(db: PgPool) {
     let html = c.get("/admin/a-traiter?division=toutes", &c.staff).await.1;
     assert!(html.contains("Litiges (0)") && !html.contains("-x"));
     let _ = foreign.division;
+}
+
+/// Demi-finales T1-T4 (position 0, validée) et T2-T3 (position 1, en décision du staff), une semaine de playoffs.
+async fn playoff_seed(c: &Ctx) -> (Uuid, Uuid, Uuid) {
+    let s = c.seed(c.org, "").await;
+    let (week, div): (Uuid, Uuid) = sqlx::query_as("select id, division_id from weeks limit 1").fetch_one(&c.db).await.unwrap();
+    sqlx::query("insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1, $2, 2, '2027-01-11T00:00:00Z', '2027-01-17T23:59:59Z', 'playoff')")
+        .bind(c.org).bind(div).execute(&c.db).await.unwrap();
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 0 where id = $1").bind(s.validated).execute(&c.db).await.unwrap();
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 1 where id = $1").bind(s.decision).execute(&c.db).await.unwrap();
+    let _ = week;
+    (s.validated, s.decision, s.disputed)
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn playoffs_le_tour_suivant_est_cree_apres_la_decision(db: PgPool) {
+    let c = setup(db).await;
+    let (_, decision, _) = playoff_seed(&c).await;
+    let n = || async { sqlx::query_scalar::<_, i64>("select count(*) from matches where kind = 'playoff'").fetch_one(&c.db).await.unwrap() };
+    assert_eq!(n().await, 2);
+    assert_eq!(c.post(&format!("/admin/a-traiter/{decision}/forfait"), &c.staff, "loser=B").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(n().await, 3, "finale créée");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn playoffs_correction_refusee_si_le_tour_suivant_existe(db: PgPool) {
+    let c = setup(db).await;
+    let (semi, decision, _) = playoff_seed(&c).await;
+    assert_eq!(c.post(&format!("/admin/a-traiter/{decision}/forfait"), &c.staff, "loser=B").await.0, StatusCode::SEE_OTHER);
+    // La demi validée 4-0 pour A : donner la victoire à B est refusé (422), conserver A est accepté.
+    let (st, html) = c.post(&format!("/admin/a-traiter/{semi}/score"), &c.staff, GAMES_4_0).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("tour suivant"), "{html}");
+    assert_eq!(c.post(&format!("/admin/a-traiter/{semi}/forfait"), &c.staff, "loser=B").await.0, StatusCode::SEE_OTHER);
 }

@@ -4,11 +4,11 @@
 //! Contrat d'autorisation : le rôle staff et l'appartenance à l'organisation sont contrôlés par l'appelant.
 
 use splat_core::postpone::StaffReason;
-use splat_core::score::Score;
+use splat_core::score::{Score, compute_score};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::scores::match_result;
+use crate::match_scores::games_of;
 use crate::{Db, MatchKind, MatchStatus, Result, Ts, WeekKind};
 
 #[derive(Debug, Clone)]
@@ -78,20 +78,20 @@ pub async fn queue_disputes(db: &Db, organization_id: Uuid, divisions: Option<&[
     )
     .fetch_all(db)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let score = match_result(db, r.match_id).await?.score;
-        out.push(QueueDispute {
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.match_id).collect();
+    let mut games = games_of(&mut *db.acquire().await?, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| QueueDispute {
+            score: compute_score(&games.remove(&r.match_id).unwrap_or_default()).ok(),
             match_id: r.match_id,
             division_name: r.division_name,
             team_a: r.team_a,
             team_b: r.team_b,
-            score,
             reason: r.reason,
             opened_by: r.opened_by,
-        });
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
 /// Matchs en `staff_decision` de l'organisation ; `divisions` : `None` = toutes.
@@ -138,6 +138,8 @@ pub async fn queue_count(db: &Db, organization_id: Uuid) -> Result<i64> {
 #[derive(Debug, Clone)]
 pub struct MatchHead {
     pub organization_id: Uuid,
+    pub division_id: Uuid,
+    pub kind: MatchKind,
     pub week_id: Uuid,
     pub division_name: String,
     pub team_a: String,
@@ -148,7 +150,7 @@ pub struct MatchHead {
 pub async fn match_head(conn: &mut PgConnection, match_id: Uuid) -> Result<Option<MatchHead>> {
     Ok(sqlx::query_as!(
         MatchHead,
-        r#"select m.organization_id, m.week_id, dv.name as division_name, ta.name as team_a, tb.name as team_b,
+        r#"select m.organization_id, m.division_id, m.kind as "kind: _", m.week_id, dv.name as division_name, ta.name as team_a, tb.name as team_b,
                   m.status as "status: _"
            from matches m
            join divisions dv on dv.id = m.division_id

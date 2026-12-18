@@ -21,7 +21,7 @@ use splat_db::scores::{self, Outcome};
 use splat_db::staff_queue::{self, MatchHead};
 use splat_db::standings::list_seasons_with_divisions;
 use splat_db::week_config::{WeekConfig, week_config};
-use splat_db::{Error, MatchStatus, SeasonStatus};
+use splat_db::{Error, MatchKind, MatchStatus, SeasonStatus};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
@@ -330,9 +330,7 @@ async fn act(
             Err(e) => (None, Some(Err(e))),
         },
     };
-    let error = if head.status == MatchStatus::Disputed && resolution.is_empty() {
-        Some("La résolution écrite est obligatoire pour un litige.".to_string())
-    } else {
+    let error = {
         match outcome {
             Some(Err(e)) => Some(e),
             Some(Ok(o)) => {
@@ -343,7 +341,12 @@ async fn act(
         }
     };
     match error {
-        None => Ok(Redirect::to(BASE).into_response()),
+        None => {
+            if head.kind == MatchKind::Playoff {
+                splat_db::playoffs::advance_playoffs(&state.db, head.division_id).await?;
+            }
+            Ok(Redirect::to(BASE).into_response())
+        }
         Some(e) => {
             let t = match_page(&state, user, (id, head), rows, resolution, Some(e)).await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
