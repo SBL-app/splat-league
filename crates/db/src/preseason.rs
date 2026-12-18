@@ -212,12 +212,7 @@ fn fisher_yates(mut v: Vec<Uuid>) -> Vec<Uuid> {
 }
 
 /// Ordre de la ronde 1 : division et rang final de la saison précédente de la ligue (la dernière terminée).
-async fn seed_order(
-    conn: &mut PgConnection,
-    s: &SeasonCfg,
-    parts: &[(Uuid, Uuid)],
-    shuffle: Shuffle,
-) -> Result<Vec<Uuid>> {
+async fn seed_order(conn: &mut PgConnection, s: &SeasonCfg, parts: &[(Uuid, Uuid)], shuffle: Shuffle) -> Result<Vec<Uuid>> {
     let prev = sqlx::query_scalar!(
         "select id from seasons where league_id = $1 and status = 'finished' and first_monday < $2
          order by first_monday desc limit 1",
