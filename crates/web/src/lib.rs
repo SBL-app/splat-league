@@ -12,6 +12,7 @@ mod pages;
 mod public;
 pub mod roles;
 pub mod session;
+pub mod status;
 pub mod theme;
 pub mod ui;
 
