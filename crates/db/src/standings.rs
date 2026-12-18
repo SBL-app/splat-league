@@ -20,6 +20,8 @@ pub struct DivisionHead {
 pub struct StandingLine {
     pub row: StandingRow<Uuid>,
     pub team_name: String,
+    /// Équipe (permanente) ; `row.team_id` est l'inscription de la saison.
+    pub team_id: Uuid,
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +45,7 @@ pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<Division
 pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(division) = division_head(db, division_id).await? else { return Ok(None) };
     let members = sqlx::query!(
-        "select st.id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
+        "select st.id, st.team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
         division_id
     )
     .fetch_all(db)
@@ -67,10 +69,20 @@ pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<Div
         .collect();
     let ids: Vec<Uuid> = members.iter().map(|t| t.id).collect();
     let rows = compute_standings(&ids, &played).map_err(|e| crate::Error::Import(e.to_string()))?;
-    let name = |id: Uuid| members.iter().find(|t| t.id == id).map(|t| t.name.clone()).unwrap_or_default();
+    let member = |id: Uuid| members.iter().find(|t| t.id == id);
     Ok(Some(DivisionStandings {
         division,
-        rows: rows.into_iter().map(|row| StandingLine { team_name: name(row.team_id), row }).collect(),
+        rows: rows
+            .into_iter()
+            .map(|row| {
+                let m = member(row.team_id);
+                StandingLine {
+                    team_name: m.map(|t| t.name.clone()).unwrap_or_default(),
+                    team_id: m.map(|t| t.team_id).unwrap_or_default(),
+                    row,
+                }
+            })
+            .collect(),
     }))
 }
 

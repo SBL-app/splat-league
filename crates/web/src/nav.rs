@@ -7,10 +7,11 @@ pub struct NavItem {
     pub staff_only: bool,
 }
 
-/// Les pages publiques (équipes, joueurs) s'ajoutent ici quand elles existent : jamais de lien vers une 404.
+/// Jamais de lien vers une page qui n'existe pas encore.
 pub const NAV_ITEMS: &[NavItem] = &[
     NavItem { label: "Accueil", to: "/", staff_only: false },
     NavItem { label: "Saisons", to: "/saisons", staff_only: false },
+    NavItem { label: "Équipes", to: "/equipes", staff_only: false },
     NavItem { label: "Admin", to: "/admin", staff_only: true },
 ];
 

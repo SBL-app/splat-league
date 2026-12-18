@@ -16,7 +16,7 @@
   <tbody>
     {% for l in standings.rows %}
     <tr>
-      <td>{{ l.row.rank }}</td><td>{{ l.team_name }}</td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
+      <td>{{ l.row.rank }}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
       <td>{{ l.row.points }}</td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>
     {% endfor %}
@@ -33,7 +33,7 @@
     <tbody>
       {% for r in w.rows %}
       <tr>
-        <td>{{ r.team_a }}</td><td>{{ r.team_b }}</td><td>{{ r.when }}</td><td>{{ r.score }}</td>
+        <td><a href="/equipes/{{ r.team_a_id }}">{{ r.team_a }}</a></td><td><a href="/equipes/{{ r.team_b_id }}">{{ r.team_b }}</a></td><td>{{ r.when }}</td><td>{{ r.score }}</td>
         <td>{{ r.status }}{% if r.postponed %} <strong>(reporté)</strong>{% endif %}</td>
         <td><a href="/matchs/{{ r.id }}">Détail</a></td>
       </tr>
