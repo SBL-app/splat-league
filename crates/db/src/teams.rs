@@ -24,7 +24,7 @@ pub fn roster_phase(status: SeasonStatus, first_week_starts_at: Timestamp, now: 
 async fn first_week_starts_at(conn: &mut PgConnection, season: &Season, timezone: &str) -> Result<Timestamp> {
     let at = sqlx::query_scalar!(
         r#"select min(w.starts_at) as "at: Ts" from weeks w join divisions d on d.id = w.division_id
-           where d.season_id = $1 and w.index = 1"#,
+           where d.season_id = $1 and d.kind = 'division' and w.index = 1"#,
         season.id
     )
     .fetch_one(&mut *conn)

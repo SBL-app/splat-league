@@ -44,7 +44,7 @@ pub async fn placement_board(db: &Db, season_id: Uuid) -> Result<PlacementBoard>
     let season = load_season(&mut conn, season_id).await?;
     let divs = sqlx::query!(
         r#"select d.id, d.name, d.rank, exists (select 1 from weeks w where w.division_id = d.id) as "scheduled!"
-           from divisions d where d.season_id = $1 and d.organization_id = $2 order by d.rank"#,
+           from divisions d where d.season_id = $1 and d.organization_id = $2 and d.kind = 'division' order by d.rank"#,
         season_id,
         season.organization_id
     )
@@ -134,7 +134,7 @@ pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid,
     .map(|r| (r.id, r.division_id))
     .collect();
     let div_ids: HashSet<Uuid> = sqlx::query_scalar!(
-        "select id from divisions where season_id = $1 and organization_id = $2",
+        "select id from divisions where season_id = $1 and organization_id = $2 and kind = 'division'",
         season_id,
         season.organization_id
     )

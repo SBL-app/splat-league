@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.id, w.organization_id, w.division_id, w.index, w.starts_at as \"starts_at: _\", w.ends_at as \"ends_at: _\",\n                  w.kind as \"kind: _\", w.map_mode as \"map_mode: _\", w.game0_mode, w.game0_stage, w.bans_per_turn\n           from weeks w join divisions d on d.id = w.division_id\n           where d.season_id = $1 and ($2::int is null or w.index = $2) order by w.index, d.rank",
+  "query": "select w.id, w.organization_id, w.division_id, w.index, w.starts_at as \"starts_at: _\", w.ends_at as \"ends_at: _\",\n                  w.kind as \"kind: _\", w.map_mode as \"map_mode: _\", w.game0_mode, w.game0_stage, w.bans_per_turn\n           from weeks w join divisions d on d.id = w.division_id\n           where d.season_id = $1 and d.kind = 'division' and ($2::int is null or w.index = $2) order by w.index, d.rank",
   "describe": {
     "columns": [
       {
@@ -80,7 +80,8 @@
                 "regular",
                 "catchup",
                 "tiebreak",
-                "playoff"
+                "playoff",
+                "preseason"
               ]
             }
           }
@@ -167,5 +168,5 @@
       false
     ]
   },
-  "hash": "ef3c0a49c9bdf881fe129cd0414698516fe8ebab0a1259e99923c083990f3de1"
+  "hash": "7f8f6a9ee35c631381f11a880fde48cd602be661252e85aa8bf4803fa5e1265b"
 }

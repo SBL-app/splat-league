@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status)\n             values ($1, $2, $3, $3, $4, $5, 'preseason', 'unscheduled')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86b92e2b4390cf6f0f04f49c8b3cf46cc7dcd1cf18f0c0a4b4cdf39b8811f888"
+}

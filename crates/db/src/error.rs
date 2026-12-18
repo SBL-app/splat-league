@@ -135,6 +135,19 @@ pub enum Error {
     #[error("la raison est obligatoire")]
     EmptyReason,
 
+    #[error("la pré-saison n'est pas activée pour cette saison")]
+    PreseasonNotEnabled,
+    #[error("la pré-saison n'existe pas pour cette saison (ou cette ronde)")]
+    PreseasonMissing,
+    #[error("la ronde de pré-saison a déjà des matchs ou un bye")]
+    PreseasonRoundExists,
+    #[error("la ronde précédente de la pré-saison n'a pas été générée")]
+    PreseasonPreviousRoundMissing,
+    #[error("régénération impossible : un match de la ronde est déjà planifié")]
+    PreseasonRoundNotEmpty,
+    #[error("appariement de pré-saison impossible : {0}")]
+    PreseasonPairing(splat_core::swiss::pairing::SwissPairingError),
+
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),
     #[error("import : {0}")]

@@ -41,7 +41,7 @@ pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<Division
     .await?)
 }
 
-/// Classement d'une division (saison régulière et départage ; playoffs exclus), `None` si elle n'existe pas.
+/// Classement d'une division (saison régulière et départage ; playoffs et pré-saison exclus), `None` si elle n'existe pas.
 pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(division) = division_head(db, division_id).await? else { return Ok(None) };
     let members = sqlx::query!(
@@ -54,7 +54,7 @@ pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<Div
     let counted: Vec<_> = division_matches(&mut conn, division_id)
         .await?
         .into_iter()
-        .filter(|m| m.kind != crate::MatchKind::Playoff && m.is_concluded())
+        .filter(|m| matches!(m.kind, crate::MatchKind::Regular | crate::MatchKind::Tiebreak) && m.is_concluded())
         .collect();
     let by_id = scores(&mut conn, &counted).await?;
     let played: Vec<_> = counted
@@ -112,9 +112,12 @@ pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Resu
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = seasons.iter().map(|s| s.id).collect();
-    let divisions = sqlx::query!("select id, season_id, name, rank from divisions where season_id = any($1) order by rank", &ids)
-        .fetch_all(db)
-        .await?;
+    let divisions = sqlx::query!(
+        "select id, season_id, name, rank from divisions where season_id = any($1) and kind = 'division' order by rank",
+        &ids
+    )
+    .fetch_all(db)
+    .await?;
     Ok(seasons
         .into_iter()
         .map(|s| SeasonWithDivisions {
