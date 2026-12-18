@@ -131,7 +131,8 @@ pub async fn queue_count(db: &Db, organization_id: Uuid) -> Result<i64> {
     Ok(sqlx::query_scalar!(
         r#"select (select count(*) from disputes where organization_id = $1 and status = 'open')
                 + (select count(*) from matches where organization_id = $1 and status = 'staff_decision')
-                + (select count(*) from postponements where organization_id = $1 and status = 'pending_staff') as "n!""#,
+                + (select count(*) from postponements where organization_id = $1 and status = 'pending_staff')
+                + (select count(*) from roster_moves where organization_id = $1 and status = 'pending_staff') as "n!""#,
         organization_id
     )
     .fetch_one(db)

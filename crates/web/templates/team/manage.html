@@ -3,6 +3,7 @@
 {% import "components/data.html" as data %}
 {% block title %}{{ team_name }} – Splat League{% endblock %}
 {% block content %}
+<div class="page-team-manage">
 <div class="team-head">
   {% call data::team_avatar(team_name.as_str(), 64) %}{% endcall %}
   <div>
@@ -129,4 +130,5 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 {% endcall %}
 {% endif %}
 {% endif %}
+</div>
 {% endblock %}
