@@ -26,12 +26,18 @@ struct MatchRow {
 
 /// Verrouille le match (et sa semaine actuelle) pour la durée de la transaction.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow> {
+    // Verrou seul d'abord : un `for update of m` sur la jointure ignorerait la ligne si un
+    // concurrent change `week_id` (rattrapage), Postgres réévaluant avec l'ancienne semaine.
+    sqlx::query_scalar!("select id from matches where id = $1 for update", match_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(Error::MatchNotFound)?;
     sqlx::query_as!(
         MatchRow,
         r#"select m.team_a_id, m.team_b_id, m.status as "status: MatchStatus",
                   w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts"
            from matches m join weeks w on w.id = m.week_id
-           where m.id = $1 for update of m"#,
+           where m.id = $1"#,
         match_id
     )
     .fetch_optional(conn)

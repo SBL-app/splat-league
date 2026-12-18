@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.team_a_id, m.team_b_id, m.status as \"status: MatchStatus\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1 for update of m",
+  "query": "select m.team_a_id, m.team_b_id, m.status as \"status: MatchStatus\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1",
   "describe": {
     "columns": [
       {
@@ -88,5 +88,5 @@
       false
     ]
   },
-  "hash": "be472db8b43aab01793f6d6012f7638db47036fef71b3e506f99095fba183c4e"
+  "hash": "4ba16499313b3c6d9bac597ff50adf416546aac74de6b281bcda16d2126bddb7"
 }
