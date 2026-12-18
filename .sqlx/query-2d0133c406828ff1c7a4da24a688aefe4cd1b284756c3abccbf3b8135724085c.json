@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.id as user_id, u.discord_username, re.is_captain, re.left_at as \"left_at: _\"\n               from roster_entries re join users u on u.id = re.user_id\n               where re.season_team_id = $1 order by re.joined_at, re.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "discord_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_captain",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "is_captain"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "left_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "left_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "2d0133c406828ff1c7a4da24a688aefe4cd1b284756c3abccbf3b8135724085c"
+}
