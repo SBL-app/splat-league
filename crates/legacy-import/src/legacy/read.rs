@@ -1,0 +1,145 @@
+//! Lecture de la copie : **une** transaction `REPEATABLE READ READ ONLY`, requêtes non vérifiées à la compilation
+//! (le schéma de l'ancienne base n'est pas dans le cache `.sqlx`).
+
+use anyhow::{Result, bail};
+use jiff::civil::Date;
+use sqlx::{AssertSqlSafe, PgConnection, Row, postgres::PgRow};
+
+use super::*;
+
+pub const REQUIRED: [&str; 7] = ["season", "division", "team", "game", "game_status", "users", "team_stat"];
+pub const OPTIONAL: [&str; 9] = [
+    "registration",
+    "team_member",
+    "match_proposal",
+    "match_report",
+    "match_result",
+    "game_result",
+    "transfer",
+    "push_subscription",
+    "player",
+];
+
+/// Ouvre la transaction de lecture : toute écriture échoue (SQLSTATE 25006), même sur la mauvaise base.
+pub async fn begin_read_only(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(conn).await?;
+    Ok(())
+}
+
+pub async fn read_snapshot(conn: &mut PgConnection) -> Result<LegacySnapshot> {
+    begin_read_only(conn).await?;
+    let snapshot = read_all(conn).await;
+    sqlx::query("ROLLBACK").execute(conn).await?;
+    snapshot
+}
+
+async fn present(conn: &mut PgConnection, table: &str) -> Result<bool> {
+    Ok(sqlx::query("SELECT to_regclass($1)::text IS NOT NULL").bind(table).fetch_one(conn).await?.get(0))
+}
+
+async fn rows(conn: &mut PgConnection, sql: &'static str) -> Result<Vec<PgRow>> {
+    Ok(sqlx::query(sql).fetch_all(conn).await?)
+}
+
+fn date(r: &PgRow, col: &str) -> Result<Option<Date>> {
+    Ok(r.try_get::<Option<String>, _>(col)?.map(|s| s.parse()).transpose()?)
+}
+
+async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
+    let mut missing = vec![];
+    for t in REQUIRED {
+        if !present(c, t).await? {
+            missing.push(t);
+        }
+    }
+    if !missing.is_empty() {
+        bail!("tables obligatoires absentes de la copie : {}", missing.join(", "));
+    }
+    let mut s = LegacySnapshot::default();
+
+    for r in rows(c, "SELECT id::bigint, name, start_date::date::text AS start_date FROM season ORDER BY id").await? {
+        s.seasons.push(Season { id: r.try_get(0)?, name: r.try_get("name")?, start_date: date(&r, "start_date")? });
+    }
+    for r in rows(c, "SELECT id::bigint, name, season_id::bigint FROM division ORDER BY id").await? {
+        s.divisions.push(Division { id: r.try_get(0)?, name: r.try_get("name")?, season_id: r.try_get(2)? });
+    }
+    for r in rows(c, "SELECT id::bigint, name, captain_user_id::bigint FROM team ORDER BY id").await? {
+        s.teams.push(Team { id: r.try_get(0)?, name: r.try_get("name")?, captain_user_id: r.try_get(2)? });
+    }
+    for r in rows(c, "SELECT id::bigint, name FROM game_status ORDER BY id").await? {
+        s.statuses.push(GameStatus { id: r.try_get(0)?, name: r.try_get("name")? });
+    }
+    let games = "SELECT id::bigint, week::bigint, team1_id::bigint, team2_id::bigint, score1::bigint, score2::bigint, \
+                 winner::bigint, status_id::bigint, division_id::bigint, COALESCE(is_forfeit, false) AS is_forfeit, \
+                 forfeit_team::bigint FROM game ORDER BY id";
+    for r in rows(c, games).await? {
+        s.games.push(Game {
+            id: r.try_get(0)?,
+            week: r.try_get(1)?,
+            team1_id: r.try_get(2)?,
+            team2_id: r.try_get(3)?,
+            score1: r.try_get(4)?,
+            score2: r.try_get(5)?,
+            winner: r.try_get(6)?,
+            status_id: r.try_get(7)?,
+            division_id: r.try_get(8)?,
+            is_forfeit: r.try_get("is_forfeit")?,
+            forfeit_team: r.try_get(10)?,
+        });
+    }
+    for r in rows(c, "SELECT id::bigint, discord_id, discord_username FROM users ORDER BY id").await? {
+        s.users.push(User { id: r.try_get(0)?, discord_id: r.try_get(1)?, discord_username: r.try_get(2)? });
+    }
+    for r in rows(c, "SELECT COALESCE(ties, 0)::bigint FROM team_stat").await? {
+        s.team_stat_ties.push(r.try_get(0)?);
+    }
+
+    for t in OPTIONAL {
+        if !present(c, t).await? {
+            s.absent_tables.push(t.to_string());
+            s.rows_read.insert(t.to_string(), 0);
+            continue;
+        }
+        match t {
+            "registration" => {
+                for r in rows(c, "SELECT season_id::bigint, team_id::bigint FROM registration").await? {
+                    s.registrations.push(Registration { season_id: r.try_get(0)?, team_id: r.try_get(1)? });
+                }
+            }
+            "team_member" => {
+                let sql = "SELECT team_id::bigint, user_id::bigint, role, joined_at::text AS joined_at FROM team_member";
+                for r in rows(c, sql).await? {
+                    s.members.push(TeamMember {
+                        team_id: r.try_get(0)?,
+                        user_id: r.try_get(1)?,
+                        role: r.try_get("role")?,
+                        joined_at: r.try_get("joined_at")?,
+                    });
+                }
+            }
+            _ => {
+                let n: i64 =
+                    sqlx::query(AssertSqlSafe(format!("SELECT count(*)::bigint FROM {t}"))).fetch_one(&mut *c).await?.get(0);
+                s.rows_read.insert(t.to_string(), n);
+            }
+        }
+    }
+
+    let counts = [
+        ("season", s.seasons.len()),
+        ("division", s.divisions.len()),
+        ("team", s.teams.len()),
+        ("game_status", s.statuses.len()),
+        ("game", s.games.len()),
+        ("users", s.users.len()),
+        ("team_stat", s.team_stat_ties.len()),
+        ("registration", s.registrations.len()),
+        ("team_member", s.members.len()),
+    ];
+    for (t, n) in counts {
+        if !s.absent_tables.iter().any(|a| a == t) {
+            s.rows_read.insert(t.to_string(), n as i64);
+        }
+    }
+    Ok(s)
+}
