@@ -147,7 +147,9 @@ pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>>
     };
     let mut divisions = vec![];
     for d in
-        sqlx::query!("select id, name, rank from divisions where season_id = $1 order by rank", season_id).fetch_all(db).await?
+        sqlx::query!("select id, name, rank from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
+            .fetch_all(db)
+            .await?
     {
         let top = division_standings(db, d.id).await?.map(|st| st.rows.into_iter().take(3).collect()).unwrap_or_default();
         divisions.push(DivisionSummary { id: d.id, name: d.name, rank: d.rank, top });
@@ -155,7 +157,7 @@ pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>>
     let weeks = sqlx::query_as!(
         SeasonWeek,
         r#"select w.index, w.kind as "kind: _", min(w.starts_at) as "starts_at!: _", max(w.ends_at) as "ends_at!: _"
-           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1
+           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division'
            group by w.index, w.kind order by w.index"#,
         season_id
     )

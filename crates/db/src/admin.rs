@@ -216,7 +216,7 @@ pub async fn create_season(db: &Db, league_id: Uuid, name: &str, first_monday: &
 
 async fn season_has_schedule(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar!(
-        "select exists (select 1 from weeks w join divisions d on d.id = w.division_id where d.season_id = $1)",
+        "select exists (select 1 from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division')",
         season_id
     )
     .fetch_one(conn)
@@ -283,7 +283,7 @@ pub async fn set_season_status(db: &Db, season_id: Uuid, to: SeasonStatus) -> Re
             r#"select d.name,
                       (select count(*) from weeks w where w.division_id = d.id) as "weeks!",
                       (select count(*) from season_teams st where st.division_id = d.id) as "teams!"
-               from divisions d where d.season_id = $1 order by d.rank"#,
+               from divisions d where d.season_id = $1 and d.kind = 'division' order by d.rank"#,
             season_id
         )
         .fetch_all(&mut *tx)
@@ -336,9 +336,10 @@ pub async fn season_admin_overview(db: &Db, season_id: Uuid) -> Result<SeasonOve
     )
     .fetch_one(&mut *conn)
     .await?;
-    let divs = sqlx::query_scalar!("select id from divisions where season_id = $1 order by rank", season_id)
-        .fetch_all(&mut *conn)
-        .await?;
+    let divs =
+        sqlx::query_scalar!("select id from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
+            .fetch_all(&mut *conn)
+            .await?;
     let team_counts: HashMap<Option<Uuid>, i64> = sqlx::query!(
         r#"select division_id, count(*) as "n!" from season_teams where season_id = $1 group by division_id"#,
         season_id
