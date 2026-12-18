@@ -64,6 +64,8 @@ pub enum Error {
     NotEnoughTeams(usize),
     #[error("{kind} {id} n'appartient pas à la saison")]
     DivisionMismatch { kind: &'static str, id: Uuid },
+    #[error("équipe inscrite {0} inconnue ou d'une autre saison")]
+    UnknownSeasonTeam(Uuid),
     #[error("l'équipe {season_team_id} n'a que {size} joueur(s) actif(s), placement impossible")]
     RosterTooSmall { season_team_id: Uuid, size: i64 },
 

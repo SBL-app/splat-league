@@ -61,6 +61,11 @@ pub fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
+/// Adresse de l'image d'une carte (servie par `/img/stages/{id}.png`).
+pub fn stage_image_url(id: &str) -> String {
+    format!("/img/stages/{id}.png")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
