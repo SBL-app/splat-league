@@ -1,0 +1,23 @@
+{% import "components/data.html" as data %}
+{% import "components/layout.html" as ui %}
+<section class="queue-section" aria-labelledby="queue-moves">
+  <h2 id="queue-moves">Mouvements ({{ moves.len() }})</h2>
+  {% call ui::form_error(message=move_error.as_deref().unwrap_or("")) %}{% endcall %}
+  {% if moves.is_empty() %}<p>Aucun mouvement en attente de validation.</p>{% else %}
+  {% call data::table("Mouvements en attente du staff") %}
+  <thead><tr><th scope="col">Joueur</th><th scope="col">Type</th><th scope="col">De</th><th scope="col">Vers</th><th scope="col">Demandé</th><th scope="col"></th></tr></thead>
+  <tbody>
+    {% for m in moves %}
+    <tr>
+      <td>{% call data::move_status_badge(m.status) %}{% endcall %} {{ m.player }}</td>
+      <td>{{ m.kind }}</td><td>{{ m.from }}</td><td>{{ m.to }}</td><td>{{ m.when }}</td>
+      <td class="queue-actions">
+        <form method="post" action="/admin/a-traiter/mouvements/{{ m.id }}/valider">{% call ui::button() %}Valider{% endcall %}</form>
+        <form method="post" action="/admin/a-traiter/mouvements/{{ m.id }}/refuser">{% call ui::button("danger") %}Refuser{% endcall %}</form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% endif %}
+</section>

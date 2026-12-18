@@ -84,6 +84,35 @@ pub async fn user_id_by_discord_id(db: &Db, discord_id: &str) -> Result<Option<U
     Ok(sqlx::query_scalar!("select id from users where discord_id = $1", discord_id).fetch_optional(db).await?)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerHit {
+    pub user_id: Uuid,
+    pub discord_username: String,
+    pub in_game_name: Option<String>,
+}
+
+/// Recherche par nom Discord ou pseudo en jeu courant (sous-chaîne, casse ignorée) ; requête vide → aucun résultat.
+/// Même limite v1 que `admin::search_users` : toute la table `users`.
+pub async fn search_players(db: &Db, query: &str, now: Timestamp, limit: i64) -> Result<Vec<PlayerHit>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(vec![]);
+    }
+    Ok(sqlx::query_as!(
+        PlayerHit,
+        r#"select u.id as user_id, u.discord_username, n.name as "in_game_name?" from users u
+           left join lateral (select name from in_game_names where user_id = u.id and valid_from <= $2
+                              order by valid_from desc, created_at desc limit 1) n on true
+           where u.discord_username ilike $1 or n.name ilike $1
+           order by u.discord_username limit $3"#,
+        crate::admin::like_pattern(query),
+        ts(now) as _,
+        limit
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
