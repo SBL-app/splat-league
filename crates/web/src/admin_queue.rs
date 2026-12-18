@@ -1,0 +1,365 @@
+//! Back-office `/admin/a-traiter` : file « à traiter » du staff (litiges, décisions du staff) et corrections de score.
+//!
+//! Chaque route passe par `require_role(Staff)` ; l'élément traité doit appartenir à l'organisation courante (404 sinon).
+//! Les sections « Mouvements » (#76) et « Reports » (#79) s'ajoutent dans `queue` : un partiel `admin/queue_*.html`
+//! et un appel de service.
+
+use std::collections::HashMap;
+
+use askama::Template;
+use axum::Form;
+use axum::extract::{OriginalUri, Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum_extra::extract::CookieJar;
+use jiff::tz::TimeZone;
+use serde::Deserialize;
+use splat_core::postpone::StaffReason;
+use splat_core::splatoon::{Mode, STAGES};
+use splat_core::{Game, Side};
+use splat_db::scores::{self, Outcome};
+use splat_db::staff_queue::{self, MatchHead};
+use splat_db::standings::list_seasons_with_divisions;
+use splat_db::week_config::{WeekConfig, week_config};
+use splat_db::{Error, MatchKind, MatchStatus, SeasonStatus};
+use uuid::Uuid;
+
+use crate::auth::{Role, current_organization, require_role};
+use crate::pages::{Viewer, viewer_of};
+use crate::public::fmt_datetime;
+use crate::ui::BreadcrumbItem;
+use crate::{AppError, AppState, render};
+
+const BASE: &str = "/admin/a-traiter";
+
+fn not_found() -> AppError {
+    AppError::status(StatusCode::NOT_FOUND, "Page introuvable")
+}
+
+fn reason_label(r: StaffReason) -> &'static str {
+    match r {
+        StaffReason::BothOverQuota => "Deux équipes hors quota de reports",
+        StaffReason::ScheduledNotPlayed => "Match planifié mais non joué",
+        StaffReason::CatchupNotPlayed => "Non joué à la fin du rattrapage",
+        StaffReason::PlayoffNotPlayed => "Playoff non joué (forfait d'une seule équipe)",
+    }
+}
+
+fn score_label(a: &str, b: &str, s: Option<splat_core::score::Score>) -> String {
+    s.map_or_else(|| "–".into(), |s| format!("{a} {} – {} {b}", s.a, s.b))
+}
+
+// ---------- /admin/a-traiter ----------
+
+struct DisputeView {
+    match_id: Uuid,
+    division: String,
+    teams: String,
+    score: String,
+    reason: String,
+    by: String,
+}
+
+struct DecisionView {
+    match_id: Uuid,
+    division: String,
+    teams: String,
+    reason: &'static str,
+    when: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/queue.html")]
+struct QueuePage {
+    user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
+    divisions: Vec<(Uuid, String)>,
+    /// Valeur du filtre : `""` (mes divisions), `toutes` ou l'id d'une division.
+    selected: String,
+    disputes: Vec<DisputeView>,
+    decisions: Vec<DecisionView>,
+}
+
+#[derive(Deserialize)]
+pub struct QueueQuery {
+    division: Option<String>,
+}
+
+pub async fn queue(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Query(q): Query<QueueQuery>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let org = current_organization(&state).await?;
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let selected = q.division.unwrap_or_default();
+    // Par défaut : les divisions dont l'utilisateur est référent, sinon toutes.
+    let filter: Option<Vec<Uuid>> = match selected.as_str() {
+        "toutes" => None,
+        "" => Some(staff_queue::referent_divisions(&state.db, org.id, user.id).await?).filter(|d| !d.is_empty()),
+        raw => Some(vec![raw.parse().map_err(|_| not_found())?]),
+    };
+    let divisions = list_seasons_with_divisions(&state.db, org.id)
+        .await?
+        .into_iter()
+        .filter(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running))
+        .flat_map(|s| s.divisions.into_iter().map(move |d| (d.id, format!("{} – {}", s.name, d.name))))
+        .collect();
+    let disputes = staff_queue::queue_disputes(&state.db, org.id, filter.as_deref())
+        .await?
+        .into_iter()
+        .map(|d| DisputeView {
+            match_id: d.match_id,
+            score: score_label(&d.team_a, &d.team_b, d.score),
+            teams: format!("{} contre {}", d.team_a, d.team_b),
+            division: d.division_name,
+            reason: d.reason,
+            by: d.opened_by.unwrap_or_else(|| "–".into()),
+        })
+        .collect();
+    let decisions = staff_queue::queue_decisions(&state.db, org.id, filter.as_deref())
+        .await?
+        .into_iter()
+        .map(|d| DecisionView {
+            match_id: d.match_id,
+            teams: format!("{} contre {}", d.team_a, d.team_b),
+            division: d.division_name,
+            reason: reason_label(d.reason),
+            when: d.scheduled_at.map_or_else(|| "à planifier".into(), |t| fmt_datetime(&t, &tz)),
+        })
+        .collect();
+    let t = QueuePage {
+        user: Some(viewer_of(&state, user).await?),
+        crumbs: vec![BreadcrumbItem::link("Admin", "/admin"), BreadcrumbItem::current("À traiter")],
+        divisions,
+        selected,
+        disputes,
+        decisions,
+    };
+    Ok(render(&t).into_response())
+}
+
+// ---------- /admin/a-traiter/{match_id} ----------
+
+struct GameRow {
+    number: i32,
+    mode: String,
+    stage: String,
+    winner: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/queue_match.html")]
+struct MatchPage {
+    user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
+    match_id: Uuid,
+    title: String,
+    resolution_hint: &'static str,
+    head: MatchHead,
+    status: MatchStatus,
+    disputed: bool,
+    current_score: String,
+    dispute_reason: Option<String>,
+    rows: Vec<GameRow>,
+    modes: Vec<(&'static str, &'static str)>,
+    stages: Vec<(&'static str, &'static str)>,
+    resolution: String,
+    error: Option<String>,
+}
+
+/// Match de l'organisation courante ; un match d'une autre organisation est « introuvable ».
+async fn load(state: &AppState, raw: &str) -> Result<(Uuid, MatchHead), AppError> {
+    let id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let org = current_organization(state).await?;
+    let mut conn = state.db.acquire().await?;
+    let head = staff_queue::match_head(&mut conn, id).await?.filter(|h| h.organization_id == org.id).ok_or_else(not_found)?;
+    Ok((id, head))
+}
+
+/// Lignes du formulaire : valeurs saisies, sinon manches enregistrées, sinon configuration de la semaine.
+async fn default_rows(state: &AppState, id: Uuid, head: &MatchHead) -> Result<Vec<GameRow>, AppError> {
+    let mut rows: Vec<GameRow> = (1..=7)
+        .map(|number| GameRow { number, mode: Mode::SZ.code().into(), stage: STAGES[0].id.into(), winner: String::new() })
+        .collect();
+    if let Some(WeekConfig::Imposed { games }) = week_config(&state.db, head.week_id).await? {
+        for (n, mode, stage) in games {
+            if let Some(r) = rows.get_mut(n as usize - 1) {
+                (r.mode, r.stage) = (mode.code().into(), stage);
+            }
+        }
+    }
+    for g in scores::match_result(&state.db, id).await?.games.into_iter().filter(|g| (1..=7).contains(&g.number)) {
+        rows[g.number as usize - 1] =
+            GameRow { number: g.number, mode: g.mode.code().into(), stage: g.stage, winner: g.winner.code().into() };
+    }
+    Ok(rows)
+}
+
+async fn match_page(
+    state: &AppState,
+    user: crate::auth::User,
+    (id, head): (Uuid, MatchHead),
+    rows: Option<Vec<GameRow>>,
+    resolution: String,
+    error: Option<String>,
+) -> Result<MatchPage, AppError> {
+    let result = scores::match_result(&state.db, id).await?;
+    let rows = match rows {
+        Some(r) => r,
+        None => default_rows(state, id, &head).await?,
+    };
+    Ok(MatchPage {
+        user: Some(viewer_of(state, user).await?),
+        crumbs: vec![
+            BreadcrumbItem::link("Admin", "/admin"),
+            BreadcrumbItem::link("À traiter", BASE),
+            BreadcrumbItem::current(format!("{} contre {}", head.team_a, head.team_b)),
+        ],
+        match_id: id,
+        title: format!("{} contre {}", head.team_a, head.team_b),
+        resolution_hint: if head.status == MatchStatus::Disputed { "Obligatoire pour un litige." } else { "Facultative." },
+        current_score: score_label(&head.team_a, &head.team_b, result.score),
+        dispute_reason: result.dispute.filter(|d| d.status == splat_db::DisputeStatus::Open).map(|d| d.reason),
+        status: head.status,
+        disputed: head.status == MatchStatus::Disputed,
+        head,
+        rows,
+        modes: Mode::ALL.iter().map(|m| (m.code(), m.name())).collect(),
+        stages: STAGES.iter().map(|s| (s.id, s.name)).collect(),
+        resolution,
+        error,
+    })
+}
+
+pub async fn match_get(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let m = load(&state, &raw).await?;
+    Ok(render(&match_page(&state, user, m, None, String::new(), None).await?).into_response())
+}
+
+/// Lignes saisies : manches sans vainqueur ignorées.
+fn parse_games(form: &HashMap<String, String>) -> Result<(Vec<GameRow>, Vec<Game>), String> {
+    let get = |k: String| form.get(&k).map(|s| s.trim().to_string()).unwrap_or_default();
+    let (mut rows, mut games) = (vec![], vec![]);
+    for number in 1..=7 {
+        let row = GameRow {
+            number,
+            mode: get(format!("mode_{number}")),
+            stage: get(format!("stage_{number}")),
+            winner: get(format!("winner_{number}")),
+        };
+        if !row.winner.is_empty() {
+            let bad = |what: &str| format!("Manche {number} : {what} invalide.");
+            games.push(Game {
+                number,
+                mode: Mode::parse(&row.mode).ok_or_else(|| bad("mode"))?,
+                stage: STAGES.iter().find(|s| s.id == row.stage).map(|s| s.id.to_string()).ok_or_else(|| bad("carte"))?,
+                winner: Side::parse(&row.winner).ok_or_else(|| bad("vainqueur"))?,
+            });
+        }
+        rows.push(row);
+    }
+    Ok((rows, games))
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Keep,
+    Score,
+    Forfeit,
+}
+
+pub async fn keep_post(
+    s: State<AppState>,
+    j: CookieJar,
+    u: OriginalUri,
+    p: Path<String>,
+    f: Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    act(s, j, u, p, f, Action::Keep).await
+}
+
+pub async fn score_post(
+    s: State<AppState>,
+    j: CookieJar,
+    u: OriginalUri,
+    p: Path<String>,
+    f: Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    act(s, j, u, p, f, Action::Score).await
+}
+
+pub async fn forfeit_post(
+    s: State<AppState>,
+    j: CookieJar,
+    u: OriginalUri,
+    p: Path<String>,
+    f: Form<HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    act(s, j, u, p, f, Action::Forfeit).await
+}
+
+/// Une décision : erreur de saisie ou refus du service → page du match en 422, sinon retour à la file.
+async fn act(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+    Form(form): Form<HashMap<String, String>>,
+    action: Action,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let (id, head) = load(&state, &raw).await?;
+    let resolution = form.get("resolution").map(|s| s.trim().to_string()).unwrap_or_default();
+    let (rows, outcome) = match action {
+        Action::Keep => (None, None),
+        Action::Forfeit => match form.get("loser").and_then(|l| Side::parse(l)) {
+            Some(loser) => (None, Some(Ok(Outcome::Forfeit(loser)))),
+            None => (None, Some(Err("Choisis l'équipe perdante.".to_string()))),
+        },
+        Action::Score => match parse_games(&form) {
+            Ok((rows, games)) => (Some(rows), Some(Ok(Outcome::Games(games)))),
+            Err(e) => (None, Some(Err(e))),
+        },
+    };
+    let error = {
+        match outcome {
+            Some(Err(e)) => Some(e),
+            Some(Ok(o)) => {
+                let r = (!resolution.is_empty()).then_some(resolution.as_str());
+                svc(scores::staff_set_result(&state.db, id, user.id, o, r, jiff::Timestamp::now()).await)?
+            }
+            None => svc(scores::resolve_dispute_keep_score(&state.db, id, user.id, &resolution).await)?,
+        }
+    };
+    match error {
+        None => {
+            if head.kind == MatchKind::Playoff {
+                splat_db::playoffs::advance_playoffs(&state.db, head.division_id).await?;
+            }
+            Ok(Redirect::to(BASE).into_response())
+        }
+        Some(e) => {
+            let t = match_page(&state, user, (id, head), rows, resolution, Some(e)).await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
+        }
+    }
+}
+
+/// `None` : succès ; `Some(message)` : refus métier à afficher ; erreur SQL → 500 ; match introuvable → 404.
+fn svc(r: splat_db::Result<()>) -> Result<Option<String>, AppError> {
+    match r {
+        Ok(()) => Ok(None),
+        Err(Error::Sqlx(e)) => Err(e.into()),
+        Err(Error::MatchNotFound) => Err(not_found()),
+        Err(e) => Ok(Some(e.to_string())),
+    }
+}

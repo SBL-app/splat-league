@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'forfeit', forfeit_loser = $2, validation_deadline = null,\n                 historical_score_a = null, historical_score_b = null where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de59064741685f3996a34383f0118d5af183233a980d10d328c5ff042ba9c4b9"
+}

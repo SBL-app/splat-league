@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% block title %}{{ head.team_a }} contre {{ head.team_b }} – À traiter{% endblock %}
+{% block content %}
+{% call ui::page_header(title, head.division_name, crumbs) %}{% endcall %}
+<p>{% call data::match_status_badge(status) %}{% endcall %} Score actuel : {{ current_score }} · <a href="/matchs/{{ match_id }}">Page publique du match</a></p>
+{% if let Some(r) = dispute_reason %}<p><strong>Motif du litige :</strong> {{ r }}</p>{% endif %}
+{% call ui::form_error(error.clone().unwrap_or_default()) %}{% endcall %}
+
+{% if disputed %}
+{% call ui::card("section") %}
+<h2>Valider le score soumis</h2>
+<form method="post" action="/admin/a-traiter/{{ match_id }}/valider">
+  {% call ui::field("Résolution écrite", "keep-resolution") %}<textarea id="keep-resolution" name="resolution" rows="2" required>{{ resolution }}</textarea>{% endcall %}
+  {% call ui::button("primary") %}Valider le score soumis{% endcall %}
+</form>
+{% endcall %}
+{% endif %}
+
+{% call ui::card("section") %}
+<h2>{% if disputed || status == splat_db::MatchStatus::StaffDecision %}Saisir le bon score{% else %}Corriger le résultat{% endif %}</h2>
+<form method="post" action="/admin/a-traiter/{{ match_id }}/score">
+  {% call data::table("Manches (laisser le vainqueur vide pour ignorer une manche)") %}
+  <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Vainqueur</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <th scope="row">{{ r.number }}</th>
+      <td><select name="mode_{{ r.number }}" aria-label="Mode de la manche {{ r.number }}">{% for (code, name) in modes %}<option value="{{ code }}"{% if *code == r.mode %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></td>
+      <td><select name="stage_{{ r.number }}" aria-label="Carte de la manche {{ r.number }}">{% for (id, name) in stages %}<option value="{{ id }}"{% if *id == r.stage %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></td>
+      <td><select name="winner_{{ r.number }}" aria-label="Vainqueur de la manche {{ r.number }}">
+        <option value="">—</option>
+        <option value="A"{% if r.winner == "A" %} selected{% endif %}>{{ head.team_a }}</option>
+        <option value="B"{% if r.winner == "B" %} selected{% endif %}>{{ head.team_b }}</option>
+      </select></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% call ui::field("Résolution écrite", "score-resolution", hint=resolution_hint) %}<textarea id="score-resolution" name="resolution" rows="2"{% if disputed %} required{% endif %}>{{ resolution }}</textarea>{% endcall %}
+  {% call ui::button("primary") %}Enregistrer le score{% endcall %}
+</form>
+{% endcall %}
+
+{% call ui::card("section") %}
+<h2>Prononcer un forfait</h2>
+<form method="post" action="/admin/a-traiter/{{ match_id }}/forfait">
+  {% call ui::field("Équipe perdante par forfait", "forfeit-loser") %}
+  <select id="forfeit-loser" name="loser" required>
+    <option value="">—</option>
+    <option value="A">{{ head.team_a }}</option>
+    <option value="B">{{ head.team_b }}</option>
+  </select>
+  {% endcall %}
+  {% call ui::field("Résolution écrite", "forfeit-resolution", hint=resolution_hint) %}<textarea id="forfeit-resolution" name="resolution" rows="2"{% if disputed %} required{% endif %}>{{ resolution }}</textarea>{% endcall %}
+  {% call ui::button("danger") %}Prononcer le forfait{% endcall %}
+</form>
+{% endcall %}
+{% endblock %}

@@ -2,7 +2,7 @@ use askama::Template;
 use axum_extra::extract::CookieJar;
 use splat_db::players::current_in_game_name;
 
-use crate::auth::{User, get_user};
+use crate::auth::{User, current_organization, get_user};
 use crate::{AppError, AppState};
 
 #[derive(Template)]
@@ -20,13 +20,19 @@ pub struct Viewer {
     pub needs_name: bool,
     /// Affichage seulement (entrée « Admin ») : l'accès reste protégé par `require_role`.
     pub staff: bool,
+    /// Éléments de la file « à traiter » (staff seulement) : lien « À traiter (n) » de l'en-tête.
+    pub to_process: Option<i64>,
 }
 
 pub(crate) async fn viewer_of(state: &AppState, user: User) -> Result<Viewer, AppError> {
     let mut conn = state.db.acquire().await?;
     let current = current_in_game_name(&mut conn, user.id, jiff::Timestamp::now()).await?;
     let staff = user.roles.staff;
-    Ok(Viewer { name: user.discord_username, needs_name: current.is_none(), staff })
+    let to_process = match (staff, current_organization(state).await) {
+        (true, Ok(org)) => Some(splat_db::staff_queue::queue_count(&state.db, org.id).await?),
+        _ => None,
+    };
+    Ok(Viewer { name: user.discord_username, needs_name: current.is_none(), staff, to_process })
 }
 
 pub(crate) async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<Viewer>, AppError> {
