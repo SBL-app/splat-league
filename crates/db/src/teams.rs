@@ -84,12 +84,11 @@ pub(crate) async fn assert_captain(conn: &mut PgConnection, user_id: Uuid, seaso
 }
 
 /// Côté du match dont l'utilisateur est capitaine ; `None` s'il ne l'est d'aucun.
-pub async fn captain_side(db: &Db, user_id: Uuid, team_a_id: Uuid, team_b_id: Uuid) -> Result<Option<Side>> {
-    let mut conn = db.acquire().await?;
-    if is_captain(&mut conn, user_id, team_a_id).await? {
+pub async fn captain_side(conn: &mut PgConnection, user_id: Uuid, team_a_id: Uuid, team_b_id: Uuid) -> Result<Option<Side>> {
+    if is_captain(conn, user_id, team_a_id).await? {
         return Ok(Some(Side::A));
     }
-    if is_captain(&mut conn, user_id, team_b_id).await? {
+    if is_captain(conn, user_id, team_b_id).await? {
         return Ok(Some(Side::B));
     }
     Ok(None)

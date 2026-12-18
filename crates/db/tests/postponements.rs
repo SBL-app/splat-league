@@ -278,3 +278,27 @@ async fn echeance_pas_avant_la_derniere_milliseconde(db: PgPool) {
     assert_eq!(apply_deadline(&w.s.db, w.m, ends).await.unwrap(), None);
     assert!(apply_deadline(&w.s.db, w.m, ends + std::time::Duration::from_millis(1)).await.unwrap().is_some());
 }
+
+#[sqlx::test]
+async fn demande_avec_un_pool_a_une_connexion(db: PgPool) {
+    let w = world(db).await;
+    let pool =
+        sqlx::postgres::PgPoolOptions::new().max_connections(1).connect_with((*w.s.db.connect_options()).clone()).await.unwrap();
+    let r = tokio::time::timeout(std::time::Duration::from_secs(5), request_postponement(&pool, w.m, w.cap_a, at(NOW))).await;
+    assert!(matches!(r, Ok(Ok(_))), "{r:?}");
+}
+
+#[sqlx::test]
+async fn decision_et_reponse_concurrentes_sans_interblocage(db: PgPool) {
+    let w = world(db).await;
+    let now = at(NOW);
+    let p1 = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
+    respond_to_postponement(&w.s.db, p1, w.cap_b, true).await.unwrap();
+    let p2 = request_postponement(&w.s.db, w.m, w.cap_b, now).await.unwrap();
+    let (d, r) = tokio::join!(
+        decide_postponement(&w.s.db, p1, Uuid::new_v4(), true, now),
+        respond_to_postponement(&w.s.db, p2, w.cap_a, true)
+    );
+    assert!(d.is_ok(), "{d:?}");
+    assert!(matches!(r, Ok(()) | Err(Error::PostponementWrongState)), "{r:?}");
+}

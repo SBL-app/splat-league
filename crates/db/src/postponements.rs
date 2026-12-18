@@ -67,7 +67,7 @@ pub async fn team_postpone_ctx(db: &Db, season_team_id: Uuid) -> Result<TeamPost
 pub async fn request_postponement(db: &Db, match_id: Uuid, by_user_id: Uuid, _now: Timestamp) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     let m = lock_match(&mut tx, match_id).await?;
-    let side = captain_side(db, by_user_id, m.team_a_id, m.team_b_id).await?.ok_or(Error::NotCaptain)?;
+    let side = captain_side(&mut tx, by_user_id, m.team_a_id, m.team_b_id).await?.ok_or(Error::NotCaptain)?;
     if !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
         return Err(Error::MatchNotPostponable);
     }
@@ -97,6 +97,17 @@ struct PostponementRow {
     status: PostponementStatus,
 }
 
+/// Ordre de verrous unique (match puis report), comme `request_postponement`/`apply_deadline` : évite les 40P01.
+/// `match_id` est immuable, on peut donc le lire sans verrou ; le statut est relu sous verrou.
+async fn lock_both(conn: &mut PgConnection, id: Uuid) -> Result<(PostponementRow, MatchRow)> {
+    let match_id = sqlx::query_scalar!("select match_id from postponements where id = $1", id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(Error::PostponementNotFound)?;
+    let m = lock_match(&mut *conn, match_id).await?;
+    Ok((lock_postponement(conn, id).await?, m))
+}
+
 async fn lock_postponement(conn: &mut PgConnection, id: Uuid) -> Result<PostponementRow> {
     sqlx::query_as!(
         PostponementRow,
@@ -117,11 +128,10 @@ async fn set_status(conn: &mut PgConnection, id: Uuid, status: PostponementStatu
 /// Le capitaine de l'autre équipe accepte (`pending_staff`) ou refuse (`rejected`).
 pub async fn respond_to_postponement(db: &Db, postponement_id: Uuid, by_user_id: Uuid, accept: bool) -> Result<()> {
     let mut tx = db.begin().await?;
-    let p = lock_postponement(&mut tx, postponement_id).await?;
+    let (p, m) = lock_both(&mut tx, postponement_id).await?;
     if p.status != PostponementStatus::PendingTeam {
         return Err(Error::PostponementWrongState);
     }
-    let m = lock_match(&mut tx, p.match_id).await?;
     let other = if p.season_team_id == m.team_a_id { m.team_b_id } else { m.team_a_id };
     assert_captain(&mut tx, by_user_id, other).await?;
     set_status(&mut tx, postponement_id, if accept { PostponementStatus::PendingStaff } else { PostponementStatus::Rejected })
@@ -140,13 +150,12 @@ pub async fn decide_postponement(
     _now: Timestamp,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
-    let p = lock_postponement(&mut tx, postponement_id).await?;
+    let (p, m) = lock_both(&mut tx, postponement_id).await?;
     if p.status != PostponementStatus::PendingStaff {
         return Err(Error::PostponementWrongState);
     }
     let mut approve = approve;
     if approve {
-        let m = lock_match(&mut tx, p.match_id).await?;
         // Match déjà déplacé ou terminé entre-temps : la demande devient sans objet, on la rejette.
         if matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) && m.week_kind != WeekKind::Catchup {
             move_to_catchup(&mut tx, p.match_id, m.division_id).await?;
