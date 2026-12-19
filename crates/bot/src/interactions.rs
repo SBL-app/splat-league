@@ -12,9 +12,11 @@ use splat_db::Db;
 use uuid::Uuid;
 
 use crate::messages::{Message, SerenityMessenger, ThreadMessenger, action_rows};
-use crate::{FAILURE, scores, slots};
+use crate::{FAILURE, pickban, scores, slots};
 
 pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
+/// Clé de `Input.fields` qui porte la valeur choisie dans un menu déroulant.
+pub const SELECTED: &str = "valeur";
 
 /// Une action par `custom_id` : ajouter une variante ici, sa clé dans `key_and_id` et `parse`, sa branche dans
 /// [`handle`]. Une variante qui porte une suite la reçoit de `parse` (`rest`) et la rend dans `key_and_id`.
@@ -37,6 +39,12 @@ pub enum Action {
     /// Ouvre la modale du motif ; `ContestModal` la reçoit.
     ContestScore(Uuid),
     ContestModal(Uuid),
+    /// Bouton « Lancer le match » du premier message (uuid du match) : début du pick/ban.
+    PickbanStart(Uuid),
+    /// Vainqueur d'une manche du pick/ban : `<manche><A|B>` (ex. `3A`).
+    PickbanWin(Uuid, String),
+    /// Menu des cartes (ban ou pick) de la manche `<manche>` ; la carte arrive dans `Input.fields[SELECTED]`.
+    PickbanStage(Uuid, String),
 }
 
 impl Action {
@@ -54,6 +62,9 @@ impl Action {
             Action::ConfirmScore(id) => ("score:confirm", *id, None),
             Action::ContestScore(id) => ("score:contest", *id, None),
             Action::ContestModal(id) => ("score:motif", *id, None),
+            Action::PickbanStart(id) => ("pickban:start", *id, None),
+            Action::PickbanWin(id, rest) => ("pickban:win", *id, Some(rest)),
+            Action::PickbanStage(id, game) => ("pickban:stage", *id, Some(game)),
         }
     }
 
@@ -80,6 +91,9 @@ impl Action {
             ("score", "confirm", None) => Action::ConfirmScore(id),
             ("score", "contest", None) => Action::ContestScore(id),
             ("score", "motif", None) => Action::ContestModal(id),
+            ("pickban", "start", None) => Action::PickbanStart(id),
+            ("pickban", "win", Some(w)) if pickban::parse_win(w).is_some() => Action::PickbanWin(id, w.into()),
+            ("pickban", "stage", Some(g)) if pickban::parse_game(g).is_some() => Action::PickbanStage(id, g.into()),
             _ => return None,
         })
     }
@@ -143,6 +157,9 @@ pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyho
         Action::ConfirmScore(m) => scores::confirm(db, user, m, input.now).await,
         Action::ContestScore(m) => scores::contest_button(db, user, m).await,
         Action::ContestModal(m) => scores::contest_submit(db, user, m, &input.fields, input.now).await,
+        Action::PickbanStart(m) => pickban::start(db, gw, user, m, input.now).await,
+        Action::PickbanWin(m, w) => pickban::win(db, gw, user, m, &w, input.now).await,
+        Action::PickbanStage(m, g) => pickban::choose(db, gw, user, m, &g, &input.fields, input.now).await,
     }
 }
 
@@ -192,6 +209,16 @@ fn modal_fields(m: &serenity::ModalInteraction) -> HashMap<String, String> {
         .collect()
 }
 
+/// Valeur choisie dans un menu déroulant ; vide pour un bouton.
+fn selected(c: &serenity::ComponentInteraction) -> HashMap<String, String> {
+    match &c.data.kind {
+        serenity::ComponentInteractionDataKind::StringSelect { values } => {
+            values.first().map(|v| (SELECTED.to_string(), v.clone())).into_iter().collect()
+        }
+        _ => HashMap::new(),
+    }
+}
+
 fn ephemeral(text: &str) -> serenity::CreateInteractionResponse {
     serenity::CreateInteractionResponse::Message(serenity::CreateInteractionResponseMessage::new().content(text).ephemeral(true))
 }
@@ -199,7 +226,7 @@ fn ephemeral(text: &str) -> serenity::CreateInteractionResponse {
 /// Câblage serenity : boutons et modales. Les commandes slash restent à poise.
 pub async fn on_interaction(ctx: &serenity::Context, db: &Db, interaction: &serenity::Interaction) -> anyhow::Result<()> {
     let (source, custom_id, user, fields) = match interaction {
-        serenity::Interaction::Component(c) => (Source::Component(c), &c.data.custom_id, &c.user, HashMap::new()),
+        serenity::Interaction::Component(c) => (Source::Component(c), &c.data.custom_id, &c.user, selected(c)),
         serenity::Interaction::Modal(m) => (Source::Modal(m), &m.data.custom_id, &m.user, modal_fields(m)),
         _ => return Ok(()),
     };
@@ -299,6 +326,14 @@ mod tests {
             assert_eq!(Action::parse(&format!("v1:score:game:{id}:{bad}")), None, "{bad}");
         }
         assert_eq!(Action::parse(&format!("v1:score:game:{id}")), None);
+        for a in [Action::PickbanStart(id), Action::PickbanWin(id, "0A".into()), Action::PickbanStage(id, "7".into())] {
+            let s = a.custom_id();
+            assert!(s.len() <= 100, "{s}");
+            assert_eq!(Action::parse(&s), Some(a));
+        }
+        for (action, bad) in [("win", "8A"), ("win", "3"), ("win", "3C"), ("win", "-1A"), ("stage", "0"), ("stage", "x")] {
+            assert_eq!(Action::parse(&format!("v1:pickban:{action}:{id}:{bad}")), None, "{action} {bad}");
+        }
         assert_eq!(Action::AcceptSlot(id).custom_id(), format!("v1:slot:accept:{id}"));
         assert_eq!(Action::parse(&format!("v2:slot:accept:{id}")), None);
         assert_eq!(Action::parse(&format!("v1:slot:inconnu:{id}")), None);

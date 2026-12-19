@@ -14,6 +14,7 @@ pub mod interactions;
 pub mod jobs;
 pub mod match_thread;
 pub mod messages;
+pub mod pickban;
 pub mod scores;
 pub mod slots;
 

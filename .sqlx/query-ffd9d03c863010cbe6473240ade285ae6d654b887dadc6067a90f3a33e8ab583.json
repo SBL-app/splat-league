@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update users set pickban_help_shown_at = $2 where id = $1 and pickban_help_shown_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ffd9d03c863010cbe6473240ade285ae6d654b887dadc6067a90f3a33e8ab583"
+}

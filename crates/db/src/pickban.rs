@@ -151,7 +151,10 @@ pub async fn start_pickban_match(db: &Db, match_id: Uuid, by_user_id: Uuid, _now
     // Statut `scheduled` : aucun score validé, les manches stockées sont celles d'un déroulé abandonné.
     sqlx::query!("delete from pickban_actions where match_id = $1", match_id).execute(&mut *tx).await?;
     sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *tx).await?;
-    sqlx::query!("update matches set status = 'in_progress' where id = $1", match_id).execute(&mut *tx).await?;
+    // Le message de déroulé d'un déroulé abandonné ne vaut plus : le bot en poste un nouveau.
+    sqlx::query!("update matches set status = 'in_progress', discord_pickban_message_id = null where id = $1", match_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -287,4 +290,50 @@ pub async fn matches_with_pickban_in_progress(db: &Db, organization_id: Uuid) ->
     )
     .fetch_all(db)
     .await?)
+}
+
+/// Matchs en pick/ban en cours, toutes organisations : minuterie des délais du bot.
+pub async fn all_matches_with_pickban_in_progress(db: &Db) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select m.id from matches m join weeks w on w.id = m.week_id
+         where m.status = 'in_progress' and w.map_mode = 'pickban' order by m.created_at, m.id"
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Délai par action (secondes) de l'organisation du match.
+pub async fn pickban_timeout_sec(db: &Db, match_id: Uuid) -> Result<i32> {
+    sqlx::query_scalar!(
+        "select o.pickban_timeout_sec from matches m join organizations o on o.id = m.organization_id where m.id = $1",
+        match_id
+    )
+    .fetch_optional(db)
+    .await?
+    .ok_or(Error::MatchNotFound)
+}
+
+/// Message de déroulé du pick/ban dans le fil (`None` : pas encore posté, ou à reposter).
+pub async fn pickban_message_id(db: &Db, match_id: Uuid) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar!("select discord_pickban_message_id from matches where id = $1", match_id)
+        .fetch_optional(db)
+        .await?
+        .flatten())
+}
+
+pub async fn set_pickban_message_id(db: &Db, match_id: Uuid, message_id: Option<&str>) -> Result<()> {
+    sqlx::query!("update matches set discord_pickban_message_id = $2 where id = $1", match_id, message_id).execute(db).await?;
+    Ok(())
+}
+
+/// Marque l'aide du pick/ban comme montrée ; `true` la première fois seulement.
+pub async fn mark_pickban_help_shown(db: &Db, user_id: Uuid, now: Timestamp) -> Result<bool> {
+    let r = sqlx::query!(
+        "update users set pickban_help_shown_at = $2 where id = $1 and pickban_help_shown_at is null",
+        user_id,
+        ts(now) as _
+    )
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }

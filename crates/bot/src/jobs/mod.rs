@@ -22,6 +22,8 @@ use tokio::sync::watch;
 use tokio::time::{Interval, MissedTickBehavior};
 
 const PERIOD: Duration = Duration::from_secs(60);
+/// Période des tâches à délai court ([`fast_registry`]) : un délai de pick/ban est respecté à 5 s près.
+pub const FAST_PERIOD: Duration = Duration::from_secs(5);
 
 /// Ce que reçoit une tâche à chaque tour. `http` est `None` hors Discord (tests).
 #[derive(Clone)]
@@ -65,6 +67,11 @@ pub fn registry() -> Vec<Job> {
     ]
 }
 
+/// Tâches à délai court, sur leur propre boucle de [`FAST_PERIOD`].
+pub fn fast_registry() -> Vec<Job> {
+    vec![Job::new("pickban-timeouts", crate::pickban::run_timeouts)]
+}
+
 /// Un tour : chaque tâche tourne dans sa propre tâche tokio, donc une erreur ou une panique
 /// est journalisée sans empêcher les suivantes. Renvoie les noms des tâches en échec.
 pub async fn run_tick(jobs: &[Job], ctx: &JobCtx) -> Vec<&'static str> {
@@ -87,8 +94,19 @@ pub async fn run_tick(jobs: &[Job], ctx: &JobCtx) -> Vec<&'static str> {
 
 /// Boucle de 60 s jusqu'à `stop`. Le tour s'exécute dans la boucle : s'il dépasse la période,
 /// les ticks manqués sont sautés (jamais deux tours en parallèle).
-pub async fn run(db: Db, http: Option<Arc<serenity::Http>>, jobs: Vec<Job>, mut stop: watch::Receiver<bool>) {
-    let mut interval: Interval = tokio::time::interval(PERIOD);
+pub async fn run(db: Db, http: Option<Arc<serenity::Http>>, jobs: Vec<Job>, stop: watch::Receiver<bool>) {
+    run_every(PERIOD, db, http, jobs, stop).await
+}
+
+/// Comme [`run`], avec une autre période.
+pub async fn run_every(
+    period: Duration,
+    db: Db,
+    http: Option<Arc<serenity::Http>>,
+    jobs: Vec<Job>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut interval: Interval = tokio::time::interval(period);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {

@@ -16,6 +16,18 @@ pub struct Message {
     pub roles: Vec<String>,
     /// Une rangée de boutons (5 au plus), sous le message.
     pub buttons: Vec<Button>,
+    /// Un menu déroulant, sous les boutons.
+    pub select: Option<Select>,
+}
+
+/// Menu déroulant à choix unique (25 options au plus) ; la valeur choisie arrive dans
+/// `Input.fields[interactions::SELECTED]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Select {
+    pub custom_id: String,
+    pub placeholder: &'static str,
+    /// (valeur, libellé).
+    pub options: Vec<(String, String)>,
 }
 
 /// Bouton d'un message ; `custom_id` suit les conventions de [`crate::interactions`].
@@ -118,9 +130,20 @@ pub fn action_rows(buttons: &[Button]) -> Vec<serenity::CreateActionRow> {
     vec![serenity::CreateActionRow::Buttons(row)]
 }
 
+/// Boutons puis menu déroulant.
+fn components(msg: &Message) -> Vec<serenity::CreateActionRow> {
+    let mut rows = action_rows(&msg.buttons);
+    if let Some(s) = &msg.select {
+        let options = s.options.iter().map(|(value, label)| serenity::CreateSelectMenuOption::new(label, value)).collect();
+        let menu = serenity::CreateSelectMenu::new(&s.custom_id, serenity::CreateSelectMenuKind::String { options });
+        rows.push(serenity::CreateActionRow::SelectMenu(menu.placeholder(s.placeholder)));
+    }
+    rows
+}
+
 fn builder(msg: &Message) -> serenity::CreateMessage {
     let b = serenity::CreateMessage::new().content(&msg.content).allowed_mentions(allowed_mentions(msg));
-    if msg.buttons.is_empty() { b } else { b.components(action_rows(&msg.buttons)) }
+    if msg.buttons.is_empty() && msg.select.is_none() { b } else { b.components(components(msg)) }
 }
 
 impl Messenger for SerenityMessenger {
@@ -140,7 +163,7 @@ impl ThreadMessenger for SerenityMessenger {
         Ok(serenity::ChannelId::new(channel_id.parse()?).send_message(&self.0, builder(msg)).await?.id.to_string())
     }
     async fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> anyhow::Result<()> {
-        let mut b = serenity::EditMessage::new().components(action_rows(&msg.buttons)).allowed_mentions(allowed_mentions(msg));
+        let mut b = serenity::EditMessage::new().components(components(msg)).allowed_mentions(allowed_mentions(msg));
         if !msg.content.is_empty() {
             b = b.content(&msg.content);
         }
