@@ -41,6 +41,14 @@ async fn main() -> anyhow::Result<()> {
 
     let handlers = splat_bot::event_registry(&db, client.http.clone(), &env.site_url);
     let events = tokio::spawn(splat_bot::events::run(db.clone(), handlers, events_stop));
+    if let Some(url) = env.push_url {
+        let shards = client.shard_manager.clone();
+        let ready = move || {
+            let shards = shards.clone();
+            async move { splat_bot::heartbeat::gateway_ready(&shards).await }
+        };
+        tokio::spawn(splat_bot::heartbeat::run(url, env.push_interval, ready, stop_tx.subscribe()));
+    }
 
     let shards = client.shard_manager.clone();
     let signal_stop = stop_tx.clone();

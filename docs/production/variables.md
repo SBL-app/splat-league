@@ -44,7 +44,8 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `BACKUP_POST_HOOK` | backup | **secret possible** (peut contenir des identifiants de copie hors serveur) | — | non | commande shell après un dump réussi, chemin du dump en `$1` |
 | `BACKUP_HOST_PATH` | compose (backup) | non | — | oui | dossier de l'hôte monté sur `/backups` |
 | `BACKUP_UPTIME_KUMA_PUSH_URL` | backup | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | |
-| `UPTIME_KUMA_PUSH_URL` | bot | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | |
+| `UPTIME_KUMA_PUSH_URL` | bot | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | vide : aucun heartbeat (docs/production/supervision.md) |
+| `UPTIME_KUMA_PUSH_INTERVAL` | bot | non | — | non | défaut `60` (secondes) |
 | `ALERT_DISCORD_WEBHOOK` | backup, web | **oui** | Discord ; reprise possible | non | |
 
 ## 2. GitHub Actions (secrets)

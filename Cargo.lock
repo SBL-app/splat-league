@@ -2260,6 +2260,7 @@ dependencies = [
  "anyhow",
  "jiff",
  "poise",
+ "reqwest",
  "serde_json",
  "splat-core",
  "splat-db",

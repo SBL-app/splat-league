@@ -45,6 +45,29 @@ pub type SqlDate = jiff_sqlx::Date;
 /// ou `sqlx migrate run` les applique.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
+/// État des migrations, pour `/healthz` : `expected` = migrations embarquées dans ce binaire,
+/// `applied` = lignes réussies de `_sqlx_migrations`, `pending` = migrations embarquées pas encore appliquées.
+/// Une migration appliquée inconnue de ce binaire (code précédent après une migration expand) n'est pas en attente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct MigrationStatus {
+    pub applied: usize,
+    pub expected: usize,
+    pub pending: usize,
+}
+
+/// `select 1` : la base répond.
+pub async fn ping(db: &Db) -> Result<()> {
+    sqlx::query("select 1").execute(db).await?;
+    Ok(())
+}
+
+pub async fn migration_status(db: &Db) -> Result<MigrationStatus> {
+    let applied: Vec<i64> = sqlx::query_scalar!("select version from _sqlx_migrations where success").fetch_all(db).await?;
+    let expected: Vec<i64> = MIGRATOR.iter().filter(|m| m.migration_type.is_up_migration()).map(|m| m.version).collect();
+    let pending = expected.iter().filter(|v| !applied.contains(v)).count();
+    Ok(MigrationStatus { applied: applied.len(), expected: expected.len(), pending })
+}
+
 pub async fn connect(url: &str) -> Result<Db> {
     Ok(sqlx::postgres::PgPoolOptions::new().max_connections(10).connect(url).await?)
 }

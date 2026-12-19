@@ -10,6 +10,7 @@ use splat_db::Db;
 pub mod announcements;
 pub mod divisions;
 pub mod events;
+pub mod heartbeat;
 pub mod interactions;
 pub mod jobs;
 pub mod match_thread;
@@ -83,6 +84,10 @@ pub struct BotEnv {
     pub database_url: String,
     pub version: String,
     pub site_url: String,
+    /// `UPTIME_KUMA_PUSH_URL` : sans elle, aucun heartbeat.
+    pub push_url: Option<String>,
+    /// `UPTIME_KUMA_PUSH_INTERVAL` en secondes, défaut 60.
+    pub push_interval: std::time::Duration,
 }
 
 /// Variables du bot en marche : jamais DISCORD_GUILD_ID (réservée à register-commands).
@@ -91,7 +96,21 @@ pub fn read_bot_env(source: &HashMap<String, String>) -> Result<BotEnv, String> 
     let vars = require(source, &["DISCORD_TOKEN", "DISCORD_CLIENT_ID", "DATABASE_URL"])?;
     let version = source.get("APP_VERSION").filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| "dev".into());
     let site_url = source.get("SITE_URL").map(|v| v.trim_end_matches('/').to_string()).unwrap_or_default();
-    Ok(BotEnv { token: vars[0].clone(), database_url: vars[2].clone(), version, site_url })
+    let push_url = source.get("UPTIME_KUMA_PUSH_URL").filter(|v| !v.is_empty()).cloned();
+    let push_interval = match source.get("UPTIME_KUMA_PUSH_INTERVAL").filter(|v| !v.is_empty()) {
+        None => 60,
+        Some(v) => {
+            v.parse().ok().filter(|&s: &u64| s > 0).ok_or("Variable d'environnement UPTIME_KUMA_PUSH_INTERVAL invalide")?
+        }
+    };
+    Ok(BotEnv {
+        token: vars[0].clone(),
+        database_url: vars[2].clone(),
+        version,
+        site_url,
+        push_url,
+        push_interval: std::time::Duration::from_secs(push_interval),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +171,23 @@ mod tests {
         let mut e = env(&full);
         e.insert("APP_VERSION".into(), "1.0".into());
         assert_eq!(read_bot_env(&e).unwrap().version, "1.0");
+    }
+
+    #[test]
+    fn variables_du_heartbeat() {
+        let full = [("DISCORD_TOKEN", "t"), ("DISCORD_CLIENT_ID", "c"), ("DATABASE_URL", "u")];
+        let e = read_bot_env(&env(&full)).unwrap();
+        assert_eq!((e.push_url, e.push_interval.as_secs()), (None, 60));
+        let mut e = env(&full);
+        e.insert("UPTIME_KUMA_PUSH_URL".into(), "http://kuma/push".into());
+        e.insert("UPTIME_KUMA_PUSH_INTERVAL".into(), "30".into());
+        let e = read_bot_env(&e).unwrap();
+        assert_eq!((e.push_url.as_deref(), e.push_interval.as_secs()), (Some("http://kuma/push"), 30));
+        for bad in ["0", "abc"] {
+            let mut e = env(&full);
+            e.insert("UPTIME_KUMA_PUSH_INTERVAL".into(), bad.into());
+            assert!(read_bot_env(&e).err().unwrap().contains("UPTIME_KUMA_PUSH_INTERVAL"));
+        }
     }
 
     #[test]

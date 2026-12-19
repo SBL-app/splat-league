@@ -83,6 +83,9 @@ services:
       DISCORD_TOKEN: ${DISCORD_TOKEN}
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
       SITE_URL: https://${SITE_DOMAIN}
+      # Heartbeat Uptime Kuma (docs/production/supervision.md) : vide = aucune émission.
+      UPTIME_KUMA_PUSH_URL: ${UPTIME_KUMA_PUSH_URL:-}
+      UPTIME_KUMA_PUSH_INTERVAL: ${UPTIME_KUMA_PUSH_INTERVAL:-}
     # egress : sortie vers Discord, aucun port publié.
     networks:
       - data
@@ -155,6 +158,7 @@ services:
     volumes:
       - uptime_kuma_data:/app/data
     # edge : Caddy et sondes externes ; data : sondes internes (web, postgres).
+    # Pas de socket Docker : l'API expose les variables d'environnement de tous les conteneurs (#40).
     networks:
       - edge
       - data

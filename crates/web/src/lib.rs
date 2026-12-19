@@ -47,6 +47,30 @@ impl AppState {
     }
 }
 
+/// Sonde de supervision (#40). Réponse publique : ni détail d'erreur, ni nom d'hôte, ni latence.
+/// 200 si la base répond (ping et migrations en moins de 2 s au total) et qu'aucune migration embarquée n'est en attente, sinon 503.
+async fn healthz(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
+    // Un seul délai pour les deux requêtes : le client du HEALTHCHECK coupe à 3 s.
+    let (mut database_ok, mut migrations) = (false, None);
+    let checks = async {
+        if splat_db::ping(&state.db).await.is_ok() {
+            database_ok = true;
+            migrations = splat_db::migration_status(&state.db).await.ok();
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), checks).await;
+    let ok = migrations.is_some_and(|m| m.pending == 0);
+    let body = serde_json::json!({
+        "status": if ok { "ok" } else { "degraded" },
+        "version": state.config.version,
+        "commit": state.config.commit,
+        "database": if database_ok { "ok" } else { "down" },
+        "migrations": migrations,
+    });
+    let code = if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (code, axum::Json(body)).into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(public::home))
@@ -107,7 +131,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/discord", get(auth::start))
         .route("/auth/discord/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
-        .route("/healthz", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }))
+        .route("/healthz", get(healthz))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
         .route("/fonts/outfit/{file}", get(font))
         .route("/img/{file}", get(image))
