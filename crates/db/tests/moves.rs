@@ -248,7 +248,7 @@ async fn depart_du_dernier_joueur_lie(db: PgPool) {
     let s = Seed::new(db).await;
     let season = running(&s).await;
     let d1 = s.division(season, 1).await;
-    let (team, p) = s.team_with_players(season, "A", Some(d1), 6).await;
+    let (team, p) = s.team_with_players(season, "A", Some(d1), 7).await;
     let staff = s.user("staff").await;
     let now = at(NOW);
     let key = [7u8; 32];
