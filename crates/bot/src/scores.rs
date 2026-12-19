@@ -111,7 +111,8 @@ fn entry_step(c: &Ctx, match_id: Uuid, done: &str) -> Message {
     let games = c.games(&winners);
     let cancel = Button { custom_id: Action::ScoreCancel(match_id).custom_id(), label: "Annuler", style: ButtonStyle::Secondary };
     let a = winners.iter().filter(|&&s| s == Side::A).count();
-    if a == 4 || winners.len() - a == 4 {
+    // `>=` : un `custom_id` forgé au-delà de la victoire aboutit au récapitulatif, que `submit_score` refusera.
+    if a >= 4 || winners.len() - a >= 4 {
         let submit = Action::ScoreSubmit(match_id, done.into()).custom_id();
         let text = format!("Récapitulatif :\n{}\nSoumettre ce score ?", c.summary(&games));
         return Message {
@@ -189,15 +190,37 @@ pub async fn confirm(db: &Db, user: Uuid, match_id: Uuid, now: Timestamp) -> any
     if let Err(e) = confirm_score(db, match_id, user, now).await {
         return refusal(e);
     }
-    let c = load(db, match_id).await?;
-    Ok(Reply::Update(Message::new(format!("{}\n{VALIDATED}", recorded(db, &c, match_id).await?.0))))
+    Ok(Reply::Update(Message::new(with_summary(db, match_id, VALIDATED).await)))
 }
 
-/// Contester : la modale du motif, tant que le score attend sa validation.
-pub async fn contest_button(db: &Db, match_id: Uuid) -> anyhow::Result<Reply> {
+/// « score, manches, équipe\n<statut> » ; après un changement déjà enregistré, une relecture en échec ne doit pas
+/// faire croire à un échec : journalisée, le statut seul.
+async fn with_summary(db: &Db, match_id: Uuid, status: &str) -> String {
+    let summary = async { anyhow::Ok(recorded(db, &load(db, match_id).await?, match_id).await?.0) };
+    match summary.await {
+        Ok(text) => format!("{text}\n{status}"),
+        Err(e) => {
+            tracing::warn!("score du match {match_id} non relu : {e:#}");
+            status.into()
+        }
+    }
+}
+
+/// Contester : la modale du motif, pour un capitaine adverse tant que le score attend sa validation (contrôle léger :
+/// `contest_score` refait tout).
+pub async fn contest_button(db: &Db, user: Uuid, match_id: Uuid) -> anyhow::Result<Reply> {
     let Some(t) = match_thread(db, match_id).await? else { return refusal(Error::MatchNotFound) };
     if t.status != MatchStatus::AwaitingValidation {
         return refusal(Error::InvalidTransition("le match n'attend pas de validation".into()));
+    }
+    let mut conn = db.acquire().await?;
+    let reporter = match match_result(db, match_id).await?.reported_by {
+        Some(r) => reporter_team(&mut conn, r, t.team_a_id, t.team_b_id).await?,
+        None => None,
+    };
+    let opponent = if reporter == Some(t.team_a_id) { t.team_b_id } else { t.team_a_id };
+    if reporter.is_none() || !splat_db::teams::is_captain(&mut conn, user, opponent).await? {
+        return refusal(Error::NotOpponentCaptain);
     }
     Ok(Reply::Modal(Modal {
         custom_id: Action::ContestModal(match_id).custom_id(),
@@ -218,15 +241,18 @@ pub async fn contest_submit(
     if let Err(e) = contest_score(db, match_id, user, reason, now).await {
         return refusal(e);
     }
-    let c = load(db, match_id).await?;
-    Ok(Reply::Update(Message::new(format!("{}\n{CONTESTED}", recorded(db, &c, match_id).await?.0))))
+    Ok(Reply::Update(Message::new(with_summary(db, match_id, CONTESTED).await)))
 }
 
 /// `match.score_submitted` `{match_id}` : message du score dans le fil, avec « Valider » et « Contester », puis le
-/// premier message perd « Saisir le score ». Rien si le match n'attend plus de validation, n'a pas de fil, ou si ce
-/// score est déjà annoncé (rejeu). Un crash entre l'envoi et l'enregistrement peut doubler le message (au moins une fois).
+/// premier message perd « Saisir le score » (dans tous les cas, idempotent). Rien d'autre si le match n'attend plus de
+/// validation, n'a pas de fil, ou si ce score est déjà annoncé (rejeu). Un crash entre l'envoi et l'enregistrement peut
+/// doubler le message (au moins une fois).
 pub async fn handle_score_submitted<M: ThreadMessenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let (db, match_id) = (&env.db, payload_id(ev, "match_id")?);
+    if let Err(e) = refresh_first_message(db, &env.discord, match_id).await {
+        tracing::warn!("premier message du fil du match {match_id} non modifié : {e:#}");
+    }
     let c = match load(db, match_id).await {
         Ok(c) => c,
         Err(Error::MatchNotFound) => return Ok(()),
@@ -247,14 +273,41 @@ pub async fn handle_score_submitted<M: ThreadMessenger>(env: &Env<M>, ev: &BotEv
         Button { custom_id: Action::ConfirmScore(match_id).custom_id(), label: "Valider", style: ButtonStyle::Success },
         Button { custom_id: Action::ContestScore(match_id).custom_id(), label: "Contester", style: ButtonStyle::Danger },
     ];
-    env.discord.post_message(thread, &Message { buttons, ..Message::new(text) }).await?;
-    set_score_announced(db, match_id, ts(deadline)).await?;
-    if let Err(e) = refresh_first_message(db, &env.discord, match_id).await {
-        tracing::warn!("premier message du fil {thread} non modifié : {e:#}");
-    }
+    let id = env.discord.post_message(thread, &Message { buttons, ..Message::new(text) }).await?;
+    set_score_announced(db, match_id, &id, ts(deadline)).await?;
     Ok(())
 }
 
+/// Résultat définitif (validation, y compris automatique, décision du staff, forfait) : le premier message et le message
+/// du score perdent leurs boutons. Au mieux (journalisé) et idempotent : rejoué avec l'annonce si elle échoue.
+async fn close_thread<M: ThreadMessenger>(env: &Env<M>, match_id: Uuid) -> anyhow::Result<()> {
+    let db = &env.db;
+    refresh_first_message(db, &env.discord, match_id).await?;
+    let Some(t) = match_thread(db, match_id).await? else { return Ok(()) };
+    let (Some(thread), Some(message)) = (&t.thread_id, &t.score_message_id) else { return Ok(()) };
+    let content = match t.status {
+        MatchStatus::Validated => with_summary(db, match_id, VALIDATED).await,
+        MatchStatus::Forfeit => String::new(),
+        _ => return Ok(()),
+    };
+    // Contenu vide (forfait) : seuls les boutons disparaissent.
+    env.discord.edit_message(thread, message, &Message { content, ..Default::default() }).await
+}
+
+/// `match.result_final` : le fil est nettoyé, puis l'annonce de `#résultats` (gestionnaire de #91, inchangé).
+pub async fn handle_result_final<M: ThreadMessenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let match_id = payload_id(ev, "match_id")?;
+    if let Err(e) = close_thread(env, match_id).await {
+        tracing::warn!("fil du match {match_id} non nettoyé : {e:#}");
+    }
+    crate::announcements::handle_result_final(env, ev).await
+}
+
+/// À appeler après `announcements::register` : remplace son gestionnaire de `match.result_final` par
+/// [`handle_result_final`], qui l'appelle (les faux des tests d'annonces n'ont pas de messages modifiables).
 pub fn register<M: ThreadMessenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
-    register_all!(registry, env, "match.score_submitted" => handle_score_submitted);
+    register_all!(registry, env,
+        "match.score_submitted" => handle_score_submitted,
+        "match.result_final" => handle_result_final,
+    );
 }

@@ -7,7 +7,7 @@ use splat_bot::interactions::{Action, Input, Reply, handle};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
 use splat_bot::scores::{CANCELLED, CONTESTED, REASON_FIELD, SUBMITTED, VALIDATED};
 use splat_core::Side;
-use splat_db::scores::submit_score;
+use splat_db::scores::{auto_validate_scores, submit_score};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -301,6 +301,14 @@ async fn annulation_et_soumission_refusee(db: PgPool) {
         ephemeral(w.click("11", Action::ScoreSubmit(w.m, "AAA".into())).await),
         "Score invalide : aucune équipe n'a 4 manches."
     );
+    // `custom_id` forgés : manche après la victoire (récapitulatif, puis refus), utilisateur hors des équipes.
+    let recap = update(w.click("11", Action::ScoreGame(w.m, "AAAAB".into())).await);
+    assert!(recap.content.starts_with("Récapitulatif :"), "{}", recap.content);
+    assert_eq!(
+        ephemeral(w.click("11", Action::ScoreSubmit(w.m, "AAAAB".into())).await),
+        "Score invalide : manche jouée après la victoire."
+    );
+    assert_eq!(ephemeral(w.click("99", Action::ScoreSubmit(w.m, "AAAA".into())).await), "Pas capitaine de l'équipe.");
     assert_eq!(w.status().await, "scheduled");
     assert_eq!(w.process_events().await, 0);
 }
@@ -323,6 +331,10 @@ async fn score_du_site_puis_contestation_avec_motif(db: PgPool) {
     assert!(posts[0].content.contains("**Les Pieuvres** 0 – 4 **Les Calamars**"));
     assert_eq!(posts[0].buttons, [Action::ConfirmScore(w.m).custom_id(), Action::ContestScore(w.m).custom_id()]);
 
+    // Modale réservée au capitaine adverse.
+    for who in ["11", "12", "99"] {
+        assert_eq!(ephemeral(w.click(who, Action::ContestScore(w.m)).await), "Pas capitaine de l'équipe adverse.");
+    }
     let Reply::Modal(modal) = w.click("21", Action::ContestScore(w.m)).await else { panic!("modale attendue") };
     assert_eq!(modal.custom_id, Action::ContestModal(w.m).custom_id());
     assert_eq!(ephemeral(w.contest("21", "  ").await), "La raison est obligatoire.");
@@ -337,4 +349,23 @@ async fn score_du_site_puis_contestation_avec_motif(db: PgPool) {
         ephemeral(w.click("21", Action::ContestScore(w.m)).await),
         "Transition de statut interdite : le match n'attend pas de validation."
     );
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn resultat_definitif_retire_les_boutons_du_fil(db: PgPool) {
+    let w = world(db).await;
+    let cap_a = w.user_id("11").await;
+    let games: Vec<_> = (1..=4).map(|n| (n, Side::A)).collect();
+    submit_score(&w.db, w.m, cap_a, &games, NOW.parse().unwrap()).await.unwrap();
+    assert_eq!(w.process_events().await, 1);
+    assert_eq!(w.gw.posts().len(), 1);
+    w.gw.edits();
+    // Validation automatique (aucun clic) : `match.result_final` nettoie le fil, quoi qu'il advienne de l'annonce.
+    assert_eq!(auto_validate_scores(&w.db, "2027-01-03T10:00:00Z".parse().unwrap()).await.unwrap(), [w.m]);
+    w.process_events().await;
+    let edits = w.gw.edits();
+    let score = edits.iter().find(|e| e.id == "1000").expect("message du score modifié");
+    assert!(score.buttons.is_empty() && score.content.ends_with(VALIDATED), "{}", score.content);
+    assert!(score.content.starts_with("**Les Pieuvres** 4 – 0 **Les Calamars**"));
+    assert!(edits.iter().any(|e| e.id == FIRST && e.buttons.is_empty()));
 }

@@ -141,7 +141,7 @@ pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyho
         Action::ScoreSubmit(m, games) => scores::submit(db, user, m, &games, input.now).await,
         Action::ScoreCancel(_) => Ok(Reply::Update(Message::new(scores::CANCELLED))),
         Action::ConfirmScore(m) => scores::confirm(db, user, m, input.now).await,
-        Action::ContestScore(m) => scores::contest_button(db, m).await,
+        Action::ContestScore(m) => scores::contest_button(db, user, m).await,
         Action::ContestModal(m) => scores::contest_submit(db, user, m, &input.fields, input.now).await,
     }
 }

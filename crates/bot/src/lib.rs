@@ -24,6 +24,7 @@ pub fn event_registry(db: &Db, http: std::sync::Arc<serenity::Http>, site_url: &
     let env = announcements::Env { db: db.clone(), discord: messages::SerenityMessenger(http), site_url: site_url.to_string() };
     let env = std::sync::Arc::new(env);
     announcements::register(&mut handlers, env.clone());
+    // Après `announcements` : prend le relais de `match.result_final` (nettoyage du fil, puis l'annonce).
     scores::register(&mut handlers, env.clone());
     slots::register(&mut handlers, env);
     handlers

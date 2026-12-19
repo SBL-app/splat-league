@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id as match_id, m.team_a_id, m.team_b_id, m.status as \"status: _\", m.discord_thread_id as thread_id,\n                  m.discord_first_message_id as first_message_id, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_schedule_message_id as schedule_message_id,\n                  m.schedule_announced_for as \"schedule_announced_for: Ts\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\", o.timezone,\n                  m.week_id, w.map_mode as \"map_mode: _\", m.score_announced_for as \"score_announced_for: Ts\"\n           from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id\n           where m.id = $1",
+  "query": "select m.id as match_id, m.team_a_id, m.team_b_id, m.status as \"status: _\", m.discord_thread_id as thread_id,\n                  m.discord_first_message_id as first_message_id, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_schedule_message_id as schedule_message_id,\n                  m.schedule_announced_for as \"schedule_announced_for: Ts\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\", o.timezone,\n                  m.week_id, w.map_mode as \"map_mode: _\", m.score_announced_for as \"score_announced_for: Ts\",\n                  m.discord_score_message_id as score_message_id\n           from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id\n           where m.id = $1",
   "describe": {
     "columns": [
       {
@@ -194,6 +194,17 @@
             "name": "score_announced_for"
           }
         }
+      },
+      {
+        "ordinal": 15,
+        "name": "score_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_score_message_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -216,8 +227,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "965974b08d79f03ff50810df19bd5e4ad741bd662b9a972e4db075736c0258c3"
+  "hash": "f85b60884d253664c88641014f930c99c9c2407bd6030b0b9c1dcfd92213a042"
 }

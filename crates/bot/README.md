@@ -174,14 +174,20 @@ le `custom_id` (`v1:score:game:<match>:ABA`, aucune mémoire du processus). À 4
 | `match.score_submitted` `{match_id}` | `mark_awaiting_validation` (saisie du bot ou du site, fin du pick/ban) | « Score proposé » dans le fil : score, manches, équipe qui a saisi, échéance de validation automatique, boutons **Valider** et **Contester** ; le premier message perd « Saisir le score » |
 
 Le message est toujours posté par le gestionnaire, quelle que soit l'origine (une panne Discord au clic ne le perd pas) ;
-rejeu : rien si `matches.score_announced_for` (migration `0014`) vaut déjà l'échéance de validation. **Valider**
+rejeu : rien si `matches.score_announced_for` (migration `0014`, avec `discord_score_message_id`) vaut déjà l'échéance de
+validation. Le premier message est rafraîchi à chaque fois, même sans nouveau message. **Valider**
 (`confirm_score`) remplace le message par le score suivi de « Score validé. », sans boutons ; **Contester** ouvre une modale
-(motif) → `contest_score`, puis « Score contesté, le staff a été prévenu. » (la notification staff vient de
+(motif, capitaine adverse seulement) → `contest_score`, puis « Score contesté, le staff a été prévenu. » (la notification staff vient de
 `dispute.opened`, #91). L'équipe qui a saisi reçoit « Pas capitaine de l'équipe adverse. ».
 
+`match.result_final` (validation automatique ou sur le site, décision du staff, forfait) nettoie aussi le fil : le premier
+message perd ses boutons et le message du score devient « score + Score validé. » (forfait : boutons retirés seulement), au
+mieux, avant l'annonce de `#résultats`. `scores::register` remplace pour cela le gestionnaire de `announcements::register`
+(appelé avant lui dans `event_registry`), qu'il appelle ensuite.
+
 Limites connues : les boutons d'équipe s'appellent « Équipe A » et « Équipe B » (les noms sont dans le texte : `Button.label`
-est un `&'static str`) ; un score validé ou contesté sur le site garde ses boutons dans le fil (le clic répond « Transition de statut interdite : le match
-n'attend pas de validation ») ; un crash entre l'envoi et l'enregistrement peut doubler le message. Aucune permission
+est un `&'static str`) ; un score contesté sur le site garde ses boutons dans le fil jusqu'à la décision du staff (le clic répond
+« Transition de statut interdite : le match n'attend pas de validation ») ; un crash entre l'envoi et l'enregistrement peut doubler le message. Aucune permission
 supplémentaire.
 
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
