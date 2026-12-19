@@ -43,11 +43,13 @@ gestionnaire relit l'état en base : le payload ne porte que des identifiants.
 | `match.result_final` `{match_id, corrected}` | confirmation, validation automatique (`auto_validate_scores`), décision ou correction staff, litige rejeté, forfait d'échéance | Message dans `#résultats` de la division (« Résultat corrigé : » si `corrected`) |
 | `move.pending_staff` `{move_id}` | réponse positive du joueur, départ demandé | Salon staff |
 | `postponement.pending_staff` `{postponement_id}` | accord de l'équipe adverse | Salon staff |
-| `dispute.opened` `{match_id, dispute_id}` | contestation | Salon staff, avec le motif |
+| `dispute.opened` `{match_id, dispute_id}` | contestation, litige de l'import SplatNet (joueur non inscrit, imports divergents) | Salon staff, avec le motif |
 | `match.staff_decision` `{match_id, reason}` | échéance de semaine | Salon staff, avec la raison |
 | `move.approved` `{move_id}` | transfert validé | Fil du match le plus récent de l'équipe quittée, sinon message privé à ses capitaines |
 | `season.tie_detected` `{season_id, division_id, team_ids}` | rapport de clôture (`season_closing_report`), une fois par groupe à égalité | Salon staff, lien vers `/admin/saisons/{season_id}/cloture` (aucune permission supplémentaire) |
 
+| `match.import_divergent` `{match_id, manual: {a, b}}` | import SplatNet qui valide un score différent du score saisi à la main | Salon staff (lien vers le match), puis capitaines des deux équipes dans le fil du match, sinon en message privé |
+| `team.no_nintendo_link` `{season_team_id}` | `nintendo::enqueue_teams_without_link` (déliage, départ d'un joueur lié), si l'organisation impose l'import | Salon staff, puis capitaines en message privé ; rien si un joueur s'est lié depuis |
 Salon staff : `notify_staff(env, organization_id, division_id, texte)` mentionne les référents de la division
 (`division_staff`), à défaut le rôle `organizations.staff_role_id`, et ajoute le lien `/admin/a-traiter?division=…` (`notify_staff_at` : autre lien).
 Sans `staff_channel_id` (ou sans `#résultats` pour une annonce), l'événement échoue avec un message explicite

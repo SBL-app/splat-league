@@ -215,6 +215,11 @@ async fn games(db: &PgPool, id: Uuid) -> Vec<(i32, String, String)> {
         .unwrap()
 }
 
+/// Événements du bot enfilés : `(kind, payload)`, dans l'ordre.
+async fn events(db: &PgPool) -> Vec<(String, serde_json::Value)> {
+    sqlx::query_as("select kind, payload from bot_events order by created_at, id").fetch_all(db).await.unwrap()
+}
+
 async fn cycle(db: &PgPool, client: &impl SplatNetClient, at: i64) -> Vec<(Uuid, CycleOutcome)> {
     run_import_cycle(db, client, &KEY, min(at)).await.unwrap()
 }
@@ -247,6 +252,7 @@ async fn import_partiel_puis_complet(db: PgPool) {
     ]);
     assert_eq!(cycle(&db, &fake, 65).await, vec![(s.match_id, Import(Decided(Validate)))]);
     assert_eq!(status(&db, s.match_id).await, "validated");
+    assert!(events(&db).await.is_empty());
 
     let g: Vec<_> = games(&db, s.match_id).await;
     let expected = [(1, "s1", "A"), (2, "s2", "B"), (3, "s3", "A"), (4, "s4", "A"), (5, "s5", "A")];
@@ -294,6 +300,66 @@ async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
     assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(ValidateDivergent)))]);
     assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "A"));
+    let expected = serde_json::json!({ "match_id": s.match_id, "manual": { "a": 0, "b": 4 } });
+    assert_eq!(events(&db).await, [("match.import_divergent".to_string(), expected)]);
+    // Même décision rejouée (match déjà validé) : rien de plus.
+    let ids: Vec<String> = (0..4).map(|i| format!("bt-{}", i * 10)).collect();
+    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(events(&db).await.len(), 1);
+}
+
+/// Événements refusés au commit : la transaction de l'import échoue (constraint trigger différé).
+async fn fail_on_bot_event_commit(db: &PgPool) {
+    for sql in [
+        "create function boom() returns trigger language plpgsql as $$ begin raise exception 'boom'; end $$",
+        "create constraint trigger boom after insert on bot_events deferrable initially deferred for each row execute function boom()",
+    ] {
+        sqlx::query(sql).execute(db).await.unwrap();
+    }
+}
+
+/// Litige de l'import en échec au commit : ni litige, ni statut, ni événement.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn rollback_litige_aucun_evenement(db: PgPool) {
+    let s = seed(&db).await;
+    fail_on_bot_event_commit(&db).await;
+    let mut with_ringer = seen(&["a1", "a2", "a3"]);
+    with_ringer.push(ImportedPlayer { npln_id: "n-zz".into(), name: "Ringer#9".into() });
+    let fake = Fake::new(vec![
+        battle(0, "s1", Side::A),
+        battle_with(10, "s2", Side::A, with_ringer),
+        battle(20, "s3", Side::A),
+        battle(30, "s4", Side::A),
+    ]);
+    assert!(matches!(cycle(&db, &fake, 45).await[0].1, CycleOutcome::Error(_)));
+    assert_eq!(status(&db, s.match_id).await, "scheduled");
+    let n: i64 = sqlx::query_scalar("select count(*) from disputes").fetch_one(&db).await.unwrap();
+    assert_eq!(n, 0);
+    assert!(events(&db).await.is_empty());
+}
+
+/// Échec à la validation de la transaction (après l'enfilage) : ni décision, ni événement.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn rollback_aucun_evenement(db: PgPool) {
+    let s = seed(&db).await;
+    sqlx::query("update matches set status = 'awaiting_validation' where id = $1").bind(s.match_id).execute(&db).await.unwrap();
+    for n in 1..=4 {
+        sqlx::query(
+            "insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', $4, 'B')",
+        )
+        .bind(s.org)
+        .bind(s.match_id)
+        .bind(n)
+        .bind(format!("s{n}"))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    fail_on_bot_event_commit(&db).await;
+    let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
+    assert!(matches!(cycle(&db, &fake, 45).await[0].1, CycleOutcome::Error(_)));
+    assert_eq!(status(&db, s.match_id).await, "awaiting_validation");
+    assert!(events(&db).await.is_empty());
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -316,6 +382,15 @@ async fn joueur_non_inscrit_litige_staff(db: PgPool) {
             .await
             .unwrap();
     assert_eq!((opened_by, st.as_str()), (None, "open"));
+    let dispute: Uuid = sqlx::query_scalar("select id from disputes").fetch_one(&db).await.unwrap();
+    let expected = serde_json::json!({ "match_id": s.match_id, "dispute_id": dispute });
+    assert_eq!(events(&db).await, [("dispute.opened".to_string(), expected)]);
+    // Le staff resélectionne les mêmes parties : déjà en litige, ni second litige ni second événement.
+    let ids: Vec<String> = [0, 10, 20, 30].map(|m| format!("bt-{m}")).into();
+    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(DisputeUnregistered));
+    assert_eq!(events(&db).await.len(), 1);
+    let n: i64 = sqlx::query_scalar("select count(*) from disputes").fetch_one(&db).await.unwrap();
+    assert_eq!(n, 1);
     assert_eq!(
         details,
         serde_json::json!({ "unregistered": [{ "gameNumber": 2, "side": "A", "player": { "nplnId": "n-zz", "name": "Ringer#9" } }] })
@@ -380,4 +455,6 @@ async fn imports_divergents_litige_staff(db: PgPool) {
     let reason: String =
         sqlx::query_scalar("select reason from disputes where match_id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
     assert_eq!(reason, "Imports divergents");
+    let kinds: Vec<String> = events(&db).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["dispute.opened"]);
 }

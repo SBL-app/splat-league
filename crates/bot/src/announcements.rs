@@ -198,6 +198,70 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
     notify_staff_at(env, ev.organization_id, Some(division), &text, &path).await
 }
 
+/// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé. Jamais fatal
+/// (échecs journalisés) : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
+async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) {
+    let captains: Vec<String> = captains.iter().filter(|c| user_mention(c).is_some()).cloned().collect();
+    if let Some(thread) = thread {
+        let mentions: Vec<String> = captains.iter().filter_map(|c| user_mention(c)).collect();
+        let msg = Message { users: captains.clone(), ..Message::new(format!("{} {text}", mentions.join(" ")).trim_start()) };
+        match env.discord.post_to_channel(thread, &msg).await {
+            Ok(()) => return,
+            Err(e) => tracing::warn!("fil {thread} inaccessible, repli en message privé : {e:#}"),
+        }
+    }
+    for captain in &captains {
+        if let Err(e) = env.discord.send_dm(captain, &Message::new(text)).await {
+            tracing::warn!("message privé au capitaine {captain} impossible : {e:#}");
+        }
+    }
+}
+
+/// `match.import_divergent` `{match_id, manual: {a, b}}` : l'import SplatNet a validé un score différent de celui saisi
+/// à la main. Le staff, puis les capitaines des deux équipes dans le fil privé du match (à défaut en message privé).
+pub async fn handle_import_divergent<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let match_id = payload_id(ev, "match_id")?;
+    let Some(n) = notices::match_notice(&env.db, match_id).await? else { return Ok(()) };
+    let Some(t) = splat_db::week_start::match_thread(&env.db, match_id).await? else { return Ok(()) };
+    let manual = |k: &str| ev.payload.pointer(&format!("/manual/{k}")).and_then(|v| v.as_i64());
+    let imported = n.score.map(|s| format!(" {} – {}", s.a, s.b)).unwrap_or_default();
+    let typed = match (manual("a"), manual("b")) {
+        (Some(a), Some(b)) => format!(" ({a} – {b})"),
+        _ => String::new(),
+    };
+    let text = format!(
+        "Score importé de SplatNet différent du score saisi{typed} : l'import fait foi. Résultat retenu : **{}**{imported} **{}** ({}).",
+        neutralize(&n.team_a),
+        neutralize(&n.team_b),
+        week_label(n.week_index, n.week_kind)
+    );
+    let mut captains = notices::team_target(&env.db, t.team_a_id).await?.captains;
+    captains.extend(notices::team_target(&env.db, t.team_b_id).await?.captains);
+    notify_staff_at(env, n.organization_id, Some(n.division_id), &text, &format!("/matchs/{match_id}")).await?;
+    notify_captains(env, t.thread_id.as_deref(), &captains, &text).await;
+    Ok(())
+}
+
+/// `team.no_nintendo_link` `{season_team_id}` : plus aucun joueur de l'équipe n'est lié à Nintendo. Le staff, puis les
+/// capitaines en message privé. Rien si un joueur s'est lié depuis.
+pub async fn handle_team_no_link<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let team = payload_id(ev, "season_team_id")?;
+    let Some(n) = notices::team_notice(&env.db, team).await? else { return Ok(()) };
+    if splat_db::nintendo::teams_without_link(&env.db, &[team]).await?.is_empty() {
+        return Ok(());
+    }
+    let name = neutralize(&n.name);
+    let captains = notices::team_target(&env.db, team).await?.captains;
+    let staff = format!("Plus aucun joueur de **{name}** n'est lié à Nintendo : import automatique impossible pour ses matchs.");
+    notify_staff(env, n.organization_id, n.division_id, &staff).await?;
+    let text = format!(
+        "Plus aucun joueur de **{name}** n'a lié son compte Nintendo : l'import automatique des résultats ne fonctionnera \
+         plus pour vos matchs. Un joueur peut lier son compte depuis le site."
+    );
+    notify_captains(env, None, &captains, &text).await;
+    Ok(())
+}
+
 macro_rules! register_all {
     ($registry:expr, $env:expr, $( $kind:literal => $handler:path ),+ $(,)?) => {$(
         let env = $env.clone();
@@ -212,7 +276,7 @@ macro_rules! register_all {
 }
 pub(crate) use register_all;
 
-/// Enregistre les sept gestionnaires dans le registre de la file d'événements.
+/// Enregistre les neuf gestionnaires dans le registre de la file d'événements.
 pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
     register_all!(registry, env,
         "match.result_final" => handle_result_final,
@@ -222,5 +286,7 @@ pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>
         "match.staff_decision" => handle_staff_decision,
         "move.approved" => handle_move_approved,
         "season.tie_detected" => handle_tie_detected,
+        "match.import_divergent" => handle_import_divergent,
+        "team.no_nintendo_link" => handle_team_no_link,
     );
 }
