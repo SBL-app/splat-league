@@ -10,7 +10,7 @@
 //! `etl report --decisions <fichier> --correspondance <out>/correspondance.csv --out <dossier>` : classements finaux
 //! ancienne production / recalcul / nouvelle base (#53), lus dans les deux bases. Écrit `classements.md` et
 //! `classements.json` ; sortie standard : uniquement des comptes et les chemins écrits. Codes de sortie : 0 tous les
-//! écarts expliqués, 1 au moins un `NON_EXPLIQUE`, 2 erreur.
+//! écarts expliqués, 1 au moins un `NON_EXPLIQUE` ou un classement N incalculable, 2 erreur.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -125,7 +125,7 @@ async fn run_report(out: PathBuf, decisions_path: &PathBuf, correspondance: &Pat
     let files = vec![("classements.md", report::markdown(&rep)), ("classements.json", serde_json::to_string_pretty(&rep)?)];
     println!("{}", serde_json::to_string_pretty(&summary)?);
     output::write_files(&out, files)?.iter().for_each(|f| println!("écrit : {}", f.display()));
-    Ok(u8::from(summary.non_explique > 0))
+    Ok(u8::from(rep.blocking()))
 }
 
 async fn run_import(out: PathBuf, decisions_path: &PathBuf, params: &Params) -> Result<u8> {

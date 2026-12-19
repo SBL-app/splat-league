@@ -37,7 +37,7 @@ fn base() -> LegacySnapshot {
 fn with_stats(mut s: LegacySnapshot) -> LegacySnapshot {
     let mut rows: std::collections::BTreeMap<(i64, i64), TeamStat> = Default::default();
     for g in &s.games {
-        let (a, b) = (g.score1.unwrap(), g.score2.unwrap());
+        let (Some(a), Some(b)) = (g.score1, g.score2) else { continue };
         let first_wins = g.winner.map_or(a > b, |w| w == 1);
         for (t, won, lost, win) in [(g.team1_id, a, b, first_wins), (g.team2_id, b, a, !first_wins)] {
             let division = g.division_id.unwrap();
@@ -162,8 +162,7 @@ async fn decision_historical(pool: PgPool) {
 
 /// « Seiche » (saison 1, division 2) absorbe « Seiche Team » (saison 2), dont une ligne `team_stat` périmée est
 /// restée dans la division 2.
-#[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn fusion_de_quasi_doublons(pool: PgPool) {
+fn near_merge() -> LegacySnapshot {
     let mut s = base();
     s.teams.extend([team(5, "Seiche"), team(6, "Hippocampe"), team(7, "Seiche Team"), team(8, "Baleine")]);
     s.games.push(Game { division_id: Some(2), ..game(8, 5, 8, Some((4, 0))) });
@@ -178,7 +177,16 @@ async fn fusion_de_quasi_doublons(pool: PgPool) {
         loose_rounds: 4,
         ..Default::default()
     });
-    let r = run(&pool, &s, &[("team-near:5-7", json!({ "action": "merge", "keep_name_of": 5 }))]).await;
+    s
+}
+
+fn merge() -> [(&'static str, Value); 1] {
+    [("team-near:5-7", json!({ "action": "merge", "keep_name_of": 5 }))]
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn fusion_de_quasi_doublons(pool: PgPool) {
+    let r = run(&pool, &near_merge(), &merge()).await;
     assert_eq!(
         gaps(&r),
         [(2, 7, "P→R", "team_stat_manual", "team_stat:99"), (2, 7, "R→N", "near_duplicate_merge", "team-near:5-7")]
@@ -240,6 +248,67 @@ async fn set_division_et_classement_incalculable(pool: PgPool) {
         );
     }
     assert!(r.divisions[1].n_erreur.is_none() && r.divisions[1].ecarts.is_empty());
-    assert_eq!(r.summary().non_explique, 0);
+    // Expliqué, mais bloquant : la page de classement du site échouera sur cette division.
+    let summary = r.summary();
+    assert_eq!((summary.non_explique, summary.divisions_n_impossible), (0, 1));
+    assert!(r.blocking());
     assert!(splat_legacy_import::report::markdown(&r).contains("Classement N impossible"));
+}
+
+/// La fusion n'explique pas un écart de valeurs : match de l'équipe fusionnée modifié dans la nouvelle base.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn fusion_et_match_modifie(pool: PgPool) {
+    let s = near_merge();
+    let d = decisions(&s, &merge());
+    let i = imported(&pool, &s, &d).await;
+    let div3 = i.mapping.iter().find(|m| m.0 == "division" && m.1 == 3).unwrap().2;
+    sqlx::query("update matches set historical_score_b = 2 where division_id = $1").bind(div3).execute(&pool).await.unwrap();
+    let r = report(&pool, &s, &d, &i.mapping).await.unwrap();
+    let in_div3: Vec<_> = gaps(&r).into_iter().filter(|g| g.0 == 3).collect();
+    assert_eq!(in_div3, [(3, 6, "R→N", "NON_EXPLIQUE", ""), (3, 7, "R→N", "NON_EXPLIQUE", "")]);
+    assert!(r.blocking());
+}
+
+/// Une équipe de N absente de `correspondance.csv` ne disparaît pas : ligne à part, `NON_EXPLIQUE`.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipe_hors_correspondance(pool: PgPool) {
+    let s = with_stats(base());
+    let d = decisions(&s, &[]);
+    let mut mapping = imported(&pool, &s, &d).await.mapping;
+    mapping.retain(|m| !(m.0 == "team" && m.1 == 4));
+    let r = report(&pool, &s, &d, &mapping).await.unwrap();
+    assert_eq!(gaps(&r), [(1, 0, "R→N", "NON_EXPLIQUE", ""), (1, 4, "R→N", "NON_EXPLIQUE", "")]);
+    let orphan = r.divisions[0].equipes.iter().find(|t| t.ancien_id == 0).unwrap();
+    assert!(orphan.equipe.contains("Requin") && orphan.r.is_none() && orphan.n.is_some());
+}
+
+/// `set_division` n'explique que le sens décidé : l'équipe 9 (matchs non joués dans les divisions 1 et 2) est
+/// rattachée à la 2. Absente de N(1) : expliqué. Absente de N(2) par une erreur simulée : pas par `set_division`.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn set_division_dans_le_bon_sens(pool: PgPool) {
+    let mut s = base();
+    s.statuses.push(GameStatus { id: 2, name: Some("à jouer".into()) });
+    s.teams.extend([team(5, "Seiche"), team(9, "Dauphin")]);
+    s.games.push(Game { week: Some(4), status_id: Some(2), ..game(10, 9, 1, None) });
+    s.games.push(Game { division_id: Some(2), status_id: Some(2), ..game(11, 9, 5, None) });
+    let s = with_stats(s);
+    let actions = [
+        ("season-team:9:1", json!({ "action": "set_division", "division": 2 })),
+        ("match:10", json!({ "action": "unplayed" })),
+        ("match:11", json!({ "action": "unplayed" })),
+    ];
+    let d = decisions(&s, &actions);
+    let i = imported(&pool, &s, &d).await;
+    let team9 = i.mapping.iter().find(|m| m.0 == "team" && m.1 == 9).unwrap().2;
+    sqlx::query("update season_teams set division_id = null where team_id = $1").bind(team9).execute(&pool).await.unwrap();
+    let r = report(&pool, &s, &d, &i.mapping).await.unwrap();
+    let of_9: Vec<_> = gaps(&r).into_iter().filter(|g| g.1 == 9 && g.2 == "R→N").collect();
+    assert_eq!(
+        of_9,
+        [
+            (1, 9, "R→N", "owner_decision", "match:10"),
+            (1, 9, "R→N", "set_division", "season-team:9:1"),
+            (2, 9, "R→N", "owner_decision", "match:11"),
+        ]
+    );
 }

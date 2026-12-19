@@ -700,10 +700,12 @@ async fn cli_import_sans_rien_divulguer(pool: PgPool) {
         rapport.to_str().unwrap(),
     ];
     let o3 = etl_cmd("report", &report_args, &legacy_url, &target);
-    // Tous les écarts du jeu synthétique sont expliqués, y compris la division 4 au classement N incalculable.
-    assert_eq!(o3.status.code(), Some(0), "{}", String::from_utf8_lossy(&o3.stderr));
+    // Tous les écarts du jeu synthétique sont expliqués, mais le classement N de la division 4 est incalculable
+    // (`set_division`, `UnknownTeam`) : code 1.
+    assert_eq!(o3.status.code(), Some(1), "{}", String::from_utf8_lossy(&o3.stderr));
     let summary: Value = serde_json::from_str(String::from_utf8_lossy(&o3.stdout).split("\nécrit").next().unwrap()).unwrap();
-    assert_eq!((summary["divisions"].as_i64(), summary["non_explique"].as_i64()), (Some(5), Some(0)));
+    let counts = ["divisions", "non_explique", "divisions_n_impossible"].map(|k| summary[k].as_i64());
+    assert_eq!(counts, [Some(5), Some(0), Some(1)]);
     assert!(std::fs::read_to_string(rapport.join("classements.md")).unwrap().contains("Classement N impossible"));
     for f in ["classements.md", "classements.json"] {
         assert_eq!(std::fs::metadata(rapport.join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");

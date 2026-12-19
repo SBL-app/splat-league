@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 use serde_json::Value;
-use splat_core::standings::{MatchKind, PlayedMatch, StandingRow, compute_standings};
+use splat_core::standings::{MatchKind, PlayedMatch, StandingRow, UnknownTeam, compute_standings};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -75,7 +75,7 @@ pub struct Gap {
 #[derive(Debug, Serialize)]
 pub struct TeamRow {
     pub equipe: String,
-    /// Ancien `team.id` canonique après la seule fusion par la casse.
+    /// Ancien `team.id` canonique après la seule fusion par la casse ; 0 : équipe de N absente de la correspondance.
     pub ancien_id: i64,
     pub p: Option<Line>,
     pub r: Option<Line>,
@@ -107,6 +107,8 @@ pub struct Summary {
     pub ecarts: usize,
     pub ecarts_par_cause: BTreeMap<&'static str, usize>,
     pub non_explique: usize,
+    /// Divisions dont le classement N échoue : la page du site échouera de même. Bloquant comme `NON_EXPLIQUE`.
+    pub divisions_n_impossible: usize,
 }
 
 impl Report {
@@ -117,7 +119,19 @@ impl Report {
             *by_cause.entry(c.cause).or_default() += 1;
         }
         let non_explique = by_cause.get(NON_EXPLIQUE).copied().unwrap_or(0);
-        Summary { divisions: self.divisions.len(), ecarts: gaps.len(), ecarts_par_cause: by_cause, non_explique }
+        Summary {
+            divisions: self.divisions.len(),
+            ecarts: gaps.len(),
+            ecarts_par_cause: by_cause,
+            non_explique,
+            divisions_n_impossible: self.divisions.iter().filter(|d| d.n_erreur.is_some()).count(),
+        }
+    }
+
+    /// Code de sortie de `etl report` : 1 si un écart est `NON_EXPLIQUE` ou si un classement N est incalculable.
+    pub fn blocking(&self) -> bool {
+        let s = self.summary();
+        s.non_explique > 0 || s.divisions_n_impossible > 0
     }
 }
 
@@ -143,6 +157,7 @@ pub async fn report(target: &PgPool, s: &LegacySnapshot, d: &Decisions, mapping:
     let cc = |id: i64| case.team_of.get(&id).copied().unwrap_or(id);
     let fc = |id: i64| finale.team_of.get(&id).copied().unwrap_or(id);
     let action = |key: &str| d.decisions.get(key).and_then(|x| x.action.as_deref());
+    let decided_season_division = |key: &str| d.decisions.get(key).and_then(|x| x.fields.get("division")).and_then(Value::as_i64);
     let decided_division =
         |game: i64| d.decisions.get(&format!("match:{game}")).and_then(|x| x.fields.get("division")).and_then(Value::as_i64);
 
@@ -207,25 +222,33 @@ pub async fn report(target: &PgPool, s: &LegacySnapshot, d: &Decisions, mapping:
         // N : exactement le chemin du site.
         let (mut n, mut n_erreur) = (HashMap::new(), None);
         match splat_db::standings::division_standings(target, new_div).await {
-            Ok(Some(st)) => n.extend(st.rows.iter().map(|x| (x.team_id, Line::of(&x.row)))),
+            Ok(Some(st)) => n.extend(st.rows.iter().map(|x| (x.team_id, (Line::of(&x.row), x.team_name.clone())))),
             Ok(None) => anyhow::bail!("division importée absente de la nouvelle base"),
             Err(splat_db::Error::Import(e)) => n_erreur = Some(e),
             Err(e) => return Err(e.into()),
         }
         let mut keys: BTreeSet<i64> = p.keys().chain(r.keys()).copied().collect();
         let reached: BTreeSet<Uuid> = keys.iter().filter_map(|k| team_uuid.get(k).copied()).collect();
-        keys.extend(n.keys().filter(|u| !reached.contains(*u)).filter_map(|u| uuid_team.get(u)).map(|t| cc(*t)));
+        let unreached: Vec<&Uuid> = n.keys().filter(|u| !reached.contains(*u)).collect();
+        keys.extend(unreached.iter().filter_map(|u| uuid_team.get(*u)).map(|t| cc(*t)));
+        // Équipe de N absente de `correspondance.csv` : ligne à part, écart R→N jamais expliqué.
+        let mut orphans: Vec<(String, Line)> = unreached
+            .iter()
+            .filter(|u| !uuid_team.contains_key(**u))
+            .map(|u| (format!("{} (hors correspondance)", n[*u].1), n[*u].0))
+            .collect();
+        orphans.sort_by_key(|o| o.1.rang);
 
         // Équipes qui jouent ici mais qu'une décision `set_division` rattache ailleurs : `UnknownTeam` côté N.
+        // Toute autre erreur de N (score invalide…) reste sans cause.
+        let unknown_team = n_erreur.as_deref() == Some(UnknownTeam.to_string().as_str());
         let elsewhere: BTreeSet<String> = finale
             .games
             .iter()
             .filter(|g| g.division_id == Some(div))
             .flat_map(|g| [g.team1, g.team2])
             .map(|t| format!("season-team:{t}:{season}"))
-            .filter(|k| {
-                action(k) == Some("set_division") && d.decisions[k].fields.get("division").and_then(Value::as_i64) != Some(div)
-            })
+            .filter(|k| unknown_team && action(k) == Some("set_division") && decided_season_division(k) != Some(div))
             .collect();
         // Anciens matchs de la division (d'origine ou décidée) qui touchent l'équipe `k`.
         let touching = |k: i64| {
@@ -239,7 +262,7 @@ pub async fn report(target: &PgPool, s: &LegacySnapshot, d: &Decisions, mapping:
         for k in keys {
             let name = case.team_names.get(&k).cloned().unwrap_or_else(|| "?".into());
             let (pl, rl) = (p.get(&k).map(|x| x.0), r.get(&k).copied());
-            let nl = team_uuid.get(&k).and_then(|u| n.get(u)).copied();
+            let nl = team_uuid.get(&k).and_then(|u| n.get(u)).map(|x| x.0);
 
             let champs = changed(pl, rl);
             if !champs.is_empty() {
@@ -283,7 +306,10 @@ pub async fn report(target: &PgPool, s: &LegacySnapshot, d: &Decisions, mapping:
                     for (key, x) in &d.decisions {
                         let pair = key.strip_prefix("team-near:").and_then(|p| p.split_once('-'));
                         let ids = pair.and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)));
-                        if x.action.as_deref() == Some("merge") && ids.is_some_and(|(a, b)| cc(a) == k || cc(b) == k) {
+                        // Une fusion ne fait qu'ajouter ou retirer l'équipe de la division, jamais changer ses valeurs.
+                        let presence = rl.is_none() || nl.is_none();
+                        if presence && x.action.as_deref() == Some("merge") && ids.is_some_and(|(a, b)| cc(a) == k || cc(b) == k)
+                        {
                             causes.push(cause("near_duplicate_merge", key.clone()));
                         }
                         let excluded = key.strip_prefix("team:").and_then(|t| t.parse::<i64>().ok()).map(cc);
@@ -293,15 +319,20 @@ pub async fn report(target: &PgPool, s: &LegacySnapshot, d: &Decisions, mapping:
                             causes.push(cause("excluded_team", key.clone()));
                         }
                     }
-                    // Le rattachement décidé ne fait qu'ajouter ou retirer l'équipe de la division.
+                    // Le rattachement décidé ne fait qu'ajouter l'équipe à la division décidée, ou la retirer des autres.
                     let key = format!("season-team:{}:{season}", fc(k));
-                    if (rl.is_none() || nl.is_none()) && action(&key) == Some("set_division") {
+                    let here = decided_season_division(&key) == Some(div);
+                    if action(&key) == Some("set_division") && ((nl.is_none() && !here) || (rl.is_none() && here)) {
                         causes.push(cause("set_division", key));
                     }
                 }
                 gaps.push(Gap { equipe: name.clone(), ancien_id: k, etape: "R→N", champs, causes });
             }
             rows.push(TeamRow { equipe: name, ancien_id: k, p: pl, r: rl, n: nl });
+        }
+        for (name, line) in orphans {
+            gaps.push(Gap { equipe: name.clone(), ancien_id: 0, etape: "R→N", champs: FIELDS.to_vec(), causes: vec![] });
+            rows.push(TeamRow { equipe: name, ancien_id: 0, p: None, r: None, n: Some(line) });
         }
         for g in gaps.iter_mut().filter(|g| g.causes.is_empty()) {
             g.causes.push(cause(NON_EXPLIQUE, ""));
