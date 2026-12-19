@@ -159,7 +159,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 
 - Liaison **volontaire** du compte Nintendo sur le site ; `session_token` **chiffré au repos** (AES-256-GCM, clé hors base). Déliage = suppression immédiate.
-- Token `f` via **nxapi-znca-api** : client à enregistrer auprès de nxapi-auth ; consentement explicite des joueurs (id_token/coral token transmis à un tiers).
+- Token `f` via **nxapi-znca-api** : client à enregistrer auprès de nxapi-auth ; consentement explicite des joueurs (id_token/coral token transmis à un tiers). Le consentement est recueilli avant la liaison ; `nintendo_links.created_at` en est la trace, remise à jour à chaque nouvelle liaison (ADR 0003).
 - Interrogation des parties privées **uniquement dans la fenêtre du match** (dès l'heure prévue, ~2 h 30 max).
 - Association d'une partie : mode + carte prévus + joueurs adverses (pseudo / id npln, avec l'historique des pseudos).
 - Résultat importé **validé automatiquement**. Secours : un staff sélectionne les manches dans l'historique.

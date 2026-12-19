@@ -299,3 +299,58 @@ async fn invitation_course_meme_joueur_deux_equipes(db: PgPool) {
     tx.commit().await.unwrap();
     assert!(matches!(accept.await.unwrap(), Err(Error::AlreadyInTeam)));
 }
+
+#[sqlx::test]
+async fn reinscription_import_obligatoire(db: PgPool) {
+    let s = Seed::new(db).await;
+    let old = s.season("S1", "finished", "2026-01-05").await;
+    let (old_st, players) = s.team_with_players(old, "A", None, 4).await;
+    let team: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
+    let new = s.season("S2", "registration", "2027-01-04").await;
+    let now = at("2026-12-20T00:00:00Z");
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    // Aucun joueur lié : refus, et rien n'est inscrit.
+    assert!(matches!(register_team_for_season(&s.db, team, new, players[0], true, now).await, Err(Error::ImportLinkRequired)));
+    let n: i64 =
+        sqlx::query_scalar("select count(*) from season_teams where season_id = $1").bind(new).fetch_one(&s.db).await.unwrap();
+    assert_eq!(n, 0);
+    // Un coéquipier repris lié suffit ; sans reprise du roster, le capitaine seul reste refusé.
+    splat_db::nintendo::link_nintendo(&s.db, &[3u8; 32], players[2], "jeton").await.unwrap();
+    assert!(matches!(register_team_for_season(&s.db, team, new, players[0], false, now).await, Err(Error::ImportLinkRequired)));
+    register_team_for_season(&s.db, team, new, players[0], true, now).await.unwrap();
+}
+
+#[sqlx::test]
+async fn creation_import_obligatoire(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let now = at("2026-12-20T00:00:00Z");
+    let cap = s.user("cap").await;
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    // Capitaine non lié : refus, rien n'est créé.
+    assert!(matches!(create_team_for_season(&s.db, season, "Les Calmars", cap, now).await, Err(Error::ImportLinkRequired)));
+    let n: i64 = sqlx::query_scalar("select count(*) from teams").fetch_one(&s.db).await.unwrap();
+    assert_eq!(n, 0);
+    splat_db::nintendo::link_nintendo(&s.db, &[3u8; 32], cap, "jeton").await.unwrap();
+    create_team_for_season(&s.db, season, "Les Calmars", cap, now).await.unwrap();
+}
+
+#[sqlx::test]
+async fn depart_avant_saison_du_dernier_joueur_lie(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-01-04").await;
+    let (st, cap) = team_with(&s, season, "A", 2).await;
+    let now = at("2026-12-20T00:00:00Z");
+    let m: Vec<_> = team_roster(&s.db, st).await.unwrap().members.iter().filter(|m| !m.is_captain).map(|m| m.user_id).collect();
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    let key = [3u8; 32];
+    splat_db::nintendo::link_nintendo(&s.db, &key, m[0], "t0").await.unwrap();
+    splat_db::nintendo::link_nintendo(&s.db, &key, m[1], "t1").await.unwrap();
+    // Un joueur lié est retiré, un autre reste : pas d'alerte.
+    remove_member(&s.db, st, m[0], cap, now).await.unwrap();
+    assert!(s.events().await.is_empty());
+    // Le dernier joueur lié s'en va : alerte.
+    leave_team(&s.db, st, m[1], now).await.unwrap();
+    assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
+}
