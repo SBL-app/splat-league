@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set historical_score_a = null, historical_score_b = null where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af9f2656acd520d8464e0d2be4245d19ef11e1174fd4cb03bea27b2ed4f314e3"
+}

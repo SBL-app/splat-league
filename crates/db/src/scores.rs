@@ -215,7 +215,12 @@ pub enum Outcome {
     Forfeit(Side),
 }
 
-async fn close_dispute(conn: &mut PgConnection, match_id: Uuid, staff_user_id: Uuid, resolution: Option<&str>) -> Result<()> {
+pub(crate) async fn close_dispute(
+    conn: &mut PgConnection,
+    match_id: Uuid,
+    staff_user_id: Uuid,
+    resolution: Option<&str>,
+) -> Result<()> {
     sqlx::query!(
         "update disputes set status = 'resolved', resolved_by = $2, resolution = $3 where match_id = $1 and status = 'open'",
         match_id,
@@ -259,6 +264,29 @@ async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &H
         ));
     }
     Ok(())
+}
+
+/// Sélection staff des parties importées (`import::select_battles_by_staff`) : verrouille le match et, si la sélection
+/// décide le match (`new` : manches gagnées A, B), refuse d'inverser le vainqueur d'un tour de playoffs déjà suivi,
+/// comme [`staff_set_result`]. Renvoie `corrected` : un forfait est remplacé, ou le score d'un match validé change.
+pub(crate) async fn guard_staff_selection(conn: &mut PgConnection, match_id: Uuid, new: Option<(i32, i32)>) -> Result<bool> {
+    let m = lock_match(conn, match_id).await?;
+    let Some((a, b)) = new else { return Ok(false) };
+    guard_next_playoff_round(conn, match_id, &m, if a > b { Side::A } else { Side::B }).await?;
+    Ok(match m.status {
+        MatchStatus::Forfeit => true,
+        MatchStatus::Validated => {
+            let previous = match (m.historical_score_a, m.historical_score_b) {
+                (Some(a), Some(b)) => Some((a, b)),
+                _ => {
+                    let games = games_of(conn, &[match_id]).await?.remove(&match_id).unwrap_or_default();
+                    compute_score(&games).ok().map(|s| (s.a, s.b))
+                }
+            };
+            previous != Some((a, b))
+        }
+        _ => false,
+    })
 }
 
 /// Le staff fixe le résultat (saisie, litige, correction d'un match déjà validé ou forfait).
