@@ -45,7 +45,7 @@ fn slot_status(old: &str) -> anyhow::Result<&'static str> {
         "pending" => "open",
         "accepted" => "accepted",
         "rejected" | "counter" => "withdrawn",
-        _ => bail!("statut de proposition de créneau inconnu"),
+        _ => bail!("UNKNOWN_LEGACY_STATUS"),
     })
 }
 
@@ -89,14 +89,15 @@ pub(crate) async fn write(
              values ($1, $2, $3, false, 'approved', coalesce($4, now()))",
             w.org,
             id,
-            *w.season_teams.get(&(se, team)).context("report d'une équipe non inscrite à la saison du match")?,
+            // Vérifié avant toute écriture (`REPORT_TEAM_NOT_REGISTERED`).
+            *w.season_teams.get(&(se, team)).context("REPORT_TEAM_NOT_REGISTERED")?,
             local(r.created_at)? as _
         )
         .execute(&mut *tx)
         .await?;
     }
 
-    for c in &s.contests {
+    for c in s.results.iter().filter(|r| r.is_contest()) {
         let Some(&(id, status, _)) = w.matches.get(&c.game_id) else { continue };
         let resolved = matches!(status, "validated" | "forfeit");
         sqlx::query!(
@@ -194,16 +195,21 @@ pub(crate) async fn counts(
 
     let gone = |g: &i64| !w.matches.contains_key(g);
     let reports_out = len(s.reports.iter().filter(|r| gone(&r.game_id)).count());
-    let contests_out = len(s.contests.iter().filter(|c| gone(&c.game_id)).count());
+    let contests = len(s.results.iter().filter(|r| r.is_contest()).count());
+    let contests_out = len(s.results.iter().filter(|r| r.is_contest() && gone(&r.game_id)).count());
+    let not_contested = len(s.results.len()) - contests;
     let proposals_out = len(s.proposals.iter().filter(|p| gone(&p.game_id)).count());
     let proposer_no_discord =
         len(s.proposals.iter().filter(|p| !gone(&p.game_id) && !p.proposer_id.is_some_and(|u| users.contains_key(&u))).count());
+    // Capitaine (`team.captain_user_id` d'une équipe du groupe) importé, d'une équipe canonique importée, sans ligne
+    // `team_member` dans le groupe.
     let captains_outside = len(s
         .teams
         .iter()
-        .filter_map(|t| Some((t.id, t.captain_user_id?)))
-        .filter(|&(t, u)| !s.members.iter().any(|m| m.team_id == t && m.user_id == u))
-        .count());
+        .filter_map(|t| Some((*n.team_of.get(&t.id)?, t.captain_user_id?)))
+        .filter(|(c, u)| !excluded.contains(c) && users.contains_key(u) && !n.members.contains_key(&(*c, *u)))
+        .collect::<BTreeSet<_>>()
+        .len());
 
     let check = |controle, attendu, obtenu| Check { controle, attendu, obtenu };
     controles.extend([
@@ -214,7 +220,12 @@ pub(crate) async fn counts(
         ),
         check("roster_entries = membres × saisons jouées − retirées par keep_in", expected_entries, db.roster_entries + removed),
         check("match_report = postponements + exclus avec leur match", read("match_report"), db.postponements + reports_out),
-        check("contestations = disputes + exclues avec leur match", len(s.contests.len()), db.disputes + contests_out),
+        check("contestations = disputes + exclues avec leur match", contests, db.disputes + contests_out),
+        check(
+            "match_result + game_result = disputes + exclues avec leur match + non contestées",
+            read("match_result") + read("game_result"),
+            db.disputes + contests_out + not_contested,
+        ),
         check(
             "match_proposal = slot_proposals + proposeur sans discord_id + exclues avec leur match",
             read("match_proposal"),
@@ -240,7 +251,7 @@ pub(crate) async fn counts(
         ("non_repris_transfer", read("transfer")),
         ("non_repris_push_subscription", read("push_subscription")),
         ("non_repris_team_stat", read("team_stat")),
-        ("non_repris_resultats_non_contestes", read("match_result") + read("game_result") - len(s.contests.len())),
+        ("non_repris_resultats_non_contestes", not_contested),
     ]);
     Ok(())
 }

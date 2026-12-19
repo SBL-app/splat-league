@@ -15,10 +15,13 @@ use uuid::Uuid;
 /// Ajouts au jeu de `legacy-schema.sql` : replis du pseudo, date de match, date d'inscription ; pour #52, un capitaine
 /// hors `team_member`, des membres d'une équipe exclue et d'une équipe sans match, reports, contestations, propositions.
 const EXTRA: &str = "
-    INSERT INTO users (id, discord_id, discord_username, username) VALUES (4, '444', NULL, 'compte_quatre'), (5, '555', NULL, NULL);
+    INSERT INTO users (id, discord_id, discord_username, username) VALUES (4, '987654321000000444', NULL, 'compte_quatre'), (5, '987654321000000555', NULL, NULL);
     UPDATE game SET date = '2024-01-03 20:30' WHERE id = 1;
     UPDATE registration SET created_at = '2023-12-20 12:00' WHERE team_id = 1;
     UPDATE team SET captain_user_id = 2 WHERE id = 4;
+    UPDATE team SET captain_user_id = 4 WHERE id = 1;
+    UPDATE team SET captain_user_id = 1 WHERE id = 7;
+    INSERT INTO team_member (team_id, user_id, role, joined_at) VALUES (2, 4, 'member', '2024-04-01 10:00');
     INSERT INTO team (id, name) VALUES (11, 'Kappa');
     INSERT INTO team_member (team_id, user_id, role, joined_at) VALUES (7, 10, 'member', '2024-01-01 10:00'), (11, 11, 'captain', '2024-01-01 10:00');
     CREATE TABLE match_report (
@@ -241,9 +244,12 @@ async fn import_nominal(pool: PgPool) {
     );
     // Utilisateurs : pseudo Discord, sinon `username`, sinon l'id Discord.
     let users =
-        rows("select discord_id || '=' || discord_username from users where discord_id in ('111', '444', '555') order by 1")
+        rows("select discord_id || '=' || discord_username from users where discord_id in ('987654321000000111', '987654321000000444', '987654321000000555') order by 1")
             .await;
-    assert_eq!(users, ["111=pseudo_un", "444=compte_quatre", "555=555"]);
+    assert_eq!(
+        users,
+        ["987654321000000111=PseudoSecretUn", "987654321000000444=compte_quatre", "987654321000000555=987654321000000555"]
+    );
     // Saisons : terminées, premier lundi d'après la date de début (lundi précédent) ou la décision.
     let seasons = rows("select concat_ws('|', name, status, first_monday, catchup_weeks) from seasons order by name").await;
     assert_eq!(seasons, ["Saison A|finished|2024-01-01|1", "Saison B|finished|2024-06-03|1", "Saison C|finished|2024-09-02|1"]);
@@ -463,30 +469,34 @@ async fn rosters_copies_par_saison(pool: PgPool) {
     )
     .await;
     // Équipe 1 ← 2 (casse) : l'utilisateur 1, membre des deux, une seule fois par saison, capitaine, arrivée la plus
-    // ancienne (heure de Paris) ; l'utilisateur 3 (sans discord_id) absent. Delta : l'utilisateur 1 retiré par
+    // ancienne (heure de Paris) ; l'utilisateur 4, simple membre de l'équipe 2 mais `captain_user_id` de l'équipe 1,
+    // capitaine ; l'utilisateur 3 (sans discord_id) absent. Delta : l'utilisateur 1 retiré par
     // `keep_in`, il ne reste que son capitaine.
     assert_eq!(
         roster,
         [
-            "Delta|Saison A|222|t|2024-02-01 09:00:00+00|t",
-            "Delta|Saison B|222|t|2024-02-01 09:00:00+00|t",
-            "alpha squids|Saison A|111|t|2024-03-01 09:00:00+00|t",
-            "alpha squids|Saison B|111|t|2024-03-01 09:00:00+00|t",
+            "Delta|Saison A|987654321000000222|t|2024-02-01 09:00:00+00|t",
+            "Delta|Saison B|987654321000000222|t|2024-02-01 09:00:00+00|t",
+            "alpha squids|Saison A|987654321000000111|t|2024-03-01 09:00:00+00|t",
+            "alpha squids|Saison A|987654321000000444|t|2024-04-01 08:00:00+00|t",
+            "alpha squids|Saison B|987654321000000111|t|2024-03-01 09:00:00+00|t",
+            "alpha squids|Saison B|987654321000000444|t|2024-04-01 08:00:00+00|t",
         ]
     );
     // Roster de 9 copié tel quel dans les deux saisons ; le capitaine hors `team_member` (équipe 4) n'est pas inscrit,
-    // l'équipe sans match (Kappa) n'a pas de roster.
+    // l'équipe sans match (Kappa) n'a pas de roster. Seul ce capitaine est compté : pas celui de l'équipe exclue 7, ni
+    // celui de l'équipe 1, membre par l'équipe absorbée.
     let per_team = text_rows(
         &pool,
         "select t.name || ':' || count(*) from roster_entries r join season_teams st on st.id = r.season_team_id
          join teams t on t.id = st.team_id group by t.name",
     )
     .await;
-    assert_eq!(per_team, ["Beta Crew:18", "Delta:2", "alpha squids:2"]);
+    assert_eq!(per_team, ["Beta Crew:18", "Delta:2", "alpha squids:4"]);
 
     let l = &imported.counts.lignes;
     let expected = [
-        ("roster_entries", 22),
+        ("roster_entries", 24),
         ("roster_retirees_par_keep_in", 2),
         ("capitaines_hors_team_member", 1),
         ("team_member_sans_discord_id", 1),
@@ -524,9 +534,12 @@ async fn reports_litiges_et_creneaux(pool: PgPool) {
     )
     .await;
     let mut expected = vec![
-        format!("{}|111|Score inversé|resolved|Reprise de l'ancienne plateforme|t", game(1)),
+        format!("{}|987654321000000111|Score inversé|resolved|Reprise de l'ancienne plateforme|t", game(1)),
         format!("{}|-|Contestation reprise de l'ancienne plateforme|open|-|t", game(13)),
-        format!("{}|222|Contestation reprise de l'ancienne plateforme|resolved|Reprise de l'ancienne plateforme|t", game(4)),
+        format!(
+            "{}|987654321000000222|Contestation reprise de l'ancienne plateforme|resolved|Reprise de l'ancienne plateforme|t",
+            game(4)
+        ),
     ];
     expected.sort();
     assert_eq!(disputes, expected);
@@ -538,10 +551,10 @@ async fn reports_litiges_et_creneaux(pool: PgPool) {
     assert_eq!(
         slots,
         [
-            "111|2024-01-03 19:30:00+00|open",
-            "111|2024-01-10 20:00:00+00|accepted",
-            "222|2024-01-11 20:00:00+00|withdrawn",
-            "222|2024-01-12 20:00:00+00|withdrawn",
+            "987654321000000111|2024-01-03 19:30:00+00|open",
+            "987654321000000111|2024-01-10 20:00:00+00|accepted",
+            "987654321000000222|2024-01-11 20:00:00+00|withdrawn",
+            "987654321000000222|2024-01-12 20:00:00+00|withdrawn",
         ]
     );
 
@@ -586,6 +599,26 @@ async fn controle_de_comptage_des_rosters_en_echec_rien_n_est_ecrit(pool: PgPool
         }
         _ => panic!("échec de comptage attendu"),
     }
+    all_empty(&pool).await;
+}
+
+/// #52 : statut inconnu ou report d'une équipe non inscrite → précondition, rien n'est écrit.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn donnees_52_inexploitables(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+
+    let mut bad = s.clone();
+    bad.results[0].status = "Contested".into();
+    assert!(matches!(run(&pool, &bad, &d).await, Err(Failure::Precondition { code: "UNKNOWN_LEGACY_STATUS", .. })));
+    let mut bad = s.clone();
+    bad.proposals[0].status = "expired".into();
+    assert!(matches!(run(&pool, &bad, &d).await, Err(Failure::Precondition { code: "UNKNOWN_LEGACY_STATUS", .. })));
+
+    // L'équipe 10 ne joue qu'en saison B ; le match 1 est en saison A.
+    let mut bad = s.clone();
+    bad.reports[0].team_id = 10;
+    assert!(matches!(run(&pool, &bad, &d).await, Err(Failure::Precondition { code: "REPORT_TEAM_NOT_REGISTERED", .. })));
     all_empty(&pool).await;
 }
 
@@ -665,11 +698,11 @@ async fn cli_import_sans_rien_divulguer(pool: PgPool) {
             "Saison",
             "Division",
             "Elite",
-            "pseudo",
+            "PseudoSecret",
             "joueur_",
             "compte_",
-            "111",
-            "444",
+            "987654321000000111",
+            "987654321000000444",
             "postgres://",
             "match:",
             "team:",

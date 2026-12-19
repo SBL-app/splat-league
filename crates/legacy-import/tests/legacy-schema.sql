@@ -46,7 +46,7 @@ INSERT INTO game VALUES
     (13, 1, 3, 6, 0, 0, NULL, 2, 3, false, NULL), -- not_concluded + draw
     (14, 6, 3, 10, NULL, NULL, NULL, 1, 3, false, NULL), -- score_missing
     (15, 1, 3, 10, 4, 3, 1, 1, 4, false, NULL);   -- équipe 3 dans deux divisions de la saison B
-INSERT INTO users (id, discord_id, discord_username) VALUES (1, '111', 'pseudo_un'), (2, '222', 'pseudo_deux'), (3, NULL, 'sans_discord');
+INSERT INTO users (id, discord_id, discord_username) VALUES (1, '987654321000000111', 'PseudoSecretUn'), (2, '987654321000000222', 'PseudoSecretDeux'), (3, NULL, 'sans_discord');
 INSERT INTO users SELECT n, 'd' || n, 'joueur_' || n FROM generate_series(10, 18) AS n;
 INSERT INTO team_stat (team_id, division_id, wins, losses, ties) VALUES (1, 1, 2, 0, 0), (3, 1, 0, 1, 1), (4, 1, 1, 1, NULL);
 INSERT INTO registration (season_id, team_id, status) VALUES (1, 1, 'pending'), (2, 2, 'pending'), (1, 7, 'pending');

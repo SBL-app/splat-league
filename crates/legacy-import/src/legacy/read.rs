@@ -162,19 +162,19 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
             _ => {
                 let sql = match t {
                     "match_result" => Some(
-                        "SELECT game_id::bigint, submitted_by_id::bigint, contest_reason, \
-                         to_char(created_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS created_at \
-                         FROM match_result WHERE status = 'contested' ORDER BY id",
+                        "SELECT game_id::bigint, submitted_by_id::bigint, contest_reason, status, \
+                         to_char(created_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS created_at FROM match_result ORDER BY id",
                     ),
                     "game_result" => Some(
-                        "SELECT game_id::bigint, submitted_by_id::bigint, NULL::text AS contest_reason, \
-                         to_char(created_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS created_at \
-                         FROM game_result WHERE status = 'disputed' ORDER BY id",
+                        "SELECT game_id::bigint, submitted_by_id::bigint, NULL::text AS contest_reason, status, \
+                         to_char(created_at::timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS created_at FROM game_result ORDER BY id",
                     ),
                     _ => None,
                 };
                 for r in if let Some(sql) = sql { rows(c, sql).await? } else { vec![] } {
-                    s.contests.push(Contest {
+                    s.results.push(ScoreSubmission {
+                        table: if t == "match_result" { "match_result" } else { "game_result" },
+                        status: r.try_get("status")?,
                         game_id: r.try_get(0)?,
                         submitted_by_id: r.try_get(1)?,
                         reason: r.try_get("contest_reason")?,

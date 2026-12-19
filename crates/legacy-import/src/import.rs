@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::check::{Normalized, analyze, rank};
 use crate::decisions::{Decision, Decisions, Problem, validate};
-use crate::legacy::{Game, LegacySnapshot};
+use crate::legacy::{Game, LegacySnapshot, PROPOSAL_STATUSES, RESULT_STATUSES};
 
 /// Fuseau de l'organisation créée, et des horodatages sans fuseau de l'ancienne base.
 pub const TIMEZONE: &str = "Europe/Paris";
@@ -158,6 +158,11 @@ pub async fn import(target: &PgPool, s: &LegacySnapshot, d: &Decisions, p: &Para
         return Err(Failure::Precondition { code: "DECISIONS_INCOMPLETE", problems });
     }
 
+    // 4. Données de #52 exploitables (codes seuls, aucune ligne citée).
+    if let Some(code) = history_precondition(s, d, &analysis.normalized) {
+        return Err(precondition(code));
+    }
+
     let w = write(&mut tx, s, d, p, c.existing, &analysis.normalized).await?;
     // #52 : rosters, reports, litiges et propositions de créneau, dans `tx`, avant les contrôles.
     crate::history::write(&mut tx, s, d, &analysis.normalized, &w).await?;
@@ -167,6 +172,30 @@ pub async fn import(target: &PgPool, s: &LegacySnapshot, d: &Decisions, p: &Para
     }
     tx.commit().await?;
     Ok(Imported { counts, mapping: w.mapping })
+}
+
+/// `UNKNOWN_LEGACY_STATUS` : statut de soumission de score ou de proposition de créneau hors de la liste connue.
+/// `REPORT_TEAM_NOT_REGISTERED` : report d'un match importé par une équipe non inscrite à la saison du match.
+fn history_precondition(s: &LegacySnapshot, d: &Decisions, n: &Normalized) -> Option<&'static str> {
+    let known = |r: &crate::legacy::ScoreSubmission| RESULT_STATUSES.contains(&(r.table, r.status.as_str()));
+    if !s.results.iter().all(known) || !s.proposals.iter().all(|p| PROPOSAL_STATUSES.contains(&p.status.as_str())) {
+        return Some("UNKNOWN_LEGACY_STATUS");
+    }
+    let excluded = excluded_teams(d, n);
+    let mut registered: BTreeSet<(i64, i64)> = n.registrations.iter().filter(|(_, t)| !excluded.contains(t)).copied().collect();
+    let mut season_of_game = HashMap::new();
+    for g in &n.games {
+        if let Some(se) = s.season_of_division(g.division_id) {
+            registered.extend([(se, g.team1), (se, g.team2)]);
+            season_of_game.insert(g.id, se);
+        }
+    }
+    let unregistered = s.reports.iter().any(|r| {
+        season_of_game
+            .get(&r.game_id)
+            .is_some_and(|&se| !n.team_of.get(&r.team_id).is_some_and(|t| registered.contains(&(se, *t))))
+    });
+    unregistered.then_some("REPORT_TEAM_NOT_REGISTERED")
 }
 
 /// Équipes canoniques exclues par décision (`team:<id>` → `exclude`).
