@@ -261,7 +261,8 @@ pub async fn select_battles_by_staff(
         }
     }
     let wins = assoc.wins();
-    let corrected = guard_staff_selection(&mut tx, match_id, assoc.complete.then_some((wins.a, wins.b))).await?;
+    let new = assoc.complete.then_some((wins.a, wins.b));
+    let corrected = guard_staff_selection(&mut tx, match_id, new, !assoc.unregistered.is_empty()).await?;
     let outcome = persist(&mut tx, &ctx, &assoc, None, Some((staff_user_id, corrected))).await?;
     tx.commit().await?;
     Ok(outcome)

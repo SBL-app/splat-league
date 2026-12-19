@@ -649,7 +649,7 @@ pub async fn battles_post(
                 "Sélection enregistrée, mais aucune équipe n'atteint 4 victoires : le match n'est pas décidé.".to_string()
             }
             Err(Error::MatchNotFound) => return Err(not_found()),
-            Err(Error::Import(e)) => format!("Sélection refusée : {e}."),
+            Err(Error::Import(e) | Error::InvalidTransition(e)) => format!("Sélection refusée : {e}."),
             Err(e) => return Err(e.into()),
         }
     };

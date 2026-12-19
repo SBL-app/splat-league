@@ -569,6 +569,32 @@ async fn secours_staff_playoff_tour_suivant_refuse(db: PgPool) {
     assert!(events(&db).await.is_empty());
 }
 
+/// Joueur non inscrit dans la sélection sur un forfait : refus métier, forfait conservé, rien d'enfilé.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_litige_sur_forfait_refuse(db: PgPool) {
+    let s = seed(&db).await;
+    let mut with_ringer = seen(&["a1", "a2", "a3"]);
+    with_ringer.push(ImportedPlayer { npln_id: "n-zz".into(), name: "Ringer#9".into() });
+    let mut history: Vec<_> = [5, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect();
+    history.insert(1, battle_with(15, "s9", Side::A, with_ringer));
+    let fake = Fake::new(history);
+    assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+    sqlx::query("update matches set status = 'forfeit', forfeit_loser = 'B' where id = $1")
+        .bind(s.match_id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
+    let err = select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap_err();
+    assert!(matches!(&err, splat_db::Error::InvalidTransition(m) if m.contains("le forfait")), "{err:?}");
+    assert_eq!(status(&db, s.match_id).await, "forfeit");
+    let loser: Option<String> =
+        sqlx::query_scalar("select forfeit_loser from matches where id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    assert_eq!(loser.as_deref(), Some("B"));
+    assert!(games(&db, s.match_id).await.is_empty());
+    assert!(events(&db).await.is_empty());
+}
+
 /// Litige tranché par la sélection du staff : litige fermé à son nom, résultat annoncé.
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn secours_staff_ferme_le_litige(db: PgPool) {

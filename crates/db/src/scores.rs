@@ -268,10 +268,25 @@ async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &H
 
 /// Sélection staff des parties importées (`import::select_battles_by_staff`) : verrouille le match et, si la sélection
 /// décide le match (`new` : manches gagnées A, B), refuse d'inverser le vainqueur d'un tour de playoffs déjà suivi,
-/// comme [`staff_set_result`]. Renvoie `corrected` : un forfait est remplacé, ou le score d'un match validé change.
-pub(crate) async fn guard_staff_selection(conn: &mut PgConnection, match_id: Uuid, new: Option<(i32, i32)>) -> Result<bool> {
+/// comme [`staff_set_result`], et refuse d'ouvrir un litige (`unregistered` : joueur non inscrit) sur un forfait ou un
+/// score historique, que le statut `disputed` effacerait. Renvoie `corrected` : un forfait est remplacé, ou le score
+/// d'un match validé change.
+pub(crate) async fn guard_staff_selection(
+    conn: &mut PgConnection,
+    match_id: Uuid,
+    new: Option<(i32, i32)>,
+    unregistered: bool,
+) -> Result<bool> {
     let m = lock_match(conn, match_id).await?;
     let Some((a, b)) = new else { return Ok(false) };
+    let kept =
+        if m.status == MatchStatus::Forfeit { Some("le forfait") } else { m.historical_score_a.map(|_| "le score historique") };
+    if let (true, Some(kept)) = (unregistered, kept) {
+        return Err(Error::InvalidTransition(format!(
+            "la sélection contient un joueur non inscrit : elle ouvrirait un litige et effacerait {kept} du match ; \
+             corrige le résultat depuis la fiche du match"
+        )));
+    }
     guard_next_playoff_round(conn, match_id, &m, if a > b { Side::A } else { Side::B }).await?;
     Ok(match m.status {
         MatchStatus::Forfeit => true,
