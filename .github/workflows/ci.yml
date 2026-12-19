@@ -46,6 +46,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Aucun workflow ne combine un secret (hors GITHUB_TOKEN) et un déclencheur pull_request(_target).
+      - name: Déclencheurs des workflows
+        run: scripts/check-workflow-triggers.sh
+
       - name: Format
         run: cargo fmt --all --check
 
