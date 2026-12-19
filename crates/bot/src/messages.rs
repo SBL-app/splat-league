@@ -62,11 +62,23 @@ pub trait Messenger: Send + Sync {
 pub trait ThreadMessenger: Messenger {
     /// Comme `post_to_channel`, renvoie l'identifiant du message.
     fn post_message(&self, channel_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<String>> + Send;
-    /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide.
+    /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide. Message disparu : [`UnknownMessage`].
     fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn pin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn unpin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
+
+/// Erreur de `edit_message` : le message n'existe plus (supprimé à la main). Les autres échecs sont passagers.
+#[derive(Debug)]
+pub struct UnknownMessage;
+
+impl std::fmt::Display for UnknownMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("message inconnu de Discord")
+    }
+}
+
+impl std::error::Error for UnknownMessage {}
 
 /// Nom d'utilisateur (équipe, joueur, motif) inoffensif dans un message : plus de mention, de lien ni de mise en forme.
 pub fn neutralize(text: &str) -> String {
@@ -168,8 +180,14 @@ impl ThreadMessenger for SerenityMessenger {
             b = b.content(&msg.content);
         }
         let id = serenity::MessageId::new(message_id.parse()?);
-        serenity::ChannelId::new(channel_id.parse()?).edit_message(&self.0, id, b).await?;
-        Ok(())
+        match serenity::ChannelId::new(channel_id.parse()?).edit_message(&self.0, id, b).await {
+            Ok(_) => Ok(()),
+            // Code JSON 10008 « Unknown Message ».
+            Err(serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(r))) if r.error.code == 10008 => {
+                Err(UnknownMessage.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
     async fn pin_message(&self, channel_id: &str, message_id: &str) -> anyhow::Result<()> {
         serenity::ChannelId::new(channel_id.parse()?).pin(&self.0, serenity::MessageId::new(message_id.parse()?)).await?;

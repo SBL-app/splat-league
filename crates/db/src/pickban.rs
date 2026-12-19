@@ -151,8 +151,8 @@ pub async fn start_pickban_match(db: &Db, match_id: Uuid, by_user_id: Uuid, _now
     // Statut `scheduled` : aucun score validé, les manches stockées sont celles d'un déroulé abandonné.
     sqlx::query!("delete from pickban_actions where match_id = $1", match_id).execute(&mut *tx).await?;
     sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *tx).await?;
-    // Le message de déroulé d'un déroulé abandonné ne vaut plus : le bot en poste un nouveau.
-    sqlx::query!("update matches set status = 'in_progress', discord_pickban_message_id = null where id = $1", match_id)
+    // Le message de déroulé d'un déroulé abandonné ne vaut plus : '' = lancé, message à poster.
+    sqlx::query!("update matches set status = 'in_progress', discord_pickban_message_id = '' where id = $1", match_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -313,7 +313,8 @@ pub async fn pickban_timeout_sec(db: &Db, match_id: Uuid) -> Result<i32> {
     .ok_or(Error::MatchNotFound)
 }
 
-/// Message de déroulé du pick/ban dans le fil (`None` : pas encore posté, ou à reposter).
+/// Message de déroulé du pick/ban dans le fil : `None` sans lancement par le bot (rien à poster), `Some("")` lancé
+/// mais aucun message retenu (à poster), sinon son identifiant.
 pub async fn pickban_message_id(db: &Db, match_id: Uuid) -> Result<Option<String>> {
     Ok(sqlx::query_scalar!("select discord_pickban_message_id from matches where id = $1", match_id)
         .fetch_optional(db)
@@ -321,8 +322,27 @@ pub async fn pickban_message_id(db: &Db, match_id: Uuid) -> Result<Option<String
         .flatten())
 }
 
-pub async fn set_pickban_message_id(db: &Db, match_id: Uuid, message_id: Option<&str>) -> Result<()> {
-    sqlx::query!("update matches set discord_pickban_message_id = $2 where id = $1", match_id, message_id).execute(db).await?;
+/// Retient `message_id` comme message de déroulé s'il n'y en a pas encore ; `false` si un autre l'a été entre-temps.
+pub async fn claim_pickban_message(db: &Db, match_id: Uuid, message_id: &str) -> Result<bool> {
+    let r = sqlx::query!(
+        "update matches set discord_pickban_message_id = $2 where id = $1 and discord_pickban_message_id = ''",
+        match_id,
+        message_id
+    )
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Le message de déroulé `message_id` n'existe plus : à reposter (sans effet s'il a déjà été remplacé).
+pub async fn forget_pickban_message(db: &Db, match_id: Uuid, message_id: &str) -> Result<()> {
+    sqlx::query!(
+        "update matches set discord_pickban_message_id = '' where id = $1 and discord_pickban_message_id = $2",
+        match_id,
+        message_id
+    )
+    .execute(db)
+    .await?;
     Ok(())
 }
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set discord_pickban_message_id = '' where id = $1 and discord_pickban_message_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5f30025d04e32ec4377cd5c1d180a5d96e46681cf2496b218f40801141138fe"
+}

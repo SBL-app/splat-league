@@ -207,15 +207,23 @@ fois par utilisateur : `users.pickban_help_shown_at`). Code : `crates/bot/src/pi
 **Délais** : tâche `pickban-timeouts`, sur sa propre boucle de 5 s (`jobs::fast_registry`, `jobs::FAST_PERIOD`) : pour
 chaque match en pick/ban `in_progress`, `apply_pickban_timeout` avec la phase courante (sans effet avant l'échéance,
 calculée depuis la dernière étape en base, ni si quelqu'un a joué entre-temps), puis le message de déroulé est réécrit.
-Aucune minuterie en mémoire : la reprise après redémarrage est le premier tour de la boucle. Le même tour reposte un
-message de déroulé manquant (panne Discord au lancement, message supprimé : un échec de modification oublie
-l'identifiant).
+Aucune minuterie en mémoire : la reprise après redémarrage est le premier tour de la boucle. Un match en échec est
+journalisé en `warn` une fois, puis en `debug` tant qu'il échoue.
 
-Menus déroulants : `Message.select` (25 options au plus ; Splatoon 3 a 25 cartes), la valeur choisie arrive dans
-`Input.fields[interactions::SELECTED]`.
+**Message de déroulé** (`matches.discord_pickban_message_id`) : `null` sans lancement par le bot, `''` après le
+lancement tant qu'aucun message n'est retenu, sinon son identifiant. Le message est posté par le clic « Lancer le match »
+(un échec est journalisé) ; le tour de la boucle poste ceux qui restent à poster, mais **jamais** pour un match passé
+`in_progress` sans lancement par le bot (import SplatNet) : pas de déroulé orphelin. Deux posts concurrents (clic et
+boucle) : la réservation `… where discord_pickban_message_id = ''` n'en retient qu'un, l'autre est réécrit « Déroulé en
+double » sans composants. Seul un message disparu (« Unknown Message », code 10008 : `messages::UnknownMessage`)
+redevient à poster ; une panne passagère garde l'identifiant.
 
-Limites connues : deux rafraîchissements concurrents du message peuvent s'appliquer dans le désordre (le suivant
-corrige) ; un message reposté au moment exact où un autre l'est peut exister en double (les deux restent utilisables).
+Menus déroulants : `Message.select` (25 options au plus, valeurs uniques), la valeur choisie arrive dans
+`Input.fields[interactions::SELECTED]`. `validate_week_config` refuse une carte en double dans une liste ; cartes
+connues et uniques, une liste en a donc 25 au plus (Splatoon 3 en a 25).
+
+Limite connue : deux rafraîchissements concurrents du message peuvent s'appliquer dans le désordre (le suivant
+corrige).
 Aucune permission supplémentaire.
 
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)

@@ -556,6 +556,11 @@ async fn semaine_erreurs_de_validation(db: PgPool) {
     // Liste vide pour un mode utilisé : motif du service.
     let (st, html) = c.post(&one, &c.admin, &pickban_form("bans_per_turn=1&pool_all_SZ=1")).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("liste vide pour le mode RM"));
+    // Carte en double (formulaire forgé) : refusée par le service, motif affiché.
+    let (st, html) = c
+        .post(&one, &c.admin, &pickban_form("bans_per_turn=1&pool_all_SZ=1&pool_stage_RM=makomart&pool_stage_RM=makomart"))
+        .await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("carte en double pour le mode RM : makomart"), "{html}");
     // Carte manquante en cartes imposées : refus avant le service, saisie conservée.
     let (st, html) = c.post(&one, &c.admin, &imposed_form("")).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("Choisissez une carte pour la manche 1"));

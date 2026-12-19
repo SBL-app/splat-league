@@ -5,15 +5,16 @@
 //! de manche, pour qu'un clic sur un message en retard ne compte pas pour la manche suivante. Délais dépassés : tâche
 //! `pickban-timeouts` (boucle de 5 s, [`apply_timeouts`]), qui reprend aussi les déroulés après un redémarrage.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 use jiff::{SignedDuration, Timestamp};
 use splat_core::pickban::{Action as Step, Phase, PickBanState, available_stages};
 use splat_core::splatoon::stage_name;
 use splat_core::{Mode, Side};
 use splat_db::pickban::{
-    all_matches_with_pickban_in_progress, apply_pickban_timeout, mark_pickban_help_shown, pickban_message_id, pickban_state,
-    pickban_timeout_sec, record_pickban_step, set_pickban_message_id, start_pickban_match,
+    all_matches_with_pickban_in_progress, apply_pickban_timeout, claim_pickban_message, forget_pickban_message,
+    mark_pickban_help_shown, pickban_message_id, pickban_state, pickban_timeout_sec, record_pickban_step, start_pickban_match,
 };
 use splat_db::week_start::match_thread;
 use splat_db::{Db, Error, PickbanKind};
@@ -22,9 +23,11 @@ use uuid::Uuid;
 use crate::interactions::{Action, Reply, SELECTED, sentence};
 use crate::jobs::JobCtx;
 use crate::match_thread::refresh_first_message;
-use crate::messages::{Button, ButtonStyle, Message, Select, SerenityMessenger, ThreadMessenger, neutralize};
+use crate::messages::{Button, ButtonStyle, Message, Select, SerenityMessenger, ThreadMessenger, UnknownMessage, neutralize};
 
 pub const STALE: &str = "Cette étape est passée : voyez le message de déroulé.";
+/// Texte d'un message de déroulé posté en double (perdant de la réservation), sans composants.
+pub const DUPLICATE: &str = "Déroulé en double : suivez l'autre message de déroulé du fil.";
 
 /// Suite de `v1:pickban:win` : `<manche 0..7><A|B>`.
 pub fn parse_win(s: &str) -> Option<(i32, Side)> {
@@ -82,28 +85,31 @@ async fn captain_side(db: &Db, user: Uuid, match_id: Uuid) -> Result<Option<Side
     splat_db::teams::captain_side(&mut *db.acquire().await?, user, t.team_a_id, t.team_b_id).await
 }
 
-/// Le message de déroulé suit l'état en base : réécrit, ou posté s'il manque. Un échec de modification l'oublie, pour
-/// que [`apply_timeouts`] en reposte un (message supprimé à la main, panne Discord).
+/// Le message de déroulé suit l'état en base : réécrit, ou posté s'il est à poster (lancé sans message retenu). Rien
+/// sans lancement par le bot. Deux posts concurrents : un seul est retenu (réservation atomique), l'autre est vidé de ses
+/// composants. Un message disparu (« Unknown Message ») redevient à poster ; une panne passagère le garde.
 pub async fn refresh_progress<G: ThreadMessenger>(db: &Db, gw: &G, match_id: Uuid) -> anyhow::Result<()> {
     let Some(t) = match_thread(db, match_id).await? else { return Ok(()) };
     let Some(thread) = &t.thread_id else { return Ok(()) };
+    let Some(current) = pickban_message_id(db, match_id).await? else { return Ok(()) };
     let (state, last) = pickban_state(db, match_id).await?;
     let n = splat_db::notices::match_notice(db, match_id).await?.ok_or(Error::MatchNotFound)?;
     let timeout = SignedDuration::from_secs(pickban_timeout_sec(db, match_id).await?.into());
     let msg = progress(match_id, &state, last.map(|l| l + timeout), [&n.team_a, &n.team_b]);
-    match pickban_message_id(db, match_id).await? {
-        Some(id) => {
-            if let Err(e) = gw.edit_message(thread, &id, &msg).await {
-                set_pickban_message_id(db, match_id, None).await?;
-                return Err(e);
-            }
+    if current.is_empty() {
+        let id = gw.post_message(thread, &msg).await?;
+        if !claim_pickban_message(db, match_id, &id).await? {
+            gw.edit_message(thread, &id, &Message::new(DUPLICATE)).await?;
         }
-        None => {
-            let id = gw.post_message(thread, &msg).await?;
-            set_pickban_message_id(db, match_id, Some(&id)).await?;
-        }
+        return Ok(());
     }
-    Ok(())
+    let edited = gw.edit_message(thread, &current, &msg).await;
+    if let Err(e) = &edited
+        && e.is::<UnknownMessage>()
+    {
+        forget_pickban_message(db, match_id, &current).await?;
+    }
+    edited
 }
 
 fn stage(id: &str) -> &str {
@@ -208,11 +214,13 @@ pub async fn start<G: ThreadMessenger>(db: &Db, gw: &G, user: Uuid, match_id: Uu
     }
     let reply = match start_pickban_match(db, match_id, user, now).await {
         Ok(()) => {
+            // Échec : journalisé, la tâche des délais poste le message manquant.
+            if let Err(e) = refresh_progress(db, gw, match_id).await {
+                tracing::warn!("déroulé du pick/ban du match {match_id} non posté : {e:#}");
+            }
             if let Err(e) = refresh_first_message(db, gw, match_id).await {
                 tracing::warn!("premier message du fil du match {match_id} non modifié : {e:#}");
             }
-            // Échec : la tâche des délais reposte le message manquant.
-            refresh_progress(db, gw, match_id).await?;
             Reply::Done
         }
         Err(e) => refusal(e)?,
@@ -263,9 +271,14 @@ fn random() -> f64 {
     (Uuid::new_v4().as_u64_pair().1 & ((1 << 53) - 1)) as f64 / (1u64 << 53) as f64
 }
 
+/// Matchs déjà signalés en échec : un seul `warn` par match tant qu'il échoue, puis `debug` (la boucle tourne toutes
+/// les 5 s).
+static FAILING: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Default::default);
+
 /// Délais dépassés de tous les pick/ban en cours (`apply_pickban_timeout` ne fait rien avant l'échéance ni si quelqu'un a
-/// joué entre-temps), puis message de déroulé mis à jour ; un message manquant est (re)posté. Un match en échec est
-/// journalisé sans bloquer les autres. Renvoie les matchs dont un délai a été appliqué.
+/// joué entre-temps), puis message de déroulé mis à jour ; un message à poster (lancé par le bot, jamais retenu ou
+/// disparu) est posté. Un match passé en cours sans lancement par le bot (import SplatNet) n'a pas de déroulé. Un match
+/// en échec est journalisé sans bloquer les autres. Renvoie les matchs dont un délai a été appliqué.
 pub async fn apply_timeouts<G: ThreadMessenger>(db: &Db, gw: &G, now: Timestamp) -> anyhow::Result<Vec<Uuid>> {
     let mut applied = vec![];
     for match_id in all_matches_with_pickban_in_progress(db).await? {
@@ -280,15 +293,27 @@ pub async fn apply_timeouts<G: ThreadMessenger>(db: &Db, gw: &G, now: Timestamp)
                 Some(e) => apply_pickban_timeout(db, match_id, e, now, random).await?.is_some(),
                 None => false,
             };
-            if timed_out || pickban_message_id(db, match_id).await?.is_none() {
+            if timed_out || pickban_message_id(db, match_id).await?.is_some_and(|id| id.is_empty()) {
                 refresh_progress(db, gw, match_id).await?;
             }
             anyhow::Ok(timed_out)
         };
-        match one.await {
+        let result = one.await;
+        let first_failure = {
+            let mut failing = FAILING.lock().unwrap();
+            match &result {
+                Ok(_) => {
+                    failing.remove(&match_id);
+                    false
+                }
+                Err(_) => failing.insert(match_id),
+            }
+        };
+        match result {
             Ok(true) => applied.push(match_id),
             Ok(false) => {}
-            Err(e) => tracing::warn!("délai du pick/ban du match {match_id} : {e:#}"),
+            Err(e) if first_failure => tracing::warn!("délai du pick/ban du match {match_id} : {e:#} (suivants en debug)"),
+            Err(e) => tracing::debug!("délai du pick/ban du match {match_id} : {e:#}"),
         }
     }
     Ok(applied)

@@ -6,8 +6,8 @@ use splat_bot::announcements::Env;
 use splat_bot::events::{Registry, process_batch};
 use splat_bot::interactions::{Action, Input, Reply, SELECTED, handle};
 use splat_bot::match_thread::first_message_buttons;
-use splat_bot::messages::{Message, Messenger, ThreadMessenger};
-use splat_bot::pickban::{STALE, apply_timeouts, help};
+use splat_bot::messages::{Message, Messenger, ThreadMessenger, UnknownMessage};
+use splat_bot::pickban::{DUPLICATE, STALE, apply_timeouts, help, refresh_progress};
 use splat_core::Mode;
 use splat_core::pickban::Phase;
 use splat_db::MatchStatus;
@@ -30,6 +30,9 @@ struct Sent {
 struct Log {
     posts: Vec<Sent>,
     edits: Vec<Sent>,
+    /// `edit_message` : message supprimé (« Unknown Message »), ou panne passagère.
+    gone: bool,
+    flaky: bool,
 }
 
 /// Messages numérotés 1000, 1001…
@@ -62,7 +65,12 @@ impl ThreadMessenger for Fake {
         Ok(id)
     }
     async fn edit_message(&self, _: &str, message_id: &str, msg: &Message) -> anyhow::Result<()> {
-        self.0.lock().unwrap().edits.push(sent(message_id, msg));
+        let mut log = self.0.lock().unwrap();
+        if log.gone {
+            return Err(UnknownMessage.into());
+        }
+        anyhow::ensure!(!log.flaky, "Discord en panne");
+        log.edits.push(sent(message_id, msg));
         Ok(())
     }
     async fn pin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
@@ -79,6 +87,10 @@ impl Fake {
     }
     fn edits(&self) -> Vec<Sent> {
         std::mem::take(&mut self.0.lock().unwrap().edits)
+    }
+    fn set(&self, gone: bool, flaky: bool) {
+        let mut log = self.0.lock().unwrap();
+        (log.gone, log.flaky) = (gone, flaky);
     }
     /// Dernier état du message de déroulé (1000 : le premier posté).
     fn progress(&self) -> Sent {
@@ -188,6 +200,14 @@ impl W {
 
     async fn phase(&self) -> Phase {
         pickban_state(&self.db, self.m).await.unwrap().0.phase
+    }
+
+    async fn message_id(&self) -> Option<String> {
+        sqlx::query_scalar("select discord_pickban_message_id from matches where id = $1")
+            .bind(self.m)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
     }
 
     async fn status(&self) -> String {
@@ -377,11 +397,53 @@ async fn delai_depasse_puis_reprise_apres_redemarrage(db: PgPool) {
     assert!(POOL.contains(&stage.as_str()));
     w.gw.edits();
 
-    // Message de déroulé perdu (supprimé, panne au lancement) : reposté au tour suivant, une seule fois.
-    sqlx::query("update matches set discord_pickban_message_id = null").execute(&w.db).await.unwrap();
+    // Panne passagère à la modification : le message est gardé, rien n'est reposté.
+    w.gw.set(false, true);
+    assert!(refresh_progress(&w.db, &w.gw, w.m).await.is_err());
+    assert_eq!(w.message_id().await.as_deref(), Some("1000"));
+    assert!(apply_timeouts(&w.db, &w.gw, mins(6)).await.unwrap().is_empty());
+    assert_eq!(w.gw.posts().len(), 1);
+    // Message supprimé à la main (« Unknown Message ») : à reposter, reposté au tour suivant, une seule fois.
+    w.gw.set(true, false);
+    assert!(refresh_progress(&w.db, &w.gw, w.m).await.is_err());
+    assert_eq!(w.message_id().await.as_deref(), Some(""));
+    w.gw.set(false, false);
     assert!(apply_timeouts(&w.db, &w.gw, mins(6)).await.unwrap().is_empty());
     assert!(apply_timeouts(&w.db, &w.gw, mins(6)).await.unwrap().is_empty());
     let posts = w.gw.posts();
     assert_eq!(posts.len(), 2);
     assert_eq!(posts[1].buttons, [w.win("1A").custom_id(), w.win("1B").custom_id()]);
+    assert_eq!(w.message_id().await.as_deref(), Some("1001"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn deux_posts_concurrents_un_seul_deroule_retenu(db: PgPool) {
+    let w = world(db).await;
+    w.started().await;
+    for _ in 0..5 {
+        // Message à poster (supprimé, ou lancement en cours) : le clic et la boucle le postent en même temps.
+        sqlx::query("update matches set discord_pickban_message_id = ''").execute(&w.db).await.unwrap();
+        let before = w.gw.posts().len();
+        w.gw.edits();
+        let (a, b) = tokio::join!(refresh_progress(&w.db, &w.gw, w.m), refresh_progress(&w.db, &w.gw, w.m));
+        a.unwrap();
+        b.unwrap();
+        let new: Vec<Sent> = w.gw.posts()[before..].to_vec();
+        let emptied: Vec<String> =
+            w.gw.edits().into_iter().filter(|e| e.content == DUPLICATE && e.buttons.is_empty()).map(|e| e.id).collect();
+        // Un seul message vivant : celui qui est retenu ; tout autre posté a été vidé.
+        let kept = w.message_id().await.unwrap();
+        assert!(new.iter().any(|p| p.id == kept));
+        assert_eq!(new.iter().filter(|p| !emptied.contains(&p.id)).map(|p| p.id.clone()).collect::<Vec<_>>(), [kept]);
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_en_cours_sans_lancement_par_le_bot_pas_de_deroule(db: PgPool) {
+    let w = world(db).await;
+    // Import SplatNet : match en cours sans lancement par le bot.
+    sqlx::query("update matches set status = 'in_progress'").execute(&w.db).await.unwrap();
+    assert!(apply_timeouts(&w.db, &w.gw, mins(10)).await.unwrap().is_empty());
+    assert!(w.gw.posts().is_empty());
+    assert_eq!(w.message_id().await, None);
 }
