@@ -16,6 +16,18 @@ pub struct Message {
     pub roles: Vec<String>,
     /// Une rangée de boutons (5 au plus), sous le message.
     pub buttons: Vec<Button>,
+    /// Un menu déroulant, sous les boutons.
+    pub select: Option<Select>,
+}
+
+/// Menu déroulant à choix unique (25 options au plus) ; la valeur choisie arrive dans
+/// `Input.fields[interactions::SELECTED]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Select {
+    pub custom_id: String,
+    pub placeholder: &'static str,
+    /// (valeur, libellé).
+    pub options: Vec<(String, String)>,
 }
 
 /// Bouton d'un message ; `custom_id` suit les conventions de [`crate::interactions`].
@@ -50,11 +62,23 @@ pub trait Messenger: Send + Sync {
 pub trait ThreadMessenger: Messenger {
     /// Comme `post_to_channel`, renvoie l'identifiant du message.
     fn post_message(&self, channel_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<String>> + Send;
-    /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide.
+    /// Remplace les boutons d'un message du bot, et son contenu s'il n'est pas vide. Message disparu : [`UnknownMessage`].
     fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn pin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn unpin_message(&self, channel_id: &str, message_id: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
+
+/// Erreur de `edit_message` : le message n'existe plus (supprimé à la main). Les autres échecs sont passagers.
+#[derive(Debug)]
+pub struct UnknownMessage;
+
+impl std::fmt::Display for UnknownMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("message inconnu de Discord")
+    }
+}
+
+impl std::error::Error for UnknownMessage {}
 
 /// Nom d'utilisateur (équipe, joueur, motif) inoffensif dans un message : plus de mention, de lien ni de mise en forme.
 pub fn neutralize(text: &str) -> String {
@@ -118,9 +142,20 @@ pub fn action_rows(buttons: &[Button]) -> Vec<serenity::CreateActionRow> {
     vec![serenity::CreateActionRow::Buttons(row)]
 }
 
+/// Boutons puis menu déroulant.
+fn components(msg: &Message) -> Vec<serenity::CreateActionRow> {
+    let mut rows = action_rows(&msg.buttons);
+    if let Some(s) = &msg.select {
+        let options = s.options.iter().map(|(value, label)| serenity::CreateSelectMenuOption::new(label, value)).collect();
+        let menu = serenity::CreateSelectMenu::new(&s.custom_id, serenity::CreateSelectMenuKind::String { options });
+        rows.push(serenity::CreateActionRow::SelectMenu(menu.placeholder(s.placeholder)));
+    }
+    rows
+}
+
 fn builder(msg: &Message) -> serenity::CreateMessage {
     let b = serenity::CreateMessage::new().content(&msg.content).allowed_mentions(allowed_mentions(msg));
-    if msg.buttons.is_empty() { b } else { b.components(action_rows(&msg.buttons)) }
+    if msg.buttons.is_empty() && msg.select.is_none() { b } else { b.components(components(msg)) }
 }
 
 impl Messenger for SerenityMessenger {
@@ -140,13 +175,19 @@ impl ThreadMessenger for SerenityMessenger {
         Ok(serenity::ChannelId::new(channel_id.parse()?).send_message(&self.0, builder(msg)).await?.id.to_string())
     }
     async fn edit_message(&self, channel_id: &str, message_id: &str, msg: &Message) -> anyhow::Result<()> {
-        let mut b = serenity::EditMessage::new().components(action_rows(&msg.buttons)).allowed_mentions(allowed_mentions(msg));
+        let mut b = serenity::EditMessage::new().components(components(msg)).allowed_mentions(allowed_mentions(msg));
         if !msg.content.is_empty() {
             b = b.content(&msg.content);
         }
         let id = serenity::MessageId::new(message_id.parse()?);
-        serenity::ChannelId::new(channel_id.parse()?).edit_message(&self.0, id, b).await?;
-        Ok(())
+        match serenity::ChannelId::new(channel_id.parse()?).edit_message(&self.0, id, b).await {
+            Ok(_) => Ok(()),
+            // Code JSON 10008 « Unknown Message ».
+            Err(serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(r))) if r.error.code == 10008 => {
+                Err(UnknownMessage.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
     async fn pin_message(&self, channel_id: &str, message_id: &str) -> anyhow::Result<()> {
         serenity::ChannelId::new(channel_id.parse()?).pin(&self.0, serenity::MessageId::new(message_id.parse()?)).await?;

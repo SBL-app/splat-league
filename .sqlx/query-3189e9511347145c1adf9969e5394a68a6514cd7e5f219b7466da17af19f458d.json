@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select discord_pickban_message_id from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "discord_pickban_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_pickban_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "3189e9511347145c1adf9969e5394a68a6514cd7e5f219b7466da17af19f458d"
+}

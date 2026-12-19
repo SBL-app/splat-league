@@ -20,6 +20,10 @@ pub fn first_message_buttons(match_id: Uuid, status: MatchStatus, imposed: bool,
         let custom_id = Action::ScoreStart(match_id).custom_id();
         buttons.push(Button { custom_id, label: "Saisir le score", style: ButtonStyle::Primary });
     }
+    if !imposed && status == MatchStatus::Scheduled {
+        let custom_id = Action::PickbanStart(match_id).custom_id();
+        buttons.push(Button { custom_id, label: "Lancer le match", style: ButtonStyle::Success });
+    }
     if postponable && matches!(status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
         let custom_id = Action::RequestPostponement(match_id).custom_id();
         buttons.push(Button { custom_id, label: "Demander un report", style: ButtonStyle::Secondary });

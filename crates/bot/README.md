@@ -188,6 +188,42 @@ est un `&'static str`) ; un score contesté sur le site garde ses boutons dans l
 « Transition de statut interdite : le match n'attend pas de validation ») ; un crash entre l'envoi et l'enregistrement peut doubler le message. Aucune permission
 supplémentaire.
 
+## Pick/ban dans le fil de match (#90)
+
+Le premier message du fil porte **Lancer le match** pour un match `scheduled` d'une semaine en pick/ban (capitaine
+des deux équipes) → `start_pickban_match`. Le bot poste alors un **message de déroulé** unique
+(`matches.discord_pickban_message_id`, migration `0017`), réécrit après chaque étape : manches jouées, cartes bannies,
+phase, équipe attendue, fin du délai (`<t:…:R>`). Phase `awaiting_result` : boutons **Équipe A** / **Équipe B**
+(n'importe quel capitaine, `v1:pickban:win:<match>:<manche><A|B>`) ; phase `ban` / `pick` : menu des cartes disponibles
+(`available_stages`, `v1:pickban:stage:<match>:<manche>`), que seul le capitaine du côté attendu peut utiliser. Chaque
+action → `record_pickban_step`, qui revalide tout sous verrou ; refus (mauvais côté, carte indisponible, hors phase) :
+réponse éphémère. Le numéro de manche du `custom_id` écarte un clic venu d'un message en retard (« Cette étape est
+passée »). En fin de pick/ban, `mark_awaiting_validation` enfile `match.score_submitted` : la validation passe par les
+boutons de #88. La première interaction d'un capitaine avec un pick/ban lui montre l'aide (SPEC §9 en 5 lignes, une
+fois par utilisateur : `users.pickban_help_shown_at`). Code : `crates/bot/src/pickban.rs`.
+
+**Délais** : tâche `pickban-timeouts`, sur sa propre boucle de 5 s (`jobs::fast_registry`, `jobs::FAST_PERIOD`) : pour
+chaque match en pick/ban `in_progress`, `apply_pickban_timeout` avec la phase courante (sans effet avant l'échéance,
+calculée depuis la dernière étape en base, ni si quelqu'un a joué entre-temps), puis le message de déroulé est réécrit.
+Aucune minuterie en mémoire : la reprise après redémarrage est le premier tour de la boucle. Un match en échec est
+journalisé en `warn` une fois, puis en `debug` tant qu'il échoue.
+
+**Message de déroulé** (`matches.discord_pickban_message_id`) : `null` sans lancement par le bot, `''` après le
+lancement tant qu'aucun message n'est retenu, sinon son identifiant. Le message est posté par le clic « Lancer le match »
+(un échec est journalisé) ; le tour de la boucle poste ceux qui restent à poster, mais **jamais** pour un match passé
+`in_progress` sans lancement par le bot (import SplatNet) : pas de déroulé orphelin. Deux posts concurrents (clic et
+boucle) : la réservation `… where discord_pickban_message_id = ''` n'en retient qu'un, l'autre est réécrit « Déroulé en
+double » sans composants. Seul un message disparu (« Unknown Message », code 10008 : `messages::UnknownMessage`)
+redevient à poster ; une panne passagère garde l'identifiant.
+
+Menus déroulants : `Message.select` (25 options au plus, valeurs uniques), la valeur choisie arrive dans
+`Input.fields[interactions::SELECTED]`. `validate_week_config` refuse une carte en double dans une liste ; cartes
+connues et uniques, une liste en a donc 25 au plus (Splatoon 3 en a 25).
+
+Limite connue : deux rafraîchissements concurrents du message peuvent s'appliquer dans le désordre (le suivant
+corrige).
+Aucune permission supplémentaire.
+
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
 
 **Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status, imposed, postponable)`,

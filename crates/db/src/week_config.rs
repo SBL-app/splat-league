@@ -80,6 +80,11 @@ pub fn validate_week_config(config: &WeekConfig) -> Result<()> {
                         return Err(invalid(format!("liste vide pour le mode {}", p.mode)));
                     }
                     stages.iter().try_for_each(|s| check_stage(s))?;
+                    // Cartes connues et sans doublon : 25 au plus, ce qu'exige le menu du bot (valeurs uniques, 25 options).
+                    let mut unique = HashSet::new();
+                    if let Some(s) = stages.iter().find(|s| !unique.insert(*s)) {
+                        return Err(invalid(format!("carte en double pour le mode {} : {s}", p.mode)));
+                    }
                 }
             }
             match games.iter().find(|g| !seen.contains(&g.1)) {
@@ -393,6 +398,8 @@ mod tests {
         assert!(validate_week_config(&pb(STAGES[0].id, 1, empty)).is_err());
         let unknown = vec![pools[0].clone(), WeekPool { mode: Mode::RM, stages: Some(vec!["nope".into()]) }];
         assert!(validate_week_config(&pb(STAGES[0].id, 1, unknown)).is_err());
+        let twice = vec![pools[0].clone(), WeekPool { mode: Mode::RM, stages: Some(vec![STAGES[1].id.into(); 2]) }];
+        assert!(validate_week_config(&pb(STAGES[0].id, 1, twice)).is_err());
     }
 
     #[test]

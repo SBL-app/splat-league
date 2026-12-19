@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'in_progress', discord_pickban_message_id = '' where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b18fa291c55ca0050156070c3f3173190be4a51de1c1b622e620b1ced12b04aa"
+}
