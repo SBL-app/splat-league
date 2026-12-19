@@ -131,10 +131,23 @@ pub async fn start_playoffs(db: &Db, division_id: Uuid) -> Result<(usize, usize)
     Ok((rounds as usize, first.len()))
 }
 
+/// Divisions dont les playoffs sont en cours : semaines de playoffs créées, saison en cours.
+pub async fn divisions_in_playoffs(db: &Db) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "select d.id from divisions d join seasons s on s.id = d.season_id
+         where s.status = 'running' and exists (select 1 from weeks w where w.division_id = d.id and w.kind = 'playoff')
+         order by d.id"
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 /// À appeler après chaque validation ou forfait d'un match de playoffs : crée le tour suivant quand le tour courant
 /// est complet. Idempotent. Renvoie le nombre de matchs créés.
 pub async fn advance_playoffs(db: &Db, division_id: Uuid) -> Result<usize> {
     let mut tx = db.begin().await?;
+    // Sérialise les appels concurrents (staff et tâche du bot) : le second voit le tour créé et ne fait rien.
+    sqlx::query!("select id from divisions where id = $1 for update", division_id).fetch_one(&mut *tx).await?;
     let ms: Vec<_> = division_matches(&mut tx, division_id).await?.into_iter().filter(|m| m.kind == MatchKind::Playoff).collect();
     let Some(round) = ms.iter().filter_map(|m| m.playoff_round).max() else { return Ok(0) };
     let current: Vec<_> = ms.into_iter().filter(|m| m.playoff_round == Some(round)).collect();

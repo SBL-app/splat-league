@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.id from divisions d join seasons s on s.id = d.season_id\n         where s.status = 'running' and exists (select 1 from weeks w where w.division_id = d.id and w.kind = 'playoff')\n         order by d.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7e6aff58283651a8a45cc1f1321333945f351cb6069e46afad8a4181964da9ac"
+}
