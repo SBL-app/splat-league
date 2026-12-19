@@ -8,9 +8,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let env = read_bot_env(&std::env::vars().collect()).map_err(anyhow::Error::msg)?;
     let db = splat_db::connect(&env.database_url).await?;
-    let gateway_ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let data =
-        Data { db: db.clone(), version: env.version, site_url: env.site_url.clone(), gateway_ready: gateway_ready.clone() };
+    let data = Data { db: db.clone(), version: env.version, site_url: env.site_url.clone() };
 
     // Un seul signal d'arrêt pour les tâches planifiées et la file d'événements.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -44,7 +42,12 @@ async fn main() -> anyhow::Result<()> {
     let handlers = splat_bot::event_registry(&db, client.http.clone(), &env.site_url);
     let events = tokio::spawn(splat_bot::events::run(db.clone(), handlers, events_stop));
     if let Some(url) = env.push_url {
-        tokio::spawn(splat_bot::heartbeat::run(url, env.push_interval, gateway_ready, stop_tx.subscribe()));
+        let shards = client.shard_manager.clone();
+        let ready = move || {
+            let shards = shards.clone();
+            async move { splat_bot::heartbeat::gateway_ready(&shards).await }
+        };
+        tokio::spawn(splat_bot::heartbeat::run(url, env.push_interval, ready, stop_tx.subscribe()));
     }
 
     let shards = client.shard_manager.clone();
@@ -85,17 +88,8 @@ async fn on_error(err: poise::FrameworkError<'_, Data, Error>) {
     }
 }
 
-/// Heartbeat (état de la passerelle) ; boutons et modales (`interactions`) ; commande enregistrée côté Discord mais inconnue de ce binaire (liste obsolète).
+/// Boutons et modales (`interactions`) ; commande enregistrée côté Discord mais inconnue de ce binaire (liste obsolète).
 async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) -> Result<(), Error> {
-    // État de la passerelle pour le heartbeat : prêt au `ready`, puis suit les changements d'étape du shard.
-    let ready = &framework.user_data.gateway_ready;
-    match event {
-        serenity::FullEvent::Ready { .. } => ready.store(true, std::sync::atomic::Ordering::Relaxed),
-        serenity::FullEvent::ShardStageUpdate { event } => {
-            ready.store(event.new == serenity::ConnectionStage::Connected, std::sync::atomic::Ordering::Relaxed)
-        }
-        _ => {}
-    }
     let serenity::FullEvent::InteractionCreate { interaction } = event else { return Ok(()) };
     if let serenity::Interaction::Command(cmd) = interaction {
         if !framework.options.commands.iter().any(|c| c.name == cmd.data.name) {

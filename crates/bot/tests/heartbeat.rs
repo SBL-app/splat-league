@@ -35,7 +35,8 @@ async fn n_emet_que_si_la_passerelle_est_prete() {
     let (url, hits) = fake_kuma("200 OK");
     let ready = Arc::new(AtomicBool::new(false));
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let task = tokio::spawn(heartbeat::run(url, PERIOD, ready.clone(), stop_rx));
+    let flag = ready.clone();
+    let task = tokio::spawn(heartbeat::run(url, PERIOD, move || std::future::ready(flag.load(Ordering::SeqCst)), stop_rx));
 
     tokio::time::sleep(PERIOD * 6).await;
     assert_eq!(hits.load(Ordering::SeqCst), 0, "aucun push avant le ready");
@@ -45,12 +46,12 @@ async fn n_emet_que_si_la_passerelle_est_prete() {
     let sent = hits.load(Ordering::SeqCst);
     assert!(sent >= 2, "un push par période une fois prêt ({sent})");
 
-    // Passerelle perdue : plus rien.
+    // Passerelle perdue : plus rien, à un push près encore en vol au moment de la bascule.
     ready.store(false, Ordering::SeqCst);
-    tokio::time::sleep(PERIOD * 2).await;
     let before = hits.load(Ordering::SeqCst);
-    tokio::time::sleep(PERIOD * 4).await;
-    assert_eq!(hits.load(Ordering::SeqCst), before);
+    tokio::time::sleep(PERIOD * 6).await;
+    let after = hits.load(Ordering::SeqCst);
+    assert!(after <= before + 1, "plus de push après la perte de la passerelle ({before} -> {after})");
 
     stop_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
@@ -60,7 +61,7 @@ async fn n_emet_que_si_la_passerelle_est_prete() {
 async fn un_echec_n_arrete_pas_la_boucle() {
     let (url, hits) = fake_kuma("500 Internal Server Error");
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let task = tokio::spawn(heartbeat::run(url, PERIOD, Arc::new(AtomicBool::new(true)), stop_rx));
+    let task = tokio::spawn(heartbeat::run(url, PERIOD, || std::future::ready(true), stop_rx));
     tokio::time::sleep(PERIOD * 6).await;
     assert!(hits.load(Ordering::SeqCst) >= 2, "réessaie à chaque période malgré les 500");
     assert!(!task.is_finished());

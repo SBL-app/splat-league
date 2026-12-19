@@ -39,8 +39,6 @@ pub struct Data {
     pub version: String,
     /// URL du site (`SITE_URL`), vide si non configurée : les réponses omettent alors les liens.
     pub site_url: String,
-    /// Passerelle Discord prête (`ready` reçu, shard connecté) : conditionne le heartbeat.
-    pub gateway_ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 pub type Error = anyhow::Error;
 pub type Context<'a> = poise::Context<'a, Data, Error>;

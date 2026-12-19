@@ -48,15 +48,17 @@ impl AppState {
 }
 
 /// Sonde de supervision (#40). Réponse publique : ni détail d'erreur, ni nom d'hôte, ni latence.
-/// 200 si la base répond en moins de 2 s et qu'aucune migration embarquée n'est en attente, sinon 503.
+/// 200 si la base répond (ping et migrations en moins de 2 s au total) et qu'aucune migration embarquée n'est en attente, sinon 503.
 async fn healthz(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
-    let timeout = std::time::Duration::from_secs(2);
-    let ping = tokio::time::timeout(timeout, splat_db::ping(&state.db)).await;
-    let database_ok = matches!(ping, Ok(Ok(_)));
-    let migrations = match database_ok {
-        true => tokio::time::timeout(timeout, splat_db::migration_status(&state.db)).await.ok().and_then(Result::ok),
-        false => None,
+    // Un seul délai pour les deux requêtes : le client du HEALTHCHECK coupe à 3 s.
+    let (mut database_ok, mut migrations) = (false, None);
+    let checks = async {
+        if splat_db::ping(&state.db).await.is_ok() {
+            database_ok = true;
+            migrations = splat_db::migration_status(&state.db).await.ok();
+        }
     };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), checks).await;
     let ok = migrations.is_some_and(|m| m.pending == 0);
     let body = serde_json::json!({
         "status": if ok { "ok" } else { "degraded" },
