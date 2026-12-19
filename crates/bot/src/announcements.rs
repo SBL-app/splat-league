@@ -198,20 +198,15 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
     notify_staff_at(env, ev.organization_id, Some(division), &text, &path).await
 }
 
-/// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé (un refus est
-/// journalisé, pas réessayé : il ne bloquerait que les autres capitaines).
-async fn notify_captains<M: Messenger>(
-    env: &Env<M>,
-    thread: Option<&str>,
-    captains: &[String],
-    text: &str,
-) -> anyhow::Result<()> {
+/// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé. Jamais fatal
+/// (échecs journalisés) : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
+async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) {
     let captains: Vec<String> = captains.iter().filter(|c| user_mention(c).is_some()).cloned().collect();
     if let Some(thread) = thread {
         let mentions: Vec<String> = captains.iter().filter_map(|c| user_mention(c)).collect();
         let msg = Message { users: captains.clone(), ..Message::new(format!("{} {text}", mentions.join(" ")).trim_start()) };
         match env.discord.post_to_channel(thread, &msg).await {
-            Ok(()) => return Ok(()),
+            Ok(()) => return,
             Err(e) => tracing::warn!("fil {thread} inaccessible, repli en message privé : {e:#}"),
         }
     }
@@ -220,11 +215,10 @@ async fn notify_captains<M: Messenger>(
             tracing::warn!("message privé au capitaine {captain} impossible : {e:#}");
         }
     }
-    Ok(())
 }
 
 /// `match.import_divergent` `{match_id, manual: {a, b}}` : l'import SplatNet a validé un score différent de celui saisi
-/// à la main. Capitaines des deux équipes dans le fil privé du match (à défaut en message privé), puis le staff.
+/// à la main. Le staff, puis les capitaines des deux équipes dans le fil privé du match (à défaut en message privé).
 pub async fn handle_import_divergent<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let match_id = payload_id(ev, "match_id")?;
     let Some(n) = notices::match_notice(&env.db, match_id).await? else { return Ok(()) };
@@ -243,12 +237,13 @@ pub async fn handle_import_divergent<M: Messenger>(env: &Env<M>, ev: &BotEventRo
     );
     let mut captains = notices::team_target(&env.db, t.team_a_id).await?.captains;
     captains.extend(notices::team_target(&env.db, t.team_b_id).await?.captains);
-    notify_captains(env, t.thread_id.as_deref(), &captains, &text).await?;
-    notify_staff_at(env, n.organization_id, Some(n.division_id), &text, &format!("/matchs/{match_id}")).await
+    notify_staff_at(env, n.organization_id, Some(n.division_id), &text, &format!("/matchs/{match_id}")).await?;
+    notify_captains(env, t.thread_id.as_deref(), &captains, &text).await;
+    Ok(())
 }
 
-/// `team.no_nintendo_link` `{season_team_id}` : plus aucun joueur de l'équipe n'est lié à Nintendo. Capitaines en
-/// message privé, puis le staff. Rien si un joueur s'est lié depuis.
+/// `team.no_nintendo_link` `{season_team_id}` : plus aucun joueur de l'équipe n'est lié à Nintendo. Le staff, puis les
+/// capitaines en message privé. Rien si un joueur s'est lié depuis.
 pub async fn handle_team_no_link<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let team = payload_id(ev, "season_team_id")?;
     let Some(n) = notices::team_notice(&env.db, team).await? else { return Ok(()) };
@@ -257,13 +252,14 @@ pub async fn handle_team_no_link<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -
     }
     let name = neutralize(&n.name);
     let captains = notices::team_target(&env.db, team).await?.captains;
+    let staff = format!("Plus aucun joueur de **{name}** n'est lié à Nintendo : import automatique impossible pour ses matchs.");
+    notify_staff(env, n.organization_id, n.division_id, &staff).await?;
     let text = format!(
         "Plus aucun joueur de **{name}** n'a lié son compte Nintendo : l'import automatique des résultats ne fonctionnera \
          plus pour vos matchs. Un joueur peut lier son compte depuis le site."
     );
-    notify_captains(env, None, &captains, &text).await?;
-    let text = format!("Plus aucun joueur de **{name}** n'est lié à Nintendo : import automatique impossible pour ses matchs.");
-    notify_staff(env, n.organization_id, n.division_id, &text).await
+    notify_captains(env, None, &captains, &text).await;
+    Ok(())
 }
 
 macro_rules! register_all {

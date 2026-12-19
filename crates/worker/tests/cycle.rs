@@ -308,6 +308,36 @@ async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     assert_eq!(events(&db).await.len(), 1);
 }
 
+/// Événements refusés au commit : la transaction de l'import échoue (constraint trigger différé).
+async fn fail_on_bot_event_commit(db: &PgPool) {
+    for sql in [
+        "create function boom() returns trigger language plpgsql as $$ begin raise exception 'boom'; end $$",
+        "create constraint trigger boom after insert on bot_events deferrable initially deferred for each row execute function boom()",
+    ] {
+        sqlx::query(sql).execute(db).await.unwrap();
+    }
+}
+
+/// Litige de l'import en échec au commit : ni litige, ni statut, ni événement.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn rollback_litige_aucun_evenement(db: PgPool) {
+    let s = seed(&db).await;
+    fail_on_bot_event_commit(&db).await;
+    let mut with_ringer = seen(&["a1", "a2", "a3"]);
+    with_ringer.push(ImportedPlayer { npln_id: "n-zz".into(), name: "Ringer#9".into() });
+    let fake = Fake::new(vec![
+        battle(0, "s1", Side::A),
+        battle_with(10, "s2", Side::A, with_ringer),
+        battle(20, "s3", Side::A),
+        battle(30, "s4", Side::A),
+    ]);
+    assert!(matches!(cycle(&db, &fake, 45).await[0].1, CycleOutcome::Error(_)));
+    assert_eq!(status(&db, s.match_id).await, "scheduled");
+    let n: i64 = sqlx::query_scalar("select count(*) from disputes").fetch_one(&db).await.unwrap();
+    assert_eq!(n, 0);
+    assert!(events(&db).await.is_empty());
+}
+
 /// Échec à la validation de la transaction (après l'enfilage) : ni décision, ni événement.
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn rollback_aucun_evenement(db: PgPool) {
@@ -325,12 +355,7 @@ async fn rollback_aucun_evenement(db: PgPool) {
         .await
         .unwrap();
     }
-    for sql in [
-        "create function boom() returns trigger language plpgsql as $$ begin raise exception 'boom'; end $$",
-        "create constraint trigger boom after insert on bot_events deferrable initially deferred for each row execute function boom()",
-    ] {
-        sqlx::query(sql).execute(&db).await.unwrap();
-    }
+    fail_on_bot_event_commit(&db).await;
     let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
     assert!(matches!(cycle(&db, &fake, 45).await[0].1, CycleOutcome::Error(_)));
     assert_eq!(status(&db, s.match_id).await, "awaiting_validation");

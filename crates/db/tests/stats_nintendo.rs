@@ -144,6 +144,13 @@ async fn equipe_sans_joueur_lie_enfilee_dans_la_transaction(db: PgPool) {
     let (linked, b) = s.team_with_players(season, "B", None, 1).await;
     link_nintendo(&s.db, &[9u8; 32], b[0], "t").await.unwrap();
 
+    // Import facultatif : une équipe sans joueur lié est normale, pas d'alerte.
+    let mut tx = s.db.begin().await.unwrap();
+    assert!(enqueue_teams_without_link(&mut tx, &[st, linked]).await.unwrap().is_empty());
+    tx.commit().await.unwrap();
+    assert!(s.events().await.is_empty());
+
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
     let mut tx = s.db.begin().await.unwrap();
     assert_eq!(enqueue_teams_without_link(&mut tx, &[st, linked]).await.unwrap(), [st]);
     tx.rollback().await.unwrap();
