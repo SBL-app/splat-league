@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select status in ('validated', 'disputed', 'forfeit', 'not_played')\n                      or exists (select 1 from games where match_id = $1) as \"decided!\"\n               from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "decided!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6e2c5de93e2bf976c36bac920f158e50c4c0636929730a55af3dc7c70be97e7e"
+}

@@ -13,6 +13,7 @@
       <td>{{ d.division }}</td><td>{{ d.reason }}</td><td>{{ d.when }}</td>
       <td><span class="queue-actions">
         <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a>
+        <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}/parties">Parties importées</a>
         {% if d.can_postpone %}<form method="post" action="/admin/a-traiter/{{ d.match_id }}/reporter">{% call ui::button(variant="secondary") %}Reporter en rattrapage{% endcall %}</form>{% endif %}
       </span></td>
     </tr>
