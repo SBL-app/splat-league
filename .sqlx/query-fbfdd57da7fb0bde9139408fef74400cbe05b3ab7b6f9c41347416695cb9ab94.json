@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set score_announced_for = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fbfdd57da7fb0bde9139408fef74400cbe05b3ab7b6f9c41347416695cb9ab94"
+}

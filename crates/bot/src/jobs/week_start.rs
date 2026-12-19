@@ -110,7 +110,7 @@ async fn announce_week<G: ThreadGateway>(
                 set_match_thread(db, m.match_id, &t).await?;
                 add_members(db, gw, m.match_id, &t).await?;
                 let first = Message {
-                    buttons: first_message_buttons(m.match_id, m.status),
+                    buttons: first_message_buttons(m.match_id, m.status, !matches!(config, Some(WeekConfig::Pickban { .. }))),
                     ..Message::new(first_message(w, &dates, config.as_ref(), link(site_url, m.match_id)))
                 };
                 let id = gw.post_message(&t, &first).await?;

@@ -51,16 +51,19 @@ pub(crate) async fn enqueue_result_final(conn: &mut PgConnection, org: Uuid, mat
     Ok(())
 }
 
-/// Passe le match en attente de validation adverse (aussi utilisée par le pick/ban).
+/// Passe le match en attente de validation adverse (aussi utilisée par le pick/ban) et enfile `match.score_submitted`
+/// (message du score dans le fil, #88), dans la transaction de l'appelant.
 pub async fn mark_awaiting_validation(conn: &mut PgConnection, match_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
-    sqlx::query!(
-        "update matches set status = 'awaiting_validation', reported_by = $2, validation_deadline = $3 where id = $1",
+    let org = sqlx::query_scalar!(
+        "update matches set status = 'awaiting_validation', reported_by = $2, validation_deadline = $3 where id = $1
+         returning organization_id",
         match_id,
         by_user_id,
         ts(now + SCORE_AUTO_VALIDATION) as _
     )
-    .execute(conn)
+    .fetch_one(&mut *conn)
     .await?;
+    enqueue_bot_event(conn, org, "match.score_submitted", &serde_json::json!({ "match_id": match_id })).await?;
     Ok(())
 }
 
