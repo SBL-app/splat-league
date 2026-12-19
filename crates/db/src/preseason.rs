@@ -434,3 +434,129 @@ pub async fn regenerate_preseason_round(db: &Db, season_id: Uuid, round: i32, op
     tx.commit().await?;
     Ok(out)
 }
+
+/// Configuration de la pré-saison d'une saison (#25, US 1, 2, 13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreseasonConfig {
+    pub rounds: i32,
+    /// `AAAA-MM-JJ` : un lundi antérieur au premier lundi de la saison régulière.
+    pub first_monday: String,
+    pub required: bool,
+    /// `None` : ⌈rondes / 2⌉ si la pré-saison est obligatoire.
+    pub min_matches: Option<i32>,
+}
+
+/// Une ronde du conteneur, vue du back-office.
+#[derive(Debug, Clone)]
+pub struct PreseasonRound {
+    pub index: i32,
+    pub starts_at: crate::Ts,
+    /// Matchs ou bye déjà créés.
+    pub generated: bool,
+    /// Un match planifié ou sorti de « non planifié » : régénération refusée (même règle que
+    /// [`regenerate_preseason_round`]).
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreseasonAdmin {
+    pub config: Option<PreseasonConfig>,
+    /// Équipes inscrites : base du nombre de rondes suggéré.
+    pub team_count: usize,
+    /// Vide tant que le conteneur n'est pas créé.
+    pub rounds: Vec<PreseasonRound>,
+}
+
+/// Lecture du back-office de la saison. Lecture seule.
+pub async fn preseason_admin(db: &Db, season_id: Uuid) -> Result<PreseasonAdmin> {
+    let mut conn = db.acquire().await?;
+    let s = sqlx::query!(
+        r#"select preseason_rounds, preseason_first_monday::text as "first_monday", preseason_required, preseason_min_matches,
+                  (select count(*) from season_teams st where st.season_id = s.id) as "teams!"
+           from seasons s where id = $1"#,
+        season_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Error::SeasonNotFound)?;
+    let rounds = sqlx::query!(
+        r#"select w.index, w.starts_at as "starts_at: crate::Ts",
+                  exists (select 1 from matches m where m.week_id = w.id)
+                  or exists (select 1 from preseason_byes b where b.week_id = w.id) as "generated!",
+                  exists (select 1 from matches m where m.week_id = w.id
+                          and (m.scheduled_at is not null or m.status <> 'unscheduled')) as "locked!"
+           from weeks w join divisions d on d.id = w.division_id
+           where d.season_id = $1 and d.kind = 'preseason' order by w.index"#,
+        season_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(PreseasonAdmin {
+        config: s.preseason_rounds.zip(s.first_monday).map(|(rounds, first_monday)| PreseasonConfig {
+            rounds,
+            first_monday,
+            required: s.preseason_required,
+            min_matches: s.preseason_min_matches,
+        }),
+        team_count: s.teams as usize,
+        rounds: rounds
+            .into_iter()
+            .map(|r| PreseasonRound { index: r.index, starts_at: r.starts_at, generated: r.generated, locked: r.locked })
+            .collect(),
+    })
+}
+
+/// Écrit la configuration (`None` : pas de pré-saison). Saison en brouillon ou en inscription. Une fois une ronde
+/// générée, le nombre de rondes et le premier lundi sont figés ; avant, un conteneur vide est supprimé pour être
+/// recréé à la génération de la ronde 1.
+pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&PreseasonConfig>) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let s = lock_season(&mut tx, season_id).await?;
+    if !matches!(s.status, SeasonStatus::Draft | SeasonStatus::Registration) {
+        return Err(Error::SeasonNotEditable(s.status));
+    }
+    let invalid = |m: &str| Err(Error::InvalidSetting(m.into()));
+    if let Some(c) = config {
+        if c.rounds < 1 {
+            return invalid("au moins une ronde");
+        }
+        match c.first_monday.parse::<jiff::civil::Date>() {
+            Err(_) => return invalid("premier lundi de la pré-saison : date attendue (AAAA-MM-JJ)"),
+            Ok(d) if d.weekday() != jiff::civil::Weekday::Monday => return invalid("la pré-saison commence un lundi"),
+            Ok(d) if d >= s.first_monday.to_jiff() => return invalid("la pré-saison commence avant la saison régulière"),
+            Ok(_) => {}
+        }
+        if c.min_matches.is_some_and(|m| !(0..=c.rounds).contains(&m)) {
+            return invalid("le minimum de matchs est compris entre 0 et le nombre de rondes");
+        }
+    }
+    let unchanged =
+        (s.rounds, s.preseason_first_monday.as_deref()) == (config.map(|c| c.rounds), config.map(|c| &*c.first_monday));
+    if let Some(container) = container_id(&mut tx, season_id).await?.filter(|_| !unchanged) {
+        let used = sqlx::query_scalar!(
+            r#"select exists (select 1 from matches m join weeks w on w.id = m.week_id where w.division_id = $1)
+                   or exists (select 1 from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1)
+                   as "used!""#,
+            container
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if used {
+            return invalid("une ronde est déjà générée : nombre de rondes et premier lundi ne changent plus");
+        }
+        sqlx::query!("delete from divisions where id = $1", container).execute(&mut *tx).await?;
+    }
+    sqlx::query!(
+        "update seasons set preseason_rounds = $2, preseason_first_monday = $3::text::date, preseason_required = $4,
+                preseason_min_matches = $5 where id = $1",
+        season_id,
+        config.map(|c| c.rounds),
+        config.map(|c| c.first_monday.clone()),
+        config.is_some_and(|c| c.required),
+        config.and_then(|c| c.min_matches)
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}

@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block head %}<link rel="stylesheet" href="/admin-placement.css"><script src="/admin-placement.js" defer></script>{% endblock %}
 {% block content %}
 {% let sid = overview.season.id %}
 <nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › Placement</nav>
@@ -6,14 +8,30 @@
 {% if saved %}<p role="status">Placement enregistré.</p>{% endif %}
 {% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
 
+{% if has_preseason && !open_divisions.is_empty() %}
+<form method="get" action="/admin/saisons/{{ sid }}/placement" class="placement-proposal">
+  <h2>Proposition issue de la pré-saison</h2>
+  <div class="placement-sizes">
+    {% for c in columns %}{% if !c.has_schedule %}
+    {% call ui::field(label=format!("Taille — {}", c.name), for_id=format!("taille-{}", c.id)) %}
+    <input id="taille-{{ c.id }}" name="taille_{{ c.id }}" type="number" min="1" required value="{{ c.size }}">
+    {% endcall %}
+    {% endif %}{% endfor %}
+  </div>
+  {% call ui::button(variant="secondary") %}Proposer un placement{% endcall %}
+</form>
+{% if proposed %}<p role="status">Proposition appliquée aux listes ci-dessous : rien n'est enregistré avant « Enregistrer le placement ».</p>{% endif %}
+{% endif %}
+
+<div class="placement-layout">
 <form method="post" action="/admin/saisons/{{ sid }}/placement">
   <div class="placement-board">
     {% for c in columns %}
     <section class="placement-column" aria-labelledby="col-{{ c.id }}">
-      <h2 id="col-{{ c.id }}">{{ c.rank }}. {{ c.name }}</h2>
+      <h2 id="col-{{ c.id }}">{{ c.rank }}. {{ c.name }} <small>({{ c.teams.len() }})</small></h2>
       {% if c.has_schedule %}<p>Calendrier généré : lecture seule.</p>{% endif %}
       {% if c.teams.is_empty() %}<p>Aucune équipe.</p>{% endif %}
-      <ul>
+      <ul{% if !c.has_schedule %} data-division="{{ c.id }}"{% endif %}>
         {% for t in c.teams %}{% include "admin/placement_team.html" %}{% endfor %}
       </ul>
     </section>
@@ -21,11 +39,22 @@
     <section class="placement-column" aria-labelledby="col-unplaced">
       <h2 id="col-unplaced">À placer</h2>
       {% if unplaced.is_empty() %}<p>Aucune équipe à placer.</p>{% endif %}
-      <ul>
+      <ul data-division="">
         {% for t in unplaced %}{% include "admin/placement_team.html" %}{% endfor %}
       </ul>
     </section>
+    {% if has_preseason %}
+    <section class="placement-column" aria-labelledby="col-ineligible">
+      <h2 id="col-ineligible">Non éligible</h2>
+      {% if ineligible.is_empty() %}<p>Aucune équipe non éligible.</p>{% endif %}
+      <ul data-division="">
+        {% for t in ineligible %}{% include "admin/placement_team.html" %}{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
   </div>
-  {% if has_editable %}<p><button type="submit">Enregistrer le placement</button></p>{% endif %}
+  {% if has_editable %}<p>{% call ui::button() %}Enregistrer le placement{% endcall %}</p>{% endif %}
 </form>
+<aside id="detail" class="placement-detail" tabindex="-1" aria-label="Détail de l'équipe">{% if let Some(d) = detail %}{% include "admin/placement_detail.html" %}{% endif %}</aside>
+</div>
 {% endblock %}

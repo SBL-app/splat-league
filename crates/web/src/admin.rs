@@ -10,6 +10,8 @@ use serde::Deserialize;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
 use splat_db::placement::{self, PlacementRow};
+use splat_db::preseason::{self, PreseasonConfig};
+use splat_db::preseason_placement::{self as preseason_placement, PreseasonMatchStatus, PreseasonTeamDetail};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
 use splat_db::{Error, League, SeasonStatus, UserRef, WeekKind, season};
@@ -261,7 +263,53 @@ struct SeasonPage {
     overview: SeasonOverview,
     divisions: Vec<DivisionView>,
     transitions: Vec<(&'static str, &'static str)>,
+    preseason: PreseasonView,
     error: Option<String>,
+}
+
+struct PreseasonRoundView {
+    index: i32,
+    starts: String,
+    generated: bool,
+    locked: bool,
+    /// Prochaine ronde à générer.
+    next: bool,
+}
+
+/// Configuration et rondes de la pré-saison (#25).
+struct PreseasonView {
+    config: Option<PreseasonConfig>,
+    team_count: usize,
+    /// ⌈log₂ N⌉ (`suggested_swiss_rounds`).
+    suggested: usize,
+    /// ⌈rondes / 2⌉ pour les rondes configurées, ou suggérées.
+    default_min: usize,
+    rounds: Vec<PreseasonRoundView>,
+}
+
+async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonView, AppError> {
+    use splat_core::swiss::seeding::{default_min_preseason_matches, suggested_swiss_rounds};
+    let a = preseason::preseason_admin(&state.db, season_id).await?;
+    let tz = current_organization(state).await?.timezone;
+    let suggested = suggested_swiss_rounds(a.team_count);
+    let mut previous_generated = true;
+    let rounds = a
+        .rounds
+        .iter()
+        .map(|r| {
+            let next = !r.generated && previous_generated;
+            previous_generated = r.generated;
+            PreseasonRoundView {
+                index: r.index,
+                starts: fmt_date(&r.starts_at, &tz),
+                generated: r.generated,
+                locked: r.locked,
+                next,
+            }
+        })
+        .collect();
+    let default_min = default_min_preseason_matches(a.config.as_ref().map_or(suggested, |c| c.rounds as usize));
+    Ok(PreseasonView { config: a.config, team_count: a.team_count, suggested, default_min, rounds })
 }
 
 #[derive(Deserialize, Default)]
@@ -318,7 +366,8 @@ async fn season_page(
     let error = error.filter(|e| e.1.is_none()).map(|e| e.0);
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, error }))
+    let preseason = preseason_view(state, overview.season.id).await?;
+    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, preseason, error }))
 }
 
 pub async fn season(
@@ -465,6 +514,82 @@ pub async fn division_action(
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PreseasonForm {
+    enabled: Option<String>,
+    rounds: String,
+    first_monday: String,
+    required: Option<String>,
+    min_matches: String,
+}
+
+/// POST /admin/saisons/{id}/pre-saison : configuration (case décochée = pas de pré-saison).
+pub async fn preseason_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Form(f): Form<PreseasonForm>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let user = viewer_of(&state, user.clone()).await?;
+    let min_matches = match f.min_matches.trim() {
+        "" => Ok(None),
+        m => m.parse().map(Some),
+    };
+    let config = match (f.enabled, f.rounds.trim().parse(), min_matches) {
+        (None, _, _) => None,
+        (Some(_), Ok(rounds), Ok(min_matches)) => Some(PreseasonConfig {
+            rounds,
+            first_monday: f.first_monday.trim().into(),
+            required: f.required.is_some(),
+            min_matches,
+        }),
+        _ => {
+            let e = Some(("Nombre de rondes et minimum de matchs : nombres entiers attendus.".to_string(), None));
+            return season_page(&state, user, &id, SeasonQuery::default(), e).await;
+        }
+    };
+    outcome(&state, user, &id, None, preseason::set_preseason_config(&state.db, sid, config.as_ref()).await).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct RoundForm {
+    op: String,
+}
+
+/// POST /admin/saisons/{id}/pre-saison/rondes/{ronde} : `op` = generer (la ronde 1 crée d'abord le conteneur) ou
+/// regenerer.
+pub async fn preseason_round_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path((id, round)): Path<(String, String)>,
+    Form(f): Form<RoundForm>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let round: i32 = round.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))?;
+    let db = &state.db;
+    let r = match f.op.as_str() {
+        "regenerer" => preseason::regenerate_preseason_round(db, sid, round, Default::default()).await.map(|_| ()),
+        "generer" => {
+            async {
+                if round == 1 {
+                    preseason::create_preseason(db, sid).await?;
+                }
+                preseason::generate_preseason_round(db, sid, round, Default::default()).await.map(|_| ())
+            }
+            .await
+        }
+        _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Opération inconnue")),
+    };
+    outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, r).await
+}
+
 // ---------- /admin/saisons/{id}/placement ----------
 
 struct PlacementTeam {
@@ -472,6 +597,9 @@ struct PlacementTeam {
     /// Division choisie (UUID) ou chaîne vide : « À placer ».
     chosen: String,
     editable: bool,
+    /// Raison de non-éligibilité (libellé de core), saison avec pré-saison.
+    ineligible: Option<String>,
+    forced: bool,
 }
 
 struct PlacementColumn {
@@ -479,6 +607,8 @@ struct PlacementColumn {
     rank: i32,
     name: String,
     has_schedule: bool,
+    /// Taille saisie pour la proposition.
+    size: String,
     teams: Vec<PlacementTeam>,
 }
 
@@ -489,11 +619,25 @@ struct PlacementPage {
     overview: SeasonOverview,
     columns: Vec<PlacementColumn>,
     unplaced: Vec<PlacementTeam>,
+    ineligible: Vec<PlacementTeam>,
     /// Divisions sans calendrier : les seules destinations possibles.
     open_divisions: Vec<(Uuid, String)>,
     has_editable: bool,
+    /// Pré-saison configurée : proposition et éligibilité ; créée : panneau de détail.
+    has_preseason: bool,
+    preseason_created: bool,
+    proposed: bool,
+    detail: Option<PreseasonTeamDetail>,
     error: Option<String>,
     saved: bool,
+}
+
+/// Paramètres de l'écran : `saved`, `equipe` (panneau de détail), `taille_{division}` (proposition).
+#[derive(Default)]
+struct PlacementQuery {
+    saved: bool,
+    detail: Option<Uuid>,
+    sizes: HashMap<Uuid, String>,
 }
 
 async fn placement_page(
@@ -501,33 +645,95 @@ async fn placement_page(
     user: Viewer,
     season_id: &str,
     chosen: &HashMap<Uuid, String>,
-    error: Option<String>,
-    saved: bool,
+    q: PlacementQuery,
+    mut error: Option<String>,
 ) -> Result<Response, AppError> {
     let overview = overview(state, season_id).await?;
-    let board = svc(placement::placement_board(&state.db, overview.season.id).await)?
-        .map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?;
-    let team = |row: PlacementRow, editable: bool, current: Option<Uuid>| {
-        let chosen =
-            chosen.get(&row.season_team_id).cloned().unwrap_or_else(|| current.map(|d| d.to_string()).unwrap_or_default());
-        PlacementTeam { row, chosen, editable }
-    };
-    let open_divisions = board.divisions.iter().filter(|d| !d.has_schedule).map(|d| (d.id, d.name.clone())).collect();
-    let columns: Vec<PlacementColumn> = board
-        .divisions
-        .into_iter()
-        .map(|d| PlacementColumn {
-            teams: d.teams.into_iter().map(|r| team(r, !d.has_schedule, Some(d.id))).collect(),
-            id: d.id,
-            rank: d.rank,
-            name: d.name,
-            has_schedule: d.has_schedule,
-        })
+    let sid = overview.season.id;
+    let board = svc(placement::placement_board(&state.db, sid).await)?.map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?;
+    let ps = preseason::preseason_admin(&state.db, sid).await?;
+    let open: Vec<Uuid> = board.divisions.iter().filter(|d| !d.has_schedule).map(|d| d.id).collect();
+
+    // Proposition (#22) : ne fait que préremplir les listes, rien n'est écrit sans « Enregistrer ».
+    let mut proposal = None;
+    let (mut ineligible, mut forced) = (HashMap::new(), vec![]);
+    if ps.config.is_some() {
+        let proposed = !q.sizes.is_empty();
+        let sizes: Option<Vec<usize>> =
+            open.iter().map(|d| if proposed { q.sizes.get(d)?.trim().parse().ok() } else { None }).collect();
+        match (proposed, sizes) {
+            (true, None) => error = Some("Taille de chaque division : nombre entier ≥ 1 attendu.".into()),
+            (_, sizes) => {
+                match svc(preseason_placement::propose_season_placement(&state.db, sid, &sizes.unwrap_or_default()).await)? {
+                    Ok(p) => {
+                        ineligible = p.ineligible.iter().cloned().collect();
+                        proposal = proposed.then_some(p);
+                    }
+                    Err(e) => error = Some(e),
+                }
+            }
+        }
+        forced = preseason_placement::preseason_forced_teams(&state.db, sid).await?;
+    }
+    let proposed_division: HashMap<Uuid, String> = proposal
+        .iter()
+        .flat_map(|p| p.divisions.iter().zip(&open).flat_map(|(teams, d)| teams.iter().map(move |t| (*t, d.to_string()))))
         .collect();
-    let unplaced: Vec<PlacementTeam> = board.unplaced.into_iter().map(|r| team(r, true, None)).collect();
-    let has_editable = !unplaced.is_empty() || columns.iter().any(|c| !c.has_schedule && !c.teams.is_empty());
+
+    let detail = match q.detail {
+        None => None,
+        Some(team) => match preseason_placement::preseason_team_detail(&state.db, sid, team).await {
+            Ok(d) => Some(d),
+            Err(Error::UnknownSeasonTeam(_)) => return Err(AppError::status(StatusCode::NOT_FOUND, "équipe introuvable")),
+            Err(e) => svc(Err(e))?.map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?,
+        },
+    };
+
+    let mut columns: Vec<PlacementColumn> = vec![];
+    let (mut unplaced, mut ineligible_col) = (vec![], vec![]);
+    let mut pending = vec![];
+    for d in board.divisions {
+        for row in d.teams {
+            pending.push((row, Some(d.id), !d.has_schedule));
+        }
+        let size = q.sizes.get(&d.id).cloned().unwrap_or_default();
+        columns.push(PlacementColumn { id: d.id, rank: d.rank, name: d.name, has_schedule: d.has_schedule, size, teams: vec![] });
+    }
+    pending.extend(board.unplaced.into_iter().map(|r| (r, None, true)));
+    for (row, current, editable) in pending {
+        let id = row.season_team_id;
+        let chosen = match (editable, chosen.get(&id)) {
+            (true, Some(c)) => c.clone(),
+            (true, None) if proposal.is_some() => proposed_division.get(&id).cloned().unwrap_or_default(),
+            _ => current.map(|d| d.to_string()).unwrap_or_default(),
+        };
+        let team =
+            PlacementTeam { row, editable, ineligible: ineligible.get(&id).cloned(), forced: forced.contains(&id), chosen };
+        let column = if editable { team.chosen.parse().ok() } else { current };
+        match column.and_then(|c: Uuid| columns.iter_mut().find(|col| col.id == c)) {
+            Some(col) => col.teams.push(team),
+            None if team.ineligible.is_some() => ineligible_col.push(team),
+            None => unplaced.push(team),
+        }
+    }
+    let open_divisions = columns.iter().filter(|c| !c.has_schedule).map(|c| (c.id, c.name.clone())).collect();
+    let has_editable = columns.iter().flat_map(|c| &c.teams).chain(&unplaced).chain(&ineligible_col).any(|t| t.editable);
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    let t = PlacementPage { user: Some(user), overview, columns, unplaced, open_divisions, has_editable, error, saved };
+    let t = PlacementPage {
+        user: Some(user),
+        overview,
+        columns,
+        unplaced,
+        ineligible: ineligible_col,
+        open_divisions,
+        has_editable,
+        has_preseason: ps.config.is_some(),
+        preseason_created: !ps.rounds.is_empty(),
+        proposed: proposal.is_some(),
+        detail,
+        error,
+        saved: q.saved,
+    };
     Ok(page(status, &t))
 }
 
@@ -536,10 +742,46 @@ pub async fn placement(
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
-    Query(q): Query<SavedQuery>,
+    Query(params): Query<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), None, q.saved.is_some()).await
+    let mut q = PlacementQuery::default();
+    for (key, value) in params {
+        match (key.as_str(), key.strip_prefix("taille_")) {
+            ("saved", _) => q.saved = true,
+            ("equipe", _) => q.detail = Some(uuid(&value)?),
+            (_, Some(d)) => _ = q.sizes.insert(uuid(d)?, value),
+            _ => {}
+        }
+    }
+    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), q, None).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct EligibilityForm {
+    forcer: String,
+}
+
+/// POST /admin/saisons/{id}/placement/eligibilite/{season_team} : `forcer` = 1 (forcer) ou 0 (annuler, US 19).
+pub async fn eligibility_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path((id, team)): Path<(String, String)>,
+    Form(f): Form<EligibilityForm>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 4), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let team = uuid(&team)?;
+    let r = preseason_placement::set_preseason_eligibility_override(&state.db, sid, team, f.forcer == "1", user.id).await;
+    let error = match r {
+        Ok(()) => return Ok(Redirect::to(&format!("/admin/saisons/{id}/placement")).into_response()),
+        Err(Error::UnknownSeasonTeam(_)) => return Err(AppError::status(StatusCode::NOT_FOUND, "équipe introuvable")),
+        Err(e) => svc::<()>(Err(e))?.unwrap_err(),
+    };
+    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), PlacementQuery::default(), Some(error))
+        .await
 }
 
 /// Champs `team_{season_team_id}` = UUID de division, ou vide pour « À placer ».
@@ -580,7 +822,7 @@ pub async fn placement_post(
         }
         Err(e) => svc::<()>(Err(e))?.unwrap_err(),
     };
-    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &chosen, Some(error), false).await
+    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &chosen, PlacementQuery::default(), Some(error)).await
 }
 
 // ---------- /admin/saisons/{id}/semaines ----------

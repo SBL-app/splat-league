@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select preseason_rounds, preseason_first_monday::text as \"first_monday\", preseason_required, preseason_min_matches,\n                  (select count(*) from season_teams st where st.season_id = s.id) as \"teams!\"\n           from seasons s where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "preseason_rounds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "first_monday",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "preseason_required",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_required"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "preseason_min_matches",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_min_matches"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "teams!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "6b96a46489d10da8cc92c60a48efef9d146fbb2bd81932cdfc35e8b5388407de"
+}

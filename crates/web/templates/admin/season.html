@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block head %}<link rel="stylesheet" href="/admin-season.css">{% endblock %}
 {% block content %}
 {% let sid = overview.season.id %}
 <nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › {{ overview.season.name }}</nav>
@@ -15,6 +17,50 @@
   {% for (value, label) in transitions %}<button type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
 </form>
 {% endif %}
+
+{% let ps = preseason %}
+<section class="preseason-admin" aria-labelledby="pre-saison">
+  <h2 id="pre-saison">Pré-saison</h2>
+  <form method="post" action="/admin/saisons/{{ sid }}/pre-saison" class="stack">
+    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison (rondes suisses)</label>
+    {% call ui::field(label="Nombre de rondes", for_id="ps-rounds", hint=format!("Suggéré : {} pour {} équipe(s) inscrite(s) (⌈log₂ N⌉).", ps.suggested, ps.team_count)) %}
+    <input id="ps-rounds" name="rounds" type="number" min="1" value="{% if let Some(c) = ps.config %}{{ c.rounds }}{% else %}{{ ps.suggested }}{% endif %}" aria-describedby="ps-rounds-hint">
+    {% endcall %}
+    {% call ui::field(label="Premier lundi de la pré-saison", for_id="ps-first") %}
+    <input id="ps-first" name="first_monday" type="date" value="{% if let Some(c) = ps.config %}{{ c.first_monday }}{% endif %}">
+    {% endcall %}
+    <label class="preseason-check"><input type="checkbox" name="required" value="1"{% if let Some(c) = ps.config %}{% if c.required %} checked{% endif %}{% endif %}> Pré-saison obligatoire</label>
+    {% call ui::field(label="Minimum de matchs joués (pré-saison obligatoire)", for_id="ps-min", hint=format!("Vide : {} (⌈rondes / 2⌉).", ps.default_min)) %}
+    <input id="ps-min" name="min_matches" type="number" min="0" value="{% if let Some(c) = ps.config %}{% if let Some(m) = c.min_matches %}{{ m }}{% endif %}{% endif %}" aria-describedby="ps-min-hint">
+    {% endcall %}
+    {% call ui::button() %}Enregistrer la pré-saison{% endcall %}
+  </form>
+  {% if ps.config.is_some() %}
+  <h3>Rondes</h3>
+  {% if ps.rounds.is_empty() %}
+  <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/1">
+    {% call ui::button(name="op", value="generer") %}Générer la ronde 1{% endcall %}
+  </form>
+  {% endif %}
+  <ul class="preseason-rounds">
+    {% for r in ps.rounds %}
+    <li>
+      <strong>Ronde {{ r.index }}</strong> — {{ r.starts }}
+      {% if r.generated %}
+      <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
+        {% call ui::button(variant="secondary", disabled=r.locked, name="op", value="regenerer") %}Régénérer{% endcall %}
+      </form>
+      {% if r.locked %}<span class="preseason-reason">Régénération impossible : un match de la ronde est déjà planifié.</span>{% endif %}
+      {% else if r.next %}
+      <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
+        {% call ui::button(name="op", value="generer") %}Générer{% endcall %}
+      </form>
+      {% else %}<span class="preseason-reason">À générer après la ronde {{ r.index - 1 }}.</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
 
 <h2>Divisions</h2>
 {% if divisions.is_empty() %}<p>Aucune division.</p>{% endif %}

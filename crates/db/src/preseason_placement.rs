@@ -149,6 +149,13 @@ pub async fn set_preseason_eligibility_override(
     Ok(())
 }
 
+/// Équipes de `season_id` dont l'éligibilité est forcée (US 19).
+pub async fn preseason_forced_teams(db: &Db, season_id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!("select id from season_teams where season_id = $1 and preseason_forced", season_id)
+        .fetch_all(db)
+        .await?)
+}
+
 /// Panneau de détail d'une équipe sur l'écran de placement (#6 US 20 à 23). Scores et manches du point de vue de
 /// l'équipe.
 #[derive(Debug, Clone)]

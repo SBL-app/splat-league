@@ -120,6 +120,9 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))
         .route("/admin/saisons/{season_id}/placement", get(admin::placement).post(admin::placement_post))
+        .route("/admin/saisons/{season_id}/placement/eligibilite/{season_team_id}", post(admin::eligibility_post))
+        .route("/admin/saisons/{season_id}/pre-saison", post(admin::preseason_post))
+        .route("/admin/saisons/{season_id}/pre-saison/rondes/{round}", post(admin::preseason_round_post))
         .route("/admin/saisons/{season_id}/semaines", get(admin::semaines))
         .route("/admin/saisons/{season_id}/semaines/{index}", get(admin::semaine).post(admin::semaine_post))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
@@ -134,6 +137,14 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/healthz", get(healthz))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
+        .route("/admin-season.css", get(|| async { css(include_str!("../assets/admin-season.css")) }))
+        .route("/admin-placement.css", get(|| async { css(include_str!("../assets/admin-placement.css")) }))
+        .route(
+            "/admin-placement.js",
+            get(|| async {
+                ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-placement.js"))
+            }),
+        )
         .route("/fonts/outfit/{file}", get(font))
         .route("/img/{file}", get(image))
         .route("/img/stages/{file}", get(stage_image))
@@ -188,6 +199,10 @@ async fn stage_image(axum::extract::Path(file): axum::extract::Path<String>) -> 
         Some(b) => ([("content-type", "image/png"), ("cache-control", "public, max-age=31536000, immutable")], b).into_response(),
         None => AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
     }
+}
+
+fn css(body: &'static str) -> Response {
+    ([("content-type", "text/css; charset=utf-8")], body).into_response()
 }
 
 fn static_file(content_type: &'static str, bytes: &'static [u8]) -> Response {

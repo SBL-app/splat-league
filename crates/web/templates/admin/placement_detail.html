@@ -1,0 +1,29 @@
+{% import "components/mode_icon.html" as mi %}
+<h2>{{ d.team_name }}</h2>
+{% if let Some(s) = d.standing %}
+<p>Rang suisse <strong>{{ s.rank }}</strong> — bilan {{ s.wins }}-{{ s.losses }} — Buchholz {{ s.buchholz }} — différence de manches {{ s.game_diff }}</p>
+{% else %}<p>Hors du classement suisse.</p>{% endif %}
+<p>Saison précédente : {% if let Some(p) = d.previous %}D{{ p.division_rank }} {{ p.division_name }}, classement final {{ p.rank }}{% else %}non placée{% endif %}.</p>
+<h3>Matchs de pré-saison</h3>
+{% if d.matches.is_empty() %}<p>Aucun match.</p>{% endif %}
+<ul class="placement-detail-matches">
+  {% for m in d.matches %}
+  <li>
+    Ronde {{ m.round }} —
+    {% if let Some(o) = m.opponent %}{{ o.team_name }} (rang suisse {% if let Some(r) = o.swiss_rank %}{{ r }}{% else %}–{% endif %}{% if let Some(p) = o.previous %}, D{{ p.division_rank }} {{ p.division_name }}{% endif %}){% else %}exemptée{% endif %} —
+    {% match m.status %}{% when PreseasonMatchStatus::Played %}joué{% if let Some((a, b)) = m.score %} {{ a }}-{{ b }}{% endif %}{% when PreseasonMatchStatus::NotPlayed %}non joué{% when PreseasonMatchStatus::Bye %}bye{% endmatch %}
+    {% if !m.games.is_empty() %}
+    <details>
+      <summary>Manches</summary>
+      <ol>
+        {% for g in m.games %}<li>{% call mi::mode_icon(g.mode, 16, true) %}{% endcall %} {{ splat_core::splatoon::stage_name(g.stage).unwrap_or(g.stage) }} — {% if g.won %}gagnée{% else %}perdue{% endif %}</li>{% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<h3>Roster actuel</h3>
+<ul>
+  {% for r in d.roster %}<li>{{ r.in_game_name.as_deref().unwrap_or(r.discord_username) }}{% if r.is_captain %} (capitaine){% endif %}</li>{% endfor %}
+</ul>

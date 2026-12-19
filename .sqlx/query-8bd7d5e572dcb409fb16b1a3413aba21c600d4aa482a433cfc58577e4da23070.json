@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select 1 from matches m join weeks w on w.id = m.week_id where w.division_id = $1)\n                   or exists (select 1 from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1)\n                   as \"used!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8bd7d5e572dcb409fb16b1a3413aba21c600d4aa482a433cfc58577e4da23070"
+}
