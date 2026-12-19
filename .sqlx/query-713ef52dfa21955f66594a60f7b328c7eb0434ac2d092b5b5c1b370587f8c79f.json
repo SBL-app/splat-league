@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.id from divisions d join matches m on m.division_id = d.id\n         where m.id = $1 and m.kind = 'playoff' for no key update of d",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "713ef52dfa21955f66594a60f7b328c7eb0434ac2d092b5b5c1b370587f8c79f"
+}

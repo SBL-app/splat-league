@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.id from divisions d join seasons s on s.id = d.season_id\n         where s.status = 'running' and exists (select 1 from weeks w where w.division_id = d.id and w.kind = 'playoff')\n           and not exists (select 1 from matches m where m.division_id = d.id and m.kind = 'playoff'\n                           and m.playoff_round >= (select count(*) from weeks w where w.division_id = d.id and w.kind = 'playoff'))\n         order by d.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "09adc0061528ce7c9a9f0b40b63e50c2144ede8f53fa2541a65342b24e087839"
+}
