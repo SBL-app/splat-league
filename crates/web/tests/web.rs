@@ -238,9 +238,43 @@ async fn pages_publiques(db: PgPool) {
     let res = send(&app, &format!("/divisions/{}", Uuid::new_v4()), "").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert!(body(res).await.contains("Division introuvable"));
+}
 
+/// `/healthz` (#40) : base à jour, migration manquante, base injoignable.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn healthz(db: PgPool) {
+    let n = splat_db::MIGRATOR.iter().count();
+    let json = |res: Response<Body>| async { serde_json::from_str::<serde_json::Value>(&body(res).await).unwrap() };
+    let app = router(AppState::new(db.clone(), config()));
     let res = send(&app, "/healthz", "").await;
-    assert_eq!(body(res).await, r#"{"status":"ok"}"#);
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        json(res).await,
+        serde_json::json!({ "status": "ok", "version": "dev", "commit": "unknown", "database": "ok",
+            "migrations": { "applied": n, "expected": n, "pending": 0 } })
+    );
+
+    sqlx::query("delete from _sqlx_migrations where version = (select max(version) from _sqlx_migrations)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let res = send(&app, "/healthz", "").await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let v = json(res).await;
+    assert_eq!(
+        (v["status"].as_str(), v["database"].as_str(), v["migrations"]["pending"].as_u64()),
+        (Some("degraded"), Some("ok"), Some(1))
+    );
+
+    // Port fermé : la sonde répond 503 sans paniquer.
+    let down = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(500))
+        .connect_lazy("postgres://x:x@127.0.0.1:1/x")
+        .unwrap();
+    let res = send(&router(AppState::new(down, config())), "/healthz", "").await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let v = json(res).await;
+    assert_eq!((v["status"].as_str(), v["database"].as_str(), v["migrations"].is_null()), (Some("degraded"), Some("down"), true));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

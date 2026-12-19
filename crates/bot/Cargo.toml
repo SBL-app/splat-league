@@ -12,6 +12,7 @@ splat-db.workspace = true
 anyhow.workspace = true
 jiff.workspace = true
 poise = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true

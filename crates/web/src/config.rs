@@ -11,6 +11,9 @@ pub struct Config {
     pub discord_guild_id: String,
     pub port: u16,
     pub production: bool,
+    /// Exposées par `/healthz` : `APP_VERSION` / `APP_COMMIT` (défauts `dev` / `unknown`).
+    pub version: String,
+    pub commit: String,
 }
 
 const REQUIRED: [&str; 6] =
@@ -47,6 +50,8 @@ impl Config {
             discord_guild_id: req("DISCORD_GUILD_ID"),
             port,
             production: source.get("APP_ENV").is_some_and(|v| v == "production"),
+            version: get("APP_VERSION").unwrap_or("dev").to_string(),
+            commit: get("APP_COMMIT").unwrap_or("unknown").to_string(),
         })
     }
 }
