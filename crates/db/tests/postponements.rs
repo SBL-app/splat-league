@@ -86,14 +86,26 @@ async fn report_complet(db: PgPool) {
     // la demandeuse ne peut pas répondre à sa propre demande
     assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_a, true).await, Err(Error::NotCaptain)));
     assert!(matches!(decide_postponement(&w.s.db, p, w.cap_b, true, now).await, Err(Error::PostponementWrongState)));
-    assert!(w.s.events().await.is_empty());
+    let requested = ("postponement.requested".to_string(), serde_json::json!({ "match_id": w.m, "postponement_id": p }));
+    assert_eq!(w.s.events().await, std::slice::from_ref(&requested));
     respond_to_postponement(&w.s.db, p, w.cap_b, true).await.unwrap();
-    assert_eq!(w.s.events().await, [("postponement.pending_staff".to_string(), serde_json::json!({ "postponement_id": p }))]);
+    assert_eq!(
+        w.s.events().await,
+        [
+            requested,
+            ("postponement.pending_staff".to_string(), serde_json::json!({ "postponement_id": p })),
+            ("postponement.answered".to_string(), serde_json::json!({ "match_id": w.m, "postponement_id": p, "accepted": true })),
+        ]
+    );
     assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_b, true).await, Err(Error::PostponementWrongState)));
     let pending = pending_postponements(&w.s.db, w.s.org, Some(w.division)).await.unwrap();
     assert_eq!((pending.len(), pending[0].id, pending[0].team_name.as_str()), (1, p, "A"));
     assert!(pending_postponements(&w.s.db, w.s.org, Some(Uuid::new_v4())).await.unwrap().is_empty());
     decide_postponement(&w.s.db, p, Uuid::new_v4(), true, now).await.unwrap();
+    assert_eq!(
+        w.s.events().await.pop().unwrap(),
+        ("postponement.decided".to_string(), serde_json::json!({ "match_id": w.m, "postponement_id": p, "approved": true }))
+    );
     assert_eq!(week_of(&w, w.m).await, (w.catchup, w.week, "unscheduled".into()));
     let ps = postponements_of_match(&w.s.db, w.m).await.unwrap();
     assert_eq!((ps.len(), ps[0].status), (1, PostponementStatus::Approved));
@@ -131,13 +143,15 @@ async fn refus_adverse_et_staff(db: PgPool) {
     let now = at(NOW);
     let p = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
     respond_to_postponement(&w.s.db, p, w.cap_b, false).await.unwrap();
-    assert!(w.s.events().await.is_empty(), "un refus n'arrive pas au staff");
+    let kinds: Vec<String> = w.s.events().await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["postponement.requested", "postponement.answered"], "un refus n'arrive pas au staff");
     assert_eq!(week_of(&w, w.m).await.0, w.week);
     // refusé : ne consomme plus de quota, on peut redemander
     assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().used, 0);
     let p = request_postponement(&w.s.db, w.m, w.cap_a, now).await.unwrap();
     respond_to_postponement(&w.s.db, p, w.cap_b, true).await.unwrap();
     decide_postponement(&w.s.db, p, Uuid::new_v4(), false, now).await.unwrap();
+    assert_eq!(w.s.events().await.pop().unwrap().1["approved"], false);
     assert_eq!(week_of(&w, w.m).await.0, w.week);
     assert!(matches!(decide_postponement(&w.s.db, p, Uuid::new_v4(), true, now).await, Err(Error::PostponementWrongState)));
 }
@@ -178,6 +192,10 @@ async fn echeance_report_automatique_idempotent(db: PgPool) {
     let now = at(AFTER);
     assert_eq!(apply_deadline(&w.s.db, w.m, at(NOW)).await.unwrap(), None, "semaine pas échue");
     assert_eq!(apply_deadline(&w.s.db, w.m, now).await.unwrap(), Some(DeadlineOutcome::AutoPostpone));
+    assert_eq!(
+        w.s.events().await,
+        [("match.deadline_applied".to_string(), serde_json::json!({ "match_id": w.m, "outcome": "auto_postpone" }))]
+    );
     assert_eq!(week_of(&w, w.m).await, (w.catchup, w.week, "unscheduled".into()));
     let ps = postponements_of_match(&w.s.db, w.m).await.unwrap();
     assert_eq!(ps.len(), 2);
@@ -196,7 +214,10 @@ async fn echeance_forfait_hors_quota(db: PgPool) {
     assert_eq!(apply_deadline(&w.s.db, w.m, now).await.unwrap(), Some(DeadlineOutcome::Forfeit { loser: Side::A }));
     assert_eq!(
         w.s.events().await,
-        [("match.result_final".to_string(), serde_json::json!({ "match_id": w.m, "corrected": false }))]
+        [
+            ("match.result_final".to_string(), serde_json::json!({ "match_id": w.m, "corrected": false })),
+            ("match.deadline_applied".to_string(), serde_json::json!({ "match_id": w.m, "outcome": "forfeit", "loser": "A" })),
+        ]
     );
     let (_, _, status) = week_of(&w, w.m).await;
     assert_eq!(status, "forfeit");
@@ -216,8 +237,17 @@ async fn echeance_forfait_b_et_double_hors_quota(db: PgPool) {
     use_quota(&w, w.a, 2).await;
     let staff = Some(DeadlineOutcome::StaffDecision { reason: StaffReason::BothOverQuota });
     assert_eq!(apply_deadline(&w.s.db, m2, now).await.unwrap(), staff);
-    let last = w.s.events().await.pop().unwrap();
-    assert_eq!(last, ("match.staff_decision".to_string(), serde_json::json!({ "match_id": m2, "reason": "both_over_quota" })));
+    let events = w.s.events().await;
+    assert_eq!(
+        events[events.len() - 2..],
+        [
+            ("match.staff_decision".to_string(), serde_json::json!({ "match_id": m2, "reason": "both_over_quota" })),
+            (
+                "match.deadline_applied".to_string(),
+                serde_json::json!({ "match_id": m2, "outcome": "staff_decision", "reason": "both_over_quota" })
+            ),
+        ]
+    );
     assert_eq!(week_of(&w, m2).await.2, "staff_decision");
 }
 
@@ -389,7 +419,10 @@ async fn report_staff_hors_quota(db: PgPool) {
     assert_eq!(w.s.count("select count(*) from postponements where status = 'pending_team'").await, 0, "demande rejetée");
     assert_eq!(ctx(w.a).await, a_before, "autre équipe inchangée");
     assert_eq!(ctx(w.b).await, b_without, "demandeuse revenue à l'état sans demande");
-    assert!(w.s.events().await.is_empty());
+    assert_eq!(
+        w.s.events().await,
+        [("postponement.decided".to_string(), serde_json::json!({ "match_id": w.m, "postponement_id": null, "approved": true }))]
+    );
     assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::AlreadyInCatchup)));
 }
 
@@ -403,4 +436,16 @@ async fn report_staff_sans_ligne_postponements(db: PgPool) {
     assert_eq!((a.used, a.pending, b.used, b.pending), (0, 0, 0, 0));
     sqlx::query("update matches set status = 'validated' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
     assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::MatchNotPostponable)));
+}
+
+/// Match terminé avant la réponse adverse : l'accord est refusé (rien au staff), le refus reste possible.
+#[sqlx::test]
+async fn accord_refuse_sur_match_termine(db: PgPool) {
+    let w = world(db).await;
+    let p = request_postponement(&w.s.db, w.m, w.cap_a, at(NOW)).await.unwrap();
+    sqlx::query("update matches set status = 'validated' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
+    assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_b, true).await, Err(Error::MatchNotPostponable)));
+    assert_eq!(w.s.count("select count(*) from bot_events where kind = 'postponement.pending_staff'").await, 0);
+    respond_to_postponement(&w.s.db, p, w.cap_b, false).await.unwrap();
+    assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().pending, 0);
 }

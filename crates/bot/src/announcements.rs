@@ -129,15 +129,20 @@ pub async fn handle_dispute_opened(env: &Env<impl Messenger>, ev: &BotEventRow) 
     notify_staff(env, n.organization_id, Some(n.division_id), &text).await
 }
 
-pub async fn handle_staff_decision(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
-    let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
-    let reason = match ev.payload.get("reason").and_then(|v| v.as_str()) {
+/// Raison d'une décision staff à l'échéance (`match.staff_decision`, `match.deadline_applied`), en clair.
+pub(crate) fn staff_reason(code: Option<&str>) -> &'static str {
+    match code {
         Some("both_over_quota") => "les deux équipes ont épuisé leurs reports",
         Some("scheduled_not_played") => "match planifié mais non joué",
         Some("catchup_not_played") => "match de rattrapage non joué",
         Some("playoff_not_played") => "match de playoffs non joué",
         _ => "décision nécessaire",
-    };
+    }
+}
+
+pub async fn handle_staff_decision(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
+    let reason = staff_reason(ev.payload.get("reason").and_then(|v| v.as_str()));
     let text = format!("Décision du staff requise sur {} ({}) : {reason}.", versus(&n), week_label(n.week_index, n.week_kind));
     notify_staff(env, n.organization_id, Some(n.division_id), &text).await
 }

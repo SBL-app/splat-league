@@ -1,7 +1,6 @@
 //! Échéance de fin de semaine (SPEC §8) : report automatique, forfait ou décision staff.
 //! Idempotente : un match traité change de statut ou de semaine, `apply_deadline` ne le reprend pas.
-// ponytail: aucune annonce Discord (le ticket n'en précise pas) ; la ferait un `bot_events` écrit dans la transaction
-// d'`apply_deadline`, à ajouter avec le gestionnaire.
+//! L'issue est annoncée dans le fil du match par `match.deadline_applied`, enfilé par `apply_deadline` (#89).
 
 use super::JobCtx;
 

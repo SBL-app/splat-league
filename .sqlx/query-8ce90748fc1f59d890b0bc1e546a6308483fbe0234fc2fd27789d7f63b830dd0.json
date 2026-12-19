@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update postponements set discord_message_id = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ce90748fc1f59d890b0bc1e546a6308483fbe0234fc2fd27789d7f63b830dd0"
+}

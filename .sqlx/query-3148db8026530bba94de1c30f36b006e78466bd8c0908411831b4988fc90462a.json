@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select kind as \"kind: MatchKind\" from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind: MatchKind",
+        "type_info": {
+          "Custom": {
+            "name": "match_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "tiebreak",
+                "playoff",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3148db8026530bba94de1c30f36b006e78466bd8c0908411831b4988fc90462a"
+}

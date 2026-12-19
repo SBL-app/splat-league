@@ -12,7 +12,7 @@ use splat_db::Db;
 use uuid::Uuid;
 
 use crate::messages::{Message, SerenityMessenger, ThreadMessenger, action_rows};
-use crate::{FAILURE, scores, slots};
+use crate::{FAILURE, postponements, scores, slots};
 
 pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
 
@@ -37,6 +37,11 @@ pub enum Action {
     /// Ouvre la modale du motif ; `ContestModal` la reçoit.
     ContestScore(Uuid),
     ContestModal(Uuid),
+    /// Bouton « Demander un report » du premier message (uuid du match).
+    RequestPostponement(Uuid),
+    /// « Accepter » / « Refuser » une demande de report (uuid du report).
+    AcceptPostponement(Uuid),
+    RefusePostponement(Uuid),
 }
 
 impl Action {
@@ -54,6 +59,9 @@ impl Action {
             Action::ConfirmScore(id) => ("score:confirm", *id, None),
             Action::ContestScore(id) => ("score:contest", *id, None),
             Action::ContestModal(id) => ("score:motif", *id, None),
+            Action::RequestPostponement(id) => ("postpone:request", *id, None),
+            Action::AcceptPostponement(id) => ("postpone:accept", *id, None),
+            Action::RefusePostponement(id) => ("postpone:refuse", *id, None),
         }
     }
 
@@ -80,6 +88,9 @@ impl Action {
             ("score", "confirm", None) => Action::ConfirmScore(id),
             ("score", "contest", None) => Action::ContestScore(id),
             ("score", "motif", None) => Action::ContestModal(id),
+            ("postpone", "request", None) => Action::RequestPostponement(id),
+            ("postpone", "accept", None) => Action::AcceptPostponement(id),
+            ("postpone", "refuse", None) => Action::RefusePostponement(id),
             _ => return None,
         })
     }
@@ -143,6 +154,9 @@ pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyho
         Action::ConfirmScore(m) => scores::confirm(db, user, m, input.now).await,
         Action::ContestScore(m) => scores::contest_button(db, user, m).await,
         Action::ContestModal(m) => scores::contest_submit(db, user, m, &input.fields, input.now).await,
+        Action::RequestPostponement(m) => postponements::request(db, user, m, input.now).await,
+        Action::AcceptPostponement(p) => postponements::respond(db, user, p, true).await,
+        Action::RefusePostponement(p) => postponements::respond(db, user, p, false).await,
     }
 }
 
@@ -273,7 +287,15 @@ mod tests {
     #[test]
     fn custom_id_aller_retour_et_borne() {
         let id = Uuid::new_v4();
-        for a in [Action::ProposeSlot(id), Action::SlotModal(id), Action::AcceptSlot(id), Action::WithdrawSlot(id)] {
+        for a in [
+            Action::ProposeSlot(id),
+            Action::SlotModal(id),
+            Action::AcceptSlot(id),
+            Action::WithdrawSlot(id),
+            Action::RequestPostponement(id),
+            Action::AcceptPostponement(id),
+            Action::RefusePostponement(id),
+        ] {
             let s = a.custom_id();
             assert!(s.len() <= 100, "{s}");
             assert_eq!(Action::parse(&s), Some(a));

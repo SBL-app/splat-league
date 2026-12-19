@@ -22,6 +22,10 @@ pub const KINDS: &[&str] = &[
     "slot.accepted",
     "match.scheduled_by_staff",
     "match.score_submitted",
+    "postponement.requested",
+    "postponement.answered",
+    "postponement.decided",
+    "match.deadline_applied",
 ];
 
 /// D'où vient une action de capitaine : le bot a déjà écrit dans le fil, le gestionnaire de l'événement ne le refait pas.
@@ -110,6 +114,16 @@ pub async fn mark_bot_event_failed(db: &Db, id: Uuid, error: &str, now: jiff::Ti
     )
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Message déjà posté pour cet événement (garde d'idempotence des gestionnaires qui écrivent dans un fil).
+pub async fn event_message(db: &Db, id: Uuid) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar!("select discord_message_id from bot_events where id = $1", id).fetch_one(db).await?)
+}
+
+pub async fn set_event_message(db: &Db, id: Uuid, message_id: &str) -> Result<()> {
+    sqlx::query!("update bot_events set discord_message_id = $2 where id = $1", id, message_id).execute(db).await?;
     Ok(())
 }
 

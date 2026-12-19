@@ -79,8 +79,9 @@ en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une 
    la division (`division_staff`). Premier message : dates de la semaine, configuration de jeu, lien `SITE_URL/matchs/{id}` ;
 2. une annonce dans `#matchs-de-la-semaine` liste les matchs (heure fixée ou « à planifier ») avec le lien vers chaque fil
    (pas d'annonce si la semaine n'a aucun match) ;
-3. `announced_at` est écrit ;
-4. un match reporté qui avait déjà son fil y reçoit « Match reporté en semaine de rattrapage (du … au …) ».
+3. `announced_at` est écrit.
+
+Un match reporté garde son fil ; l'avis de report y est posté au moment de la décision (#89), pas ici.
 
 Cet ordre évite les doublons au rejeu : un crash ne peut redoubler que l'annonce. Tant que la semaine est en cours, un
 match ajouté après l'annonce (tour de playoffs créé par `advance_playoffs`) reçoit son fil au tour suivant, avec une annonce
@@ -92,9 +93,6 @@ cours tous les membres attendus, ce qui ajoute les joueurs arrivés en cours de 
 est idempotente côté Discord ; lister les membres d'un fil demanderait l'intent privilégié `GUILD_MEMBERS`.
 
 Un utilisateur absent du serveur (invitation refusée) est journalisé et ignoré.
-
-Limite connue : un match reporté dans une semaine de rattrapage déjà annoncée (report validé par le staff pendant le
-rattrapage) ne reçoit pas l'avis de report dans son fil.
 
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
@@ -192,7 +190,7 @@ supplémentaire.
 
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
 
-**Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status)`,
+**Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status, imposed, postponable)`,
 seule source de la rangée de boutons (5 au plus). Après tout changement d'état du match, appeler
 `match_thread::refresh_first_message(db, gw, match_id)` : il réécrit les boutons d'après l'état courant sans toucher au
 texte (`edit_message` avec un contenu vide).
@@ -219,3 +217,34 @@ ajouter le `kind` à `bot_events::KINDS`, et le gestionnaire au registre (`regis
 `event_registry` dans `lib.rs`). Soit le bot écrit tout de suite et le gestionnaire ne fait rien si `origin = "bot"`
 (proposition), soit le gestionnaire écrit toujours, avec une garde d'idempotence en base (heure fixée) : préférable
 quand l'oubli du message coûte cher.
+
+## Reports dans le fil de match (#89)
+
+Le premier message du fil porte **Demander un report** tant que le match est `unscheduled` ou `scheduled` →
+`request_postponement` ; réponse éphémère avec les reports restants de l'équipe (refus du service, quota compris :
+éphémère ; playoffs et pré-saison : « Aucun report possible en playoffs ni en pré-saison. »). « Accepter » sur un match
+qui n'est plus à jouer est refusé (`MatchNotPostponable`) ; « Refuser » reste possible et libère le quota. Le gestionnaire de `postponement.requested` poste « **Équipe** demande un report du match. », mentionne les
+capitaines adverses (snowflakes, `allowed_mentions` restreint) et porte **Accepter** / **Refuser**
+(`respond_to_postponement`). Code : `crates/bot/src/postponements.rs`.
+
+Événements enfilés par `crates/db/src/postponements.rs`, dans la transaction :
+
+| Événement | Émis par | Message dans le fil |
+|---|---|---|
+| `postponement.requested` `{match_id, postponement_id}` | `request_postponement` | La demande, avec ses boutons |
+| `postponement.answered` `{match_id, postponement_id, accepted}` | `respond_to_postponement` | « Report accepté par l'équipe adverse, en attente du staff. » / « Report refusé par l'équipe adverse. » |
+| `postponement.decided` `{match_id, postponement_id, approved, superseded?}` | `decide_postponement` ; `staff_postpone` (`postponement_id` nul) | « Report validé : match en semaine de rattrapage du … au … » / « Report refusé par le staff. » / « Report sans objet (match déjà déplacé ou terminé). » (`superseded`) / « Report décidé par le staff : … » |
+| `match.deadline_applied` `{match_id, outcome, loser?, reason?}` | `apply_deadline` (pas la pré-saison) | « Échéance : report automatique… » / « forfait de **Équipe** » / « décision du staff (raison) » |
+
+Tous ces messages viennent des gestionnaires, que l'action soit faite sur le site ou dans le fil : jamais de doublon,
+et une panne Discord au moment du clic ne perd rien (la file rejoue). Chaque gestionnaire (sauf la demande) retire
+ensuite les boutons des demandes traitées (« Accepté, en attente du staff. », « Validé. », « Refusé. ») et remet à jour
+le premier message. Rejeu : rien si la demande a déjà son message (`postponements.discord_message_id`), ni si
+l'événement a déjà le sien (`bot_events.discord_message_id`, migration `0015`) ; un crash entre l'envoi et
+l'enregistrement peut doubler un message (au moins une fois). `postponement.pending_staff` et `match.staff_decision`
+restent au salon staff (#91).
+
+Le bouton est masqué en semaine de rattrapage et pour les playoffs et la pré-saison (`MatchThread::postponable`).
+
+Limite connue : un report validé avant cette version et un match sans fil au moment de la décision n'ont pas d'avis
+dans le fil. Aucune permission supplémentaire.
