@@ -10,7 +10,7 @@ La liaison du compte Nintendo est volontaire et suppose le consentement explicit
 
 ## Décision
 
-`nintendo_links.created_at` (migration `0004_splatnet_import.sql`) est la trace du consentement. Le site ne crée la liaison qu'après le consentement du joueur (`link_nintendo`) ; la colonne vaut l'heure de la liaison et elle est remise à jour à chaque nouvelle liaison, puisque le joueur consent de nouveau. Le déliage supprime la ligne : le jeton et la trace disparaissent ensemble.
+`nintendo_links.created_at` (migration `0004_splatnet_import.sql`) est la trace du consentement. `link_nintendo` n'a pas encore d'appelant : le parcours de liaison du site (#193) devra recueillir le consentement explicite du joueur avant de l'appeler. La colonne vaut l'heure de la liaison et elle est remise à jour à chaque nouvelle liaison, puisque le joueur consent de nouveau. Le déliage supprime la ligne : le jeton et la trace disparaissent ensemble.
 
 ## Conséquences
 

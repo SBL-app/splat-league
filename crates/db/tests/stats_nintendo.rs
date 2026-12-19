@@ -161,3 +161,19 @@ async fn equipe_sans_joueur_lie_enfilee_dans_la_transaction(db: PgPool) {
     tx.commit().await.unwrap();
     assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
 }
+
+#[sqlx::test]
+async fn nouvelle_liaison_met_a_jour_le_consentement(db: PgPool) {
+    let s = Seed::new(db).await;
+    let u = s.user("u").await;
+    let key = [9u8; 32];
+    link_nintendo(&s.db, &key, u, "t1").await.unwrap();
+    sqlx::query("update nintendo_links set created_at = '2020-01-01T00:00:00Z'").execute(&s.db).await.unwrap();
+    link_nintendo(&s.db, &key, u, "t2").await.unwrap();
+    let recent: bool = sqlx::query_scalar("select created_at > '2026-01-01T00:00:00Z' from nintendo_links where user_id = $1")
+        .bind(u)
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    assert!(recent, "created_at trace le dernier consentement");
+}

@@ -9,7 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::admin::{load_organization, load_season};
-use crate::nintendo::check_import_requirement;
+use crate::nintendo::{check_import_requirement, enqueue_teams_without_link, is_linked};
 use crate::{Db, Division, Error, Result, Season, SeasonStatus, Ts, ts};
 
 /// Phase de roster d'une saison ; `None` = fermée (hors inscription ou en cours).
@@ -138,7 +138,8 @@ pub struct CreatedTeam {
     pub season_team_id: Uuid,
 }
 
-/// Le capitaine crée l'équipe pendant les inscriptions ; il en devient le premier membre.
+/// Le capitaine crée l'équipe pendant les inscriptions ; il en devient le premier membre. Si l'organisation impose
+/// l'import, il doit avoir lié son compte Nintendo (`Error::ImportLinkRequired`).
 pub async fn create_team_for_season(
     db: &Db,
     season_id: Uuid,
@@ -184,6 +185,9 @@ pub async fn create_team_for_season(
     .fetch_one(&mut *tx)
     .await?;
     insert_entry(&mut tx, &season, season_team_id, captain_user_id, true, now).await?;
+    if !check_import_requirement(&mut tx, season_team_id).await? {
+        return Err(Error::ImportLinkRequired);
+    }
     tx.commit().await?;
     Ok(CreatedTeam { team_id, season_team_id })
 }
@@ -448,7 +452,7 @@ async fn season_of_team(conn: &mut PgConnection, season_team_id: Uuid) -> Result
 }
 
 /// Verrouille les inscriptions en ordre d'id croissant (pas de deadlock entre transactions concurrentes).
-async fn lock_season_teams(conn: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+pub(crate) async fn lock_season_teams(conn: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     sqlx::query!("select id from season_teams where id = any($1) order by id for update", ids).fetch_all(conn).await?;
     Ok(())
 }
@@ -604,6 +608,9 @@ async fn depart(conn: &mut PgConnection, season_team_id: Uuid, user_id: Uuid, no
     let entry = active.iter().find(|e| e.user_id == user_id).ok_or(Error::NotAMember)?;
     check_not_last_captain(conn, season_team_id, user_id).await?;
     classify_leave(active.len() as i64, phase, LeaveBy::Member)?;
-    sqlx::query!("update roster_entries set left_at = $2 where id = $1", entry.id, ts(now) as _).execute(conn).await?;
+    sqlx::query!("update roster_entries set left_at = $2 where id = $1", entry.id, ts(now) as _).execute(&mut *conn).await?;
+    if is_linked(conn, user_id).await? {
+        enqueue_teams_without_link(conn, &[season_team_id]).await?;
+    }
     Ok(())
 }

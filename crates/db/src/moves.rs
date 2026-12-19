@@ -16,7 +16,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
-use crate::nintendo::enqueue_teams_without_link;
+use crate::nintendo::{enqueue_teams_without_link, is_linked};
 use crate::teams::{assert_captain, season_roster_phase};
 use crate::{Db, Error, Result, RosterMoveKind, RosterMoveStatus, Ts, ts};
 
@@ -340,14 +340,10 @@ pub async fn decide_move(db: &Db, move_id: Uuid, staff_user_id: Uuid, approve: b
         enqueue_bot_event(&mut tx, m.organization_id, "move.approved", &serde_json::json!({ "move_id": move_id })).await?;
     }
     let mut unlinked_team = None;
-    if let (true, Some(from)) = (approve, m.from) {
-        let was_linked = sqlx::query_scalar!("select exists (select 1 from nintendo_links where user_id = $1)", m.user_id)
-            .fetch_one(&mut *tx)
-            .await?
-            == Some(true);
-        if was_linked {
-            unlinked_team = enqueue_teams_without_link(&mut tx, &[from]).await?.first().copied();
-        }
+    if let (true, Some(from)) = (approve, m.from)
+        && is_linked(&mut tx, m.user_id).await?
+    {
+        unlinked_team = enqueue_teams_without_link(&mut tx, &[from]).await?.first().copied();
     }
     tx.commit().await?;
     Ok(MoveDecision { from: m.from, to: m.to, unlinked_team })

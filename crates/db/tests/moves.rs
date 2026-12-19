@@ -267,3 +267,25 @@ async fn depart_du_dernier_joueur_lie(db: PgPool) {
     let alerts: Vec<_> = s.events().await.into_iter().filter(|(k, _)| k == "team.no_nintendo_link").collect();
     assert_eq!(alerts, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": team }))]);
 }
+
+#[sqlx::test]
+async fn transfert_du_dernier_joueur_lie(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = running(&s).await;
+    let (d2, d3) = (s.division(season, 2).await, s.division(season, 3).await);
+    let (a, pa) = s.team_with_players(season, "A", Some(d2), 5).await;
+    let (b, pb) = s.team_with_players(season, "B", Some(d3), 5).await;
+    let staff = s.user("staff").await;
+    let now = at(NOW);
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    splat_db::nintendo::link_nintendo(&s.db, &[7u8; 32], pa[1], "t").await.unwrap();
+    // Le seul joueur lié de A part chez B : A est alertée, B gagne un joueur lié.
+    let id = request_join(&s.db, b, pa[1], pb[0], now).await.unwrap();
+    respond_to_move(&s.db, id, pa[1], true, now).await.unwrap();
+    assert_eq!(
+        decide_move(&s.db, id, staff, true, now).await.unwrap(),
+        MoveDecision { from: Some(a), to: Some(b), unlinked_team: Some(a) }
+    );
+    let alerts: Vec<_> = s.events().await.into_iter().filter(|(k, _)| k == "team.no_nintendo_link").collect();
+    assert_eq!(alerts, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": a }))]);
+}

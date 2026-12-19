@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::crypto::encrypt_token;
+use crate::teams::lock_season_teams;
 use crate::{Db, Result};
 
 /// Liaison (consentement recueilli par l'appelant, horodaté dans `created_at`) : le `session_token` est chiffré avant
@@ -31,7 +32,6 @@ pub async fn link_nintendo(db: &Db, key: &[u8], user_id: Uuid, session_token: &s
 /// Un second déliage (rien à supprimer) n'alerte pas de nouveau.
 pub async fn unlink_nintendo(db: &Db, user_id: Uuid) -> Result<Vec<Uuid>> {
     let mut tx = db.begin().await?;
-    let deleted = sqlx::query!("delete from nintendo_links where user_id = $1", user_id).execute(&mut *tx).await?;
     let mine = sqlx::query_scalar!(
         "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id
          where re.user_id = $1 and re.left_at is null and s.status = 'running'",
@@ -39,12 +39,22 @@ pub async fn unlink_nintendo(db: &Db, user_id: Uuid) -> Result<Vec<Uuid>> {
     )
     .fetch_all(&mut *tx)
     .await?;
+    // Verrou des équipes (même ordre d'id que `decide_move` et `depart`) : sérialise le déliage avec un départ
+    // concurrent, qui sinon croirait chacun que l'autre garde un joueur lié, et aucune alerte ne partirait.
+    lock_season_teams(&mut tx, &mine).await?;
+    let deleted = sqlx::query!("delete from nintendo_links where user_id = $1", user_id).execute(&mut *tx).await?;
     if deleted.rows_affected() > 0 {
         enqueue_teams_without_link(&mut tx, &mine).await?;
     }
     let teams = teams_without_link(&mut *tx, &mine).await?;
     tx.commit().await?;
     Ok(teams)
+}
+
+/// Le joueur a-t-il lié son compte Nintendo ?
+pub(crate) async fn is_linked(conn: &mut PgConnection, user_id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar!("select exists (select 1 from nintendo_links where user_id = $1)", user_id).fetch_one(conn).await?
+        == Some(true))
 }
 
 /// Parmi ces équipes de saison, celles dont aucun joueur actif du roster n'est lié (à appeler aussi après un départ).
