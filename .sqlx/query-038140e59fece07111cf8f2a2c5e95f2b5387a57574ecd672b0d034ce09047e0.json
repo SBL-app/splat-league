@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, rank from divisions where season_id = $1 and kind = 'division'",
+  "query": "select id, rank, name from divisions where season_id = $1 and kind = 'division'",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "rank"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "d8a012842bc5c6cffc03ad43193dbd1e0ad9e07e06d2b83ea45735fd2f9e9246"
+  "hash": "038140e59fece07111cf8f2a2c5e95f2b5387a57574ecd672b0d034ce09047e0"
 }
