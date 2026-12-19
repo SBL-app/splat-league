@@ -124,9 +124,9 @@ async fn liaison_nintendo(db: PgPool) {
     assert_eq!(decrypt_token(&key, &stored).unwrap(), "secret-2");
     assert_eq!(season_team_links(&s.db, st).await.unwrap().iter().filter(|(_, l)| *l).count(), 1);
 
-    assert!(check_import_requirement(&s.db, st).await.unwrap());
+    assert!(check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
     sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
-    assert!(check_import_requirement(&s.db, st).await.unwrap());
+    assert!(check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
     assert_eq!(unlink_nintendo(&s.db, users[0]).await.unwrap(), [st]);
-    assert!(!check_import_requirement(&s.db, st).await.unwrap());
+    assert!(!check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
 }

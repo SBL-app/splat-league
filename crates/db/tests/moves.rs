@@ -58,7 +58,7 @@ async fn ajout_complet_et_quota(db: PgPool) {
     let pending = pending_moves(&s.db, s.org, Some(d1)).await.unwrap();
     assert_eq!((pending.len(), pending[0].kind, pending[0].to_division.as_deref()), (1, RosterMoveKind::Add, Some("D1")));
     assert!(pending_moves(&s.db, s.org, Some(Uuid::nil())).await.unwrap().is_empty());
-    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap(), (None, Some(team)));
+    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().to, Some(team));
     assert_eq!(active(&s, team).await, 6);
 
     let u2 = free_agent(&s, "u2").await;
@@ -106,7 +106,10 @@ async fn transfert_et_regle_de_division(db: PgPool) {
     // D2 -> D3 permis, quota du transfert consommé par B ; A notifiée.
     let id = request_join(&s.db, b, pa[1], pb[0], now).await.unwrap();
     respond_to_move(&s.db, id, pa[1], true, now).await.unwrap();
-    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap(), (Some(a), Some(b)));
+    assert_eq!(
+        decide_move(&s.db, id, staff, true, now).await.unwrap(),
+        MoveDecision { from: Some(a), to: Some(b), unlinked_team: None }
+    );
     let kinds: Vec<_> = s.events().await.into_iter().map(|e| e.0).collect();
     assert_eq!(kinds, ["move.pending_staff", "move.approved"]);
     assert_eq!((active(&s, a).await, active(&s, b).await), (4, 6));
@@ -158,7 +161,10 @@ async fn departs(db: PgPool) {
     let id = request_leave(&s.db, team5, q[1], q[0], now).await.unwrap();
     assert!(matches!(request_leave(&s.db, team5, q[1], q[1], now).await, Err(Error::MovePending)));
     assert_eq!(s.events().await.last().unwrap().0, "move.pending_staff", "un départ attend le staff");
-    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap(), (Some(team5), None));
+    assert_eq!(
+        decide_move(&s.db, id, staff, true, now).await.unwrap(),
+        MoveDecision { from: Some(team5), to: None, unlinked_team: None }
+    );
     assert_eq!(s.events().await.len(), 1, "seul un transfert prévient l'équipe quittée");
     assert_eq!(active(&s, team5).await, 4);
     // Le staff valide un départ qui passe sous le minimum.
@@ -235,4 +241,26 @@ async fn recherche_par_nom_discord_ou_pseudo(db: PgPool) {
     assert_eq!(ids("inkling#0001").await, [ink], "pseudo en jeu");
     assert_eq!(ids("50%").await, [octo], "joker échappé");
     assert!(ids("  ").await.is_empty());
+}
+
+#[sqlx::test]
+async fn depart_du_dernier_joueur_lie(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = running(&s).await;
+    let d1 = s.division(season, 1).await;
+    let (team, p) = s.team_with_players(season, "A", Some(d1), 6).await;
+    let staff = s.user("staff").await;
+    let now = at(NOW);
+    let key = [7u8; 32];
+    splat_db::nintendo::link_nintendo(&s.db, &key, p[1], "t1").await.unwrap();
+    splat_db::nintendo::link_nintendo(&s.db, &key, p[2], "t2").await.unwrap();
+    // Un joueur lié part, un autre reste : rien à signaler.
+    let id = request_leave(&s.db, team, p[1], p[1], now).await.unwrap();
+    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().unlinked_team, None);
+    // Un joueur non lié part : rien non plus.
+    let id = request_leave(&s.db, team, p[3], p[3], now).await.unwrap();
+    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().unlinked_team, None);
+    // Le dernier joueur lié part : l'équipe est signalée.
+    let id = request_leave(&s.db, team, p[2], p[2], now).await.unwrap();
+    assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().unlinked_team, Some(team));
 }

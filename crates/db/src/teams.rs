@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::admin::{load_organization, load_season};
+use crate::nintendo::check_import_requirement;
 use crate::{Db, Division, Error, Result, Season, SeasonStatus, Ts, ts};
 
 /// Phase de roster d'une saison ; `None` = fermée (hors inscription ou en cours).
@@ -211,6 +212,7 @@ pub struct Registration {
 }
 
 /// Réinscription par un capitaine de la dernière saison, avec option « reprendre le roster précédent ».
+/// Si l'organisation impose l'import, le roster inscrit doit compter au moins un joueur lié (`Error::ImportLinkRequired`).
 pub async fn register_team_for_season(
     db: &Db,
     team_id: Uuid,
@@ -280,6 +282,9 @@ pub async fn register_team_for_season(
                 size += 1;
             }
         }
+    }
+    if !check_import_requirement(&mut tx, season_team_id).await? {
+        return Err(Error::ImportLinkRequired);
     }
     tx.commit().await?;
     Ok(Registration { season_team_id, skipped })
