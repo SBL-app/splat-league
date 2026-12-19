@@ -184,7 +184,7 @@ async fn semaine_annoncee_une_seule_fois_et_fil_non_recree(db: PgPool) {
         assert!(annonce.contains("**Les Pieuvres** – **Les Calamars** : à planifier · <#900>"), "{annonce}");
         assert_eq!(log.posts.len(), 2);
         // Seul le premier message porte des boutons : « Proposer un créneau » tant que le match est à planifier.
-        assert_eq!(log.buttons, [vec![format!("v1:slot:propose:{}", w.m)]]);
+        assert_eq!(log.buttons, [vec![format!("v1:slot:propose:{}", w.m), format!("v1:postpone:request:{}", w.m)]]);
     }
     assert_eq!(members(&fake), ["11", "12", "21", "99"], "roster des deux équipes puis référent");
     let (thread, first): (Option<String>, Option<String>) =
@@ -213,7 +213,7 @@ async fn semaine_pas_commencee_ou_saison_non_running_ignoree(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn match_reporte_signale_dans_son_fil_existant(db: PgPool) {
+async fn match_reporte_liste_sans_avis_dans_son_fil(db: PgPool) {
     let w = world(db).await;
     let fake = Fake::default();
     announce(&w, &fake, "2027-01-04T08:00:00Z").await;
@@ -227,14 +227,11 @@ async fn match_reporte_signale_dans_son_fil_existant(db: PgPool) {
     let log = fake.log.lock().unwrap();
     assert_eq!(log.threads.len(), 1, "fil non recréé");
     let new: Vec<_> = log.posts[2..].to_vec();
-    assert_eq!(new.len(), 2, "{new:?}");
+    // L'avis de report est posté à la décision (#89, `postponement.decided`), pas au début du rattrapage.
+    assert_eq!(new.len(), 1, "{new:?}");
     assert_eq!(new[0].0, "800");
     assert!(new[0].1.starts_with("**Rattrapage** (du lundi 11 janvier au dimanche 17 janvier)"), "{}", new[0].1);
     assert!(new[0].1.contains(": mardi 12 janvier à 21h00 · <#900>"), "{}", new[0].1);
-    assert_eq!(
-        new[1],
-        ("900".into(), "Match reporté en semaine de rattrapage (du lundi 11 janvier au dimanche 17 janvier).".into())
-    );
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

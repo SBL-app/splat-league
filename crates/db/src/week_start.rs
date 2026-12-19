@@ -59,8 +59,8 @@ pub struct WeekMatch {
     pub scheduled_at: Option<Ts>,
     pub thread_id: Option<String>,
     pub status: MatchStatus,
-    /// Match arrivé dans cette semaine par un report (`week_id` ≠ `original_week_id`).
-    pub postponed: bool,
+    /// Un capitaine peut demander un report (hors rattrapage, playoffs et pré-saison).
+    pub postponable: bool,
 }
 
 /// Matchs actuellement rattachés à la semaine, reportés compris.
@@ -68,8 +68,9 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
     Ok(sqlx::query_as!(
         WeekMatch,
         r#"select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as "scheduled_at: Ts",
-                  m.discord_thread_id as thread_id, m.status as "status: _", (m.week_id <> m.original_week_id) as "postponed!"
-           from matches m
+                  m.discord_thread_id as thread_id, m.status as "status: _",
+                  (w.kind <> 'catchup' and m.kind not in ('playoff', 'preseason')) as "postponable!"
+           from matches m join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
            where m.week_id = $1
@@ -157,6 +158,8 @@ pub struct MatchThread {
     /// Échéance de validation du dernier score annoncé dans le fil (#88), et son message.
     pub score_announced_for: Option<Ts>,
     pub score_message_id: Option<String>,
+    /// Un capitaine peut demander un report (hors rattrapage, playoffs et pré-saison).
+    pub postponable: bool,
 }
 
 pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>> {
@@ -168,7 +171,8 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
                   m.schedule_announced_for as "schedule_announced_for: Ts",
                   w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts", o.timezone,
                   m.week_id, w.map_mode as "map_mode: _", m.score_announced_for as "score_announced_for: Ts",
-                  m.discord_score_message_id as score_message_id
+                  m.discord_score_message_id as score_message_id,
+                  (w.kind <> 'catchup' and m.kind not in ('playoff', 'preseason')) as "postponable!"
            from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id
            where m.id = $1"#,
         match_id

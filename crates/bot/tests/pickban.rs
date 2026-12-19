@@ -259,9 +259,9 @@ fn ephemeral(r: Reply) -> String {
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn deroule_complet_jusqu_a_la_validation(db: PgPool) {
     let w = world(db).await;
-    let buttons = first_message_buttons(w.m, MatchStatus::Scheduled, false);
+    let buttons = first_message_buttons(w.m, MatchStatus::Scheduled, false, false);
     assert_eq!(buttons.iter().map(|b| b.custom_id.clone()).collect::<Vec<_>>(), [Action::PickbanStart(w.m).custom_id()]);
-    assert!(first_message_buttons(w.m, MatchStatus::InProgress, false).is_empty());
+    assert!(first_message_buttons(w.m, MatchStatus::InProgress, false, true).is_empty());
 
     // Un membre non capitaine ne lance rien et ne reçoit pas l'aide.
     assert_eq!(ephemeral(w.click("12", Action::PickbanStart(w.m)).await), "Pas capitaine de l'équipe.");

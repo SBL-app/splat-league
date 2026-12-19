@@ -101,8 +101,21 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
             username: r.try_get(3)?,
         });
     }
-    for r in rows(c, "SELECT COALESCE(ties, 0)::bigint FROM team_stat").await? {
-        s.team_stat_ties.push(r.try_get(0)?);
+    let stats = "SELECT id::bigint, team_id::bigint, division_id::bigint, COALESCE(points, 0)::bigint, \
+                 COALESCE(wins, 0)::bigint, COALESCE(losses, 0)::bigint, COALESCE(ties, 0)::bigint, \
+                 COALESCE(win_rounds, 0)::bigint, COALESCE(loose_rounds, 0)::bigint FROM team_stat ORDER BY id";
+    for r in rows(c, stats).await? {
+        s.team_stats.push(TeamStat {
+            id: r.try_get(0)?,
+            team_id: r.try_get(1)?,
+            division_id: r.try_get(2)?,
+            points: r.try_get(3)?,
+            wins: r.try_get(4)?,
+            losses: r.try_get(5)?,
+            ties: r.try_get(6)?,
+            win_rounds: r.try_get(7)?,
+            loose_rounds: r.try_get(8)?,
+        });
     }
 
     for t in OPTIONAL {
@@ -195,7 +208,7 @@ async fn read_all(c: &mut PgConnection) -> Result<LegacySnapshot> {
         ("game_status", s.statuses.len()),
         ("game", s.games.len()),
         ("users", s.users.len()),
-        ("team_stat", s.team_stat_ties.len()),
+        ("team_stat", s.team_stats.len()),
         ("registration", s.registrations.len()),
         ("team_member", s.members.len()),
         ("match_report", s.reports.len()),

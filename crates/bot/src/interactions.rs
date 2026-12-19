@@ -12,7 +12,7 @@ use splat_db::Db;
 use uuid::Uuid;
 
 use crate::messages::{Message, SerenityMessenger, ThreadMessenger, action_rows};
-use crate::{FAILURE, pickban, scores, slots};
+use crate::{FAILURE, pickban, postponements, scores, slots};
 
 pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
 /// Clé de `Input.fields` qui porte la valeur choisie dans un menu déroulant.
@@ -45,6 +45,11 @@ pub enum Action {
     PickbanWin(Uuid, String),
     /// Menu des cartes (ban ou pick) de la manche `<manche>` ; la carte arrive dans `Input.fields[SELECTED]`.
     PickbanStage(Uuid, String),
+    /// Bouton « Demander un report » du premier message (uuid du match).
+    RequestPostponement(Uuid),
+    /// « Accepter » / « Refuser » une demande de report (uuid du report).
+    AcceptPostponement(Uuid),
+    RefusePostponement(Uuid),
 }
 
 impl Action {
@@ -65,6 +70,9 @@ impl Action {
             Action::PickbanStart(id) => ("pickban:start", *id, None),
             Action::PickbanWin(id, rest) => ("pickban:win", *id, Some(rest)),
             Action::PickbanStage(id, game) => ("pickban:stage", *id, Some(game)),
+            Action::RequestPostponement(id) => ("postpone:request", *id, None),
+            Action::AcceptPostponement(id) => ("postpone:accept", *id, None),
+            Action::RefusePostponement(id) => ("postpone:refuse", *id, None),
         }
     }
 
@@ -94,6 +102,9 @@ impl Action {
             ("pickban", "start", None) => Action::PickbanStart(id),
             ("pickban", "win", Some(w)) if pickban::parse_win(w).is_some() => Action::PickbanWin(id, w.into()),
             ("pickban", "stage", Some(g)) if pickban::parse_game(g).is_some() => Action::PickbanStage(id, g.into()),
+            ("postpone", "request", None) => Action::RequestPostponement(id),
+            ("postpone", "accept", None) => Action::AcceptPostponement(id),
+            ("postpone", "refuse", None) => Action::RefusePostponement(id),
             _ => return None,
         })
     }
@@ -160,6 +171,9 @@ pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyho
         Action::PickbanStart(m) => pickban::start(db, gw, user, m, input.now).await,
         Action::PickbanWin(m, w) => pickban::win(db, gw, user, m, &w, input.now).await,
         Action::PickbanStage(m, g) => pickban::choose(db, gw, user, m, &g, &input.fields, input.now).await,
+        Action::RequestPostponement(m) => postponements::request(db, user, m, input.now).await,
+        Action::AcceptPostponement(p) => postponements::respond(db, user, p, true).await,
+        Action::RefusePostponement(p) => postponements::respond(db, user, p, false).await,
     }
 }
 
@@ -300,7 +314,15 @@ mod tests {
     #[test]
     fn custom_id_aller_retour_et_borne() {
         let id = Uuid::new_v4();
-        for a in [Action::ProposeSlot(id), Action::SlotModal(id), Action::AcceptSlot(id), Action::WithdrawSlot(id)] {
+        for a in [
+            Action::ProposeSlot(id),
+            Action::SlotModal(id),
+            Action::AcceptSlot(id),
+            Action::WithdrawSlot(id),
+            Action::RequestPostponement(id),
+            Action::AcceptPostponement(id),
+            Action::RefusePostponement(id),
+        ] {
             let s = a.custom_id();
             assert!(s.len() <= 100, "{s}");
             assert_eq!(Action::parse(&s), Some(a));

@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod match_thread;
 pub mod messages;
 pub mod pickban;
+pub mod postponements;
 pub mod scores;
 pub mod slots;
 
@@ -27,6 +28,7 @@ pub fn event_registry(db: &Db, http: std::sync::Arc<serenity::Http>, site_url: &
     announcements::register(&mut handlers, env.clone());
     // Après `announcements` : prend le relais de `match.result_final` (nettoyage du fil, puis l'annonce).
     scores::register(&mut handlers, env.clone());
+    postponements::register(&mut handlers, env.clone());
     slots::register(&mut handlers, env);
     handlers
 }
