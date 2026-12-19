@@ -61,5 +61,12 @@ user=$(docker run --rm --entrypoint id "$image" -u)
 if docker run --rm --entrypoint sh "$image" -c 'test -e /usr/local/bin/splat-web'; then
   echo "L'image migrate contient le binaire web" >&2; exit 1
 fi
+# etl (reprise des données) embarqué : sans argument, usage et code 2.
+set +e
+etl_out=$(docker run --rm "$image" etl 2>&1)
+etl_code=$?
+set -e
+[ "$etl_code" -eq 2 ] || { echo "etl sans argument : code $etl_code, attendu 2" >&2; echo "$etl_out" >&2; exit 1; }
+grep -q 'usage : etl' <<<"$etl_out" || { echo "etl sans argument : usage absent" >&2; echo "$etl_out" >&2; exit 1; }
 
 echo "OK : $expected migration(s) appliquée(s), relance idempotente."

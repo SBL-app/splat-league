@@ -44,3 +44,19 @@ select count(*) from _sqlx_migrations where success;
 ```
 
 #40 expose cet écart dans `/healthz`. Le test de fumée `scripts/docker-smoke-migrate.sh` (job CI `docker`) vérifie cette égalité sur l'image `migrate`.
+
+## Reprise des données (`etl`)
+
+L'image `migrate` embarque aussi `etl` (`crates/legacy-import`), le binaire ponctuel de reprise de l'ancienne plateforme (#46), joué pendant la bascule (#41) : même image, même commit que le déploiement, `DATABASE_URL` déjà composée, réseau `data`. Le `CMD` reste `migrate` ; `etl` s'appelle explicitement :
+
+```sh
+docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env run --rm --no-deps \
+  --user "$(id -u):$(id -g)" -v "$BASCULE_DIR":/bascule -e LEGACY_DATABASE_URL \
+  migrate etl dry-run --decisions /bascule/decisions.json --out /bascule/etl/dry-run
+```
+
+Les sous-commandes `import` et `report` s'appellent de la même façon (`etl` sans argument affiche l'usage et sort en code 2).
+
+- `LEGACY_DATABASE_URL` est exportée dans le shell de l'opérateur (jamais dans `.env`, jamais en clair dans la commande) et pointe vers une **copie jetable** de l'ancienne base, démarrée sur le réseau `league_data`. **Jamais** vers la base en service (#54).
+- `BASCULE_DIR` : dossier de travail de l'opérateur, hors dépôt et hors de tout volume Docker, car `--out` reçoit des données personnelles. `--user` est nécessaire : l'image tourne en `app` (uid 10001), qui ne peut pas lire un dossier en `0700`.
+- `--no-deps` : `postgres` tourne déjà ; `run` ne doit ni le recréer ni attendre un autre service.

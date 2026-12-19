@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=cargo-target,target=/src/target \
     cargo build --release --locked --bins \
     && mkdir /out \
-    && cp target/release/migrate target/release/splat-web target/release/splat-bot target/release/register-commands /out/
+    && cp target/release/migrate target/release/splat-web target/release/splat-bot target/release/register-commands target/release/etl /out/
 
 # ---- runtime : Debian minimale, utilisateur non root ----
 FROM docker.io/library/debian:bookworm-slim AS runtime
@@ -26,8 +26,9 @@ USER app
 WORKDIR /app
 
 # ---- migrate : applique les migrations sur DATABASE_URL puis s'arrête (étape de déploiement explicite) ----
+# etl (reprise des données, ponctuel) embarqué : `docker compose run … migrate etl …` (docs/production/migrations.md).
 FROM runtime AS migrate
-COPY --from=build /out/migrate /usr/local/bin/migrate
+COPY --from=build /out/migrate /out/etl /usr/local/bin/
 CMD ["migrate"]
 
 # ---- web ----
