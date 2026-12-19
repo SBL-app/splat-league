@@ -4,17 +4,22 @@
 
 use std::collections::HashMap;
 
+use splat_core::swiss::SwissStandingRow;
 use splat_core::swiss::eligibility::{EligibilityInput, EligibilityVerdict, check_preseason_eligibility};
 use splat_core::swiss::placement::{PlacementInput, PlacementStanding, propose_placement};
 use splat_core::swiss::seeding::default_min_preseason_matches;
+use splat_core::{Mode, Side, StageId};
 use uuid::Uuid;
 
 pub use splat_core::swiss::placement::PlacementProposal;
 
 use crate::admin::load_season;
+use crate::match_scores::{division_matches, games_of, scores};
 use crate::placement::assign_in_tx;
-use crate::preseason::{History, container_id, history, swiss};
-use crate::{Db, Error, Result, SeasonStatus};
+pub use crate::preseason::PreviousPlacement;
+use crate::preseason::{History, container_id, history, preseason_standings, previous_placements, swiss};
+use crate::teams::{RosterMember, team_roster};
+use crate::{Db, Error, Result, SeasonStatus, SqlDate};
 
 /// Effet d'un appel à [`validate_season_placement`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,4 +147,160 @@ pub async fn set_preseason_eligibility_override(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Panneau de détail d'une équipe sur l'écran de placement (#6 US 20 à 23). Scores et manches du point de vue de
+/// l'équipe.
+#[derive(Debug, Clone)]
+pub struct PreseasonTeamDetail {
+    pub season_team_id: Uuid,
+    pub team_name: String,
+    /// Ligne de l'équipe dans [`preseason_standings`] (US 20). `None` si elle n'y figure pas : roster sous le minimum
+    /// et aucun match ni bye.
+    pub standing: Option<SwissStandingRow<Uuid>>,
+    /// Matchs et byes, triés par ronde (US 21, 22).
+    pub matches: Vec<PreseasonTeamMatch>,
+    /// Saison précédente de la ligue (US 23) ; `None` si l'équipe n'y était pas placée.
+    pub previous: Option<PreviousPlacement>,
+    /// Roster actuel (US 23).
+    pub roster: Vec<RosterMember>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreseasonTeamMatch {
+    /// Ronde, 1-based.
+    pub round: i32,
+    pub status: PreseasonMatchStatus,
+    /// `None` pour un bye.
+    pub opponent: Option<PreseasonOpponent>,
+    /// (équipe, adversaire), match joué seulement.
+    pub score: Option<(i32, i32)>,
+    /// Manches enregistrées, dans l'ordre ; vide sauf match joué.
+    pub games: Vec<PreseasonGame>,
+}
+
+/// Joué = validé ou forfait (comme le classement suisse) ; tout autre état est « non joué ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreseasonMatchStatus {
+    Played,
+    NotPlayed,
+    Bye,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreseasonOpponent {
+    pub season_team_id: Uuid,
+    pub team_name: String,
+    /// Son rang suisse (`None` s'il est absent du classement).
+    pub swiss_rank: Option<usize>,
+    /// Sa division la saison précédente.
+    pub previous: Option<PreviousPlacement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreseasonGame {
+    pub number: i32,
+    pub mode: Mode,
+    pub stage: StageId,
+    /// Manche gagnée par l'équipe du panneau.
+    pub won: bool,
+}
+
+/// Lecture seule. Erreurs : [`Error::UnknownSeasonTeam`] si l'équipe n'est pas inscrite à `season_id`,
+/// [`Error::PreseasonMissing`] si la pré-saison n'a pas été créée.
+pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uuid) -> Result<PreseasonTeamDetail> {
+    // Jamais deux connexions du pool à la fois : celle-ci est rendue avant `preseason_standings`.
+    let mut conn = db.acquire().await?;
+    let s = sqlx::query!(
+        r#"select s.league_id, s.first_monday as "first_monday: SqlDate" from season_teams st join seasons s on s.id = st.season_id
+           where st.id = $1 and st.season_id = $2"#,
+        season_team_id,
+        season_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Error::UnknownSeasonTeam(season_team_id))?;
+    let container = container_id(&mut conn, season_id).await?.ok_or(Error::PreseasonMissing)?;
+    drop(conn);
+    let standings = preseason_standings(db, season_id).await?;
+    let mut conn = db.acquire().await?;
+    let previous = previous_placements(&mut conn, s.league_id, s.first_monday).await?;
+    // season_team -> (équipe durable, nom)
+    let teams: HashMap<Uuid, (Uuid, String)> = sqlx::query!(
+        "select st.id, st.team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.season_id = $1",
+        season_id
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, (r.team_id, r.name)))
+    .collect();
+    let rounds: HashMap<Uuid, i32> = sqlx::query!("select id, index from weeks where division_id = $1", container)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|w| (w.id, w.index))
+        .collect();
+    let previous_of = |st: Uuid| teams.get(&st).and_then(|(team, _)| previous.get(team)).cloned();
+
+    let ms: Vec<_> = division_matches(&mut conn, container)
+        .await?
+        .into_iter()
+        .filter(|m| m.team_a_id == season_team_id || m.team_b_id == season_team_id)
+        .collect();
+    let score = scores(&mut conn, &ms).await?;
+    let played: Vec<Uuid> = score.keys().copied().collect();
+    let mut games = if played.is_empty() { HashMap::new() } else { games_of(&mut conn, &played).await? };
+    let mut matches: Vec<PreseasonTeamMatch> = ms
+        .iter()
+        .map(|m| {
+            let home = m.team_a_id == season_team_id;
+            let (me, opp) = if home { (Side::A, m.team_b_id) } else { (Side::B, m.team_a_id) };
+            let sc = score.get(&m.id).map(|sc| if home { (sc.a, sc.b) } else { (sc.b, sc.a) });
+            let mut gs: Vec<PreseasonGame> = if sc.is_some() { games.remove(&m.id).unwrap_or_default() } else { vec![] }
+                .into_iter()
+                .map(|g| PreseasonGame { number: g.number, mode: g.mode, stage: g.stage, won: g.winner == me })
+                .collect();
+            gs.sort_by_key(|g| g.number);
+            // Incohérence de données (semaine hors du conteneur, adversaire d'une autre saison) : erreur, pas de défaut.
+            Ok(PreseasonTeamMatch {
+                round: *rounds.get(&m.week_id).ok_or(Error::WeekNotFound)?,
+                status: if sc.is_some() { PreseasonMatchStatus::Played } else { PreseasonMatchStatus::NotPlayed },
+                opponent: Some(PreseasonOpponent {
+                    season_team_id: opp,
+                    team_name: teams.get(&opp).ok_or(Error::UnknownSeasonTeam(opp))?.1.clone(),
+                    swiss_rank: standings.iter().find(|r| r.team_id == opp).map(|r| r.rank),
+                    previous: previous_of(opp),
+                }),
+                score: sc,
+                games: gs,
+            })
+        })
+        .collect::<Result<_>>()?;
+    let byes = sqlx::query_scalar!(
+        "select w.index from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1 and b.season_team_id = $2",
+        container,
+        season_team_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    matches.extend(byes.into_iter().map(|round| PreseasonTeamMatch {
+        round,
+        status: PreseasonMatchStatus::Bye,
+        opponent: None,
+        score: None,
+        games: vec![],
+    }));
+    matches.sort_by_key(|m| m.round);
+    drop(conn);
+
+    let roster = team_roster(db, season_team_id).await?;
+    Ok(PreseasonTeamDetail {
+        season_team_id,
+        team_name: roster.team_name,
+        standing: standings.into_iter().find(|r| r.team_id == season_team_id),
+        matches,
+        previous: previous_of(season_team_id),
+        roster: roster.members,
+    })
 }
