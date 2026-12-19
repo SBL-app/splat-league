@@ -141,18 +141,14 @@ Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à
       fichier de décisions** ; seuls les cas `stale` / `missing` ont été soumis au propriétaire ; fichier de décisions
       validé (code 0) et copié dans `$DECISIONS` ; `comptages.json` de la répétition conservé dans `$BASCULE_DIR` comme
       référence de l'étape 5.
-- [ ] `etl` (binaire de `crates/legacy-import`, commit `$COMMIT_ATTENDU`) disponible sur le serveur dans `$BASCULE_DIR`,
-      exécutable dans l'image `migrate` de la nouvelle pile (Debian bookworm). Proposition, sur le poste de l'opérateur :
+- [ ] `etl` (binaire de `crates/legacy-import`) présent dans l'image `migrate` du commit déployé (#213), qui l'exécute
+      avec la commande de `docs/production/migrations.md` (« Reprise des données ») :
 
       ```sh
-      # poste de l'opérateur, checkout de $COMMIT_ATTENDU
-      docker run --rm -v "$PWD":/src -w /src -e SQLX_OFFLINE=true docker.io/library/rust:1-slim-bookworm \
-        cargo build --release --locked --bin etl
-      # puis copie de target/release/etl dans $BASCULE_DIR sur le serveur
+      $DC run --rm --no-deps migrate etl; echo "code $?"   # usage d'etl, code 2
       ```
 
-> À confirmer après #207 / #54 : méthode d'exécution d'`etl` réellement utilisée en répétition (le binaire n'est dans
-> aucune image publiée) ; durées mesurées de `dry-run`, `import` et `report` ; comptes de contrôle de référence (lignes
+> À confirmer après #207 / #54 : durées mesurées de `dry-run`, `import` et `report` ; comptes de contrôle de référence (lignes
 > par table de `comptages.json`) ; emplacement d'archivage hors dépôt des fichiers de décisions et de rapport.
 
 ### Organisation
@@ -252,9 +248,9 @@ export LEGACY_DATABASE_URL="postgres://postgres:$LEGACY_PW@bascule-legacy:5432/l
 # 5.2 Dossier de sortie hors dépôt.
 install -d -m 0700 "$BASCULE_DIR/etl"
 
-# 5.3 etl dans l'image migrate : DATABASE_URL (nouvelle base) y est déjà composée, réseau data.
-# --user : l'utilisateur de l'opérateur, propriétaire de BASCULE_DIR (0700), au lieu de celui de l'image.
-ETL="$DC run --rm --no-deps --user $(id -u):$(id -g) -v $BASCULE_DIR:/bascule -e LEGACY_DATABASE_URL --entrypoint /bascule/etl migrate"
+# 5.3 etl de l'image migrate (docs/production/migrations.md, « Reprise des données ») : DATABASE_URL (nouvelle base)
+# y est déjà composée, réseau data. --user : l'utilisateur de l'opérateur, propriétaire de BASCULE_DIR (0700).
+ETL="$DC run --rm --no-deps --user $(id -u):$(id -g) -v $BASCULE_DIR:/bascule -e LEGACY_DATABASE_URL migrate etl"
 
 # À blanc avec le fichier de décisions : code 0 attendu.
 $ETL dry-run --decisions /bascule/decisions.json --out /bascule/etl/dry-run; echo "code $?"
@@ -290,9 +286,8 @@ docker rm -f bascule-legacy; unset LEGACY_PW LEGACY_DATABASE_URL
   l'ancienne pile suffit (§4, étapes 2 à 5).
 
 > À confirmer après #207 / #54 : durée réelle de l'étape (restauration, `dry-run`, `import`, `report`) ; comptes de
-> contrôle de référence ; méthode d'exécution d'`etl` (le montage du binaire dans l'image `migrate` est une proposition) ;
-> valeurs des options `--organization-name` et `--league-name` (sans effet sur le nom de l'organisation si la ligne
-> `organizations` existe déjà) ; nom du fichier de comptes de la répétition finale (`comptages-repetition.json` ici).
+> contrôle de référence ; valeurs des options `--organization-name` et `--league-name` (sans effet sur le nom de
+> l'organisation si la ligne `organizations` existe déjà) ; nom du fichier de comptes de la répétition finale (`comptages-repetition.json` ici).
 
 ### Étape 6 — Arrêt de Traefik et de l'ancienne instance Uptime Kuma (2 min)
 
