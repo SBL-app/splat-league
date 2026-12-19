@@ -53,6 +53,20 @@ pub struct Game {
     pub date: Option<DateTime>,
 }
 
+/// Une ligne `team_stat` (statistiques tenues par l'ancienne production) ; NULL lu comme 0.
+#[derive(Debug, Clone, Default)]
+pub struct TeamStat {
+    pub id: i64,
+    pub team_id: Option<i64>,
+    pub division_id: Option<i64>,
+    pub points: i64,
+    pub wins: i64,
+    pub losses: i64,
+    pub ties: i64,
+    pub win_rounds: i64,
+    pub loose_rounds: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct User {
     pub id: i64,
@@ -115,8 +129,7 @@ pub struct LegacySnapshot {
     pub statuses: Vec<GameStatus>,
     pub games: Vec<Game>,
     pub users: Vec<User>,
-    /// Une valeur par ligne de `team_stat` (`ties`, 0 si NULL).
-    pub team_stat_ties: Vec<i64>,
+    pub team_stats: Vec<TeamStat>,
     pub registrations: Vec<Registration>,
     pub members: Vec<TeamMember>,
     pub reports: Vec<Report>,
@@ -137,6 +150,14 @@ pub const RESULT_STATUSES: [(&str, &str); 6] = [
     ("game_result", "disputed"),
 ];
 pub const PROPOSAL_STATUSES: [&str; 4] = ["pending", "accepted", "rejected", "counter"];
+
+impl Game {
+    /// `winner` renseigné qui contredit le score (#45 §3c).
+    pub fn winner_mismatch(&self) -> bool {
+        let derived = self.score1.zip(self.score2).and_then(|(a, b)| (a != b).then_some(if a > b { 1 } else { 2 }));
+        self.winner.is_some_and(|w| derived != Some(w))
+    }
+}
 
 impl ScoreSubmission {
     /// `match_result` contesté ou `game_result` disputé.

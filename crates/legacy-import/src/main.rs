@@ -6,19 +6,25 @@
 //! importe la copie dans la nouvelle base (`DATABASE_URL`) en une transaction (#51). Sortie standard : uniquement les
 //! comptes et les chemins écrits. Codes de sortie : 0 importé, 1 échec pendant l'écriture (ROLLBACK, rien n'est
 //! écrit), 2 précondition non remplie ou erreur avant l'écriture.
+//!
+//! `etl report --decisions <fichier> --correspondance <out>/correspondance.csv --out <dossier>` : classements finaux
+//! ancienne production / recalcul / nouvelle base (#53), lus dans les deux bases. Écrit `classements.md` et
+//! `classements.json` ; sortie standard : uniquement des comptes et les chemins écrits. Codes de sortie : 0 tous les
+//! écarts expliqués, 1 au moins un `NON_EXPLIQUE` ou un classement N incalculable, 2 erreur.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
-use splat_legacy_import::import::{Failure, Params, import};
+use splat_legacy_import::import::{Failure, Mapping, Params, import};
 use splat_legacy_import::legacy::LegacySnapshot;
-use splat_legacy_import::{check, decisions, legacy::read, output};
+use splat_legacy_import::{check, decisions, legacy::read, output, report};
 use sqlx::Connection;
 
 const USAGE: &str = "usage : etl dry-run --out <dossier> [--decisions <fichier>]\n        \
-                     etl import --decisions <fichier> --out <dossier> --guild-id <id> --organization-name <nom> --league-name <nom>";
+                     etl import --decisions <fichier> --out <dossier> --guild-id <id> --organization-name <nom> --league-name <nom>\n        \
+                     etl report --decisions <fichier> --correspondance <fichier> --out <dossier>";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -52,6 +58,7 @@ async fn run() -> Result<u8> {
     let allowed: &[&str] = match command.as_deref() {
         Some("dry-run") => &["--out", "--decisions"],
         Some("import") => &["--out", "--decisions", "--guild-id", "--organization-name", "--league-name"],
+        Some("report") => &["--out", "--decisions", "--correspondance"],
         _ => bail!(USAGE),
     };
     if flags.keys().any(|f| !allowed.contains(&f.as_str())) {
@@ -68,6 +75,11 @@ async fn run() -> Result<u8> {
         };
         return run_import(out, &decisions_path, &params).await;
     }
+    if command.as_deref() == Some("report") {
+        let decisions_path = PathBuf::from(take("--decisions")?);
+        let correspondance = PathBuf::from(take("--correspondance")?);
+        return run_report(out, &decisions_path, &correspondance).await;
+    }
     let decisions_path = take("--decisions").ok().map(PathBuf::from);
 
     let snapshot = read_legacy().await?;
@@ -82,11 +94,44 @@ async fn run() -> Result<u8> {
     Ok(u8::from(problems.is_some_and(|p| !p.is_empty())))
 }
 
+async fn connect_target() -> Result<sqlx::PgPool> {
+    let url = std::env::var("DATABASE_URL").map_err(|_| anyhow!("variable DATABASE_URL absente"))?;
+    splat_db::connect(&url).await.map_err(|_| anyhow!("connexion à DATABASE_URL impossible"))
+}
+
+/// `correspondance.csv` écrit par `etl import` : `table;ancien_id;nouvel_uuid`.
+fn read_mapping(path: &PathBuf) -> Result<Mapping> {
+    let text = std::fs::read_to_string(path).context("fichier de correspondance illisible")?;
+    let mut mapping = vec![];
+    for (i, line) in text.lines().enumerate().skip(1) {
+        let bad = || anyhow!("fichier de correspondance invalide (ligne {})", i + 1);
+        let mut parts = line.split(';');
+        let table = parts.next().ok_or_else(bad)?;
+        let table = ["user", "season", "division", "team", "match"].into_iter().find(|t| *t == table).ok_or_else(bad)?;
+        let old = parts.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+        let new = parts.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+        mapping.push((table, old, new));
+    }
+    Ok(mapping)
+}
+
+async fn run_report(out: PathBuf, decisions_path: &PathBuf, correspondance: &PathBuf) -> Result<u8> {
+    let parsed = read_decisions(decisions_path)?;
+    let mapping = read_mapping(correspondance)?;
+    let snapshot = read_legacy().await?;
+    let target = connect_target().await?;
+    let rep = report::report(&target, &snapshot, &parsed, &mapping).await?;
+    let summary = rep.summary();
+    let files = vec![("classements.md", report::markdown(&rep)), ("classements.json", serde_json::to_string_pretty(&rep)?)];
+    println!("{}", serde_json::to_string_pretty(&summary)?);
+    output::write_files(&out, files)?.iter().for_each(|f| println!("écrit : {}", f.display()));
+    Ok(u8::from(rep.blocking()))
+}
+
 async fn run_import(out: PathBuf, decisions_path: &PathBuf, params: &Params) -> Result<u8> {
     let parsed = read_decisions(decisions_path)?;
     let snapshot = read_legacy().await?;
-    let url = std::env::var("DATABASE_URL").map_err(|_| anyhow!("variable DATABASE_URL absente"))?;
-    let target = splat_db::connect(&url).await.map_err(|_| anyhow!("connexion à DATABASE_URL impossible"))?;
+    let target = connect_target().await?;
 
     let (files, code) = match import(&target, &snapshot, &parsed, params).await {
         Ok(imported) => {

@@ -11,7 +11,9 @@ CREATE TABLE game (
     status_id int, division_id int, is_forfeit boolean NOT NULL DEFAULT false, forfeit_team int, date timestamp
 );
 CREATE TABLE users (id serial PRIMARY KEY, discord_id varchar(255) UNIQUE, discord_username varchar(255), username varchar(255) UNIQUE);
-CREATE TABLE team_stat (id serial PRIMARY KEY, team_id int, division_id int, wins int, losses int, ties int);
+CREATE TABLE team_stat (
+    id serial PRIMARY KEY, team_id int, division_id int, wins int, losses int, ties int, points int, win_rounds int, loose_rounds int
+);
 CREATE TABLE registration (id serial PRIMARY KEY, season_id int NOT NULL, team_id int NOT NULL, status varchar(20), created_at timestamp);
 CREATE TABLE team_member (id serial PRIMARY KEY, team_id int NOT NULL, user_id int NOT NULL, role varchar(20) NOT NULL, joined_at timestamp NOT NULL);
 CREATE TABLE match_proposal (

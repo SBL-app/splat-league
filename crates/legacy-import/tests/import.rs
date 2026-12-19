@@ -623,8 +623,12 @@ async fn donnees_52_inexploitables(pool: PgPool) {
 }
 
 fn etl(args: &[&str], legacy: &str, target: &str) -> Output {
+    etl_cmd("import", args, legacy, target)
+}
+
+fn etl_cmd(command: &str, args: &[&str], legacy: &str, target: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_etl"))
-        .arg("import")
+        .arg(command)
         .args(args)
         .env("LEGACY_DATABASE_URL", legacy)
         .env("DATABASE_URL", target)
@@ -685,7 +689,29 @@ async fn cli_import_sans_rien_divulguer(pool: PgPool) {
     assert!(String::from_utf8_lossy(&o2.stderr).contains("TARGET_NOT_EMPTY"));
     assert_eq!(count(&pool, "matches").await, 14);
 
-    for o in [&o, &o2] {
+    // #53 : rapport des classements sur la base importée.
+    let (rapport, correspondance) = (dir.join("rapport"), out.join("correspondance.csv"));
+    let report_args = [
+        "--decisions",
+        decisions_file.to_str().unwrap(),
+        "--correspondance",
+        correspondance.to_str().unwrap(),
+        "--out",
+        rapport.to_str().unwrap(),
+    ];
+    let o3 = etl_cmd("report", &report_args, &legacy_url, &target);
+    // Tous les écarts du jeu synthétique sont expliqués, mais le classement N de la division 4 est incalculable
+    // (`set_division`, `UnknownTeam`) : code 1.
+    assert_eq!(o3.status.code(), Some(1), "{}", String::from_utf8_lossy(&o3.stderr));
+    let summary: Value = serde_json::from_str(String::from_utf8_lossy(&o3.stdout).split("\nécrit").next().unwrap()).unwrap();
+    let counts = ["divisions", "non_explique", "divisions_n_impossible"].map(|k| summary[k].as_i64());
+    assert_eq!(counts, [Some(5), Some(0), Some(1)]);
+    assert!(std::fs::read_to_string(rapport.join("classements.md")).unwrap().contains("Classement N impossible"));
+    for f in ["classements.md", "classements.json"] {
+        assert_eq!(std::fs::metadata(rapport.join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");
+    }
+
+    for o in [&o, &o2, &o3] {
         let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         for secret in [
             "Alpha",
