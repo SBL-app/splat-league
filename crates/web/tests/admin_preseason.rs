@@ -172,6 +172,19 @@ async fn configuration_et_rondes(db: PgPool) {
     assert!(st == StatusCode::BAD_REQUEST && html.contains("commence un lundi"));
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=deux&first_monday=2026-11-30").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("nombres entiers"));
+    for rounds in ["0", "17", "2147483647"] {
+        let (st, html) = c.post(&config, &c.admin, &format!("enabled=1&rounds={rounds}&first_monday=2026-11-30")).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("entre 1 et 16"), "{rounds} rondes");
+    }
+    for min in ["3", "-1"] {
+        let (st, html) =
+            c.post(&config, &c.admin, &format!("enabled=1&rounds=2&first_monday=2026-11-30&min_matches={min}")).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("compris entre 0 et le nombre de rondes"), "minimum {min}");
+    }
+    // 2 rondes à partir du 28/12 : la seconde déborderait sur la saison régulière (04/01).
+    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2026-12-28").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("au plus tard au début de la saison régulière"));
+    assert!(c.post(&config, &c.admin, "enabled=1&rounds=1&first_monday=2026-12-28").await.0 == StatusCode::SEE_OTHER);
 
     assert_eq!(c.post(&config, &c.admin, CONFIG).await, (StatusCode::SEE_OTHER, page.clone()));
     let rounds: i32 = c.scalar("select preseason_rounds from seasons where id = $1", season).await;
@@ -188,24 +201,74 @@ async fn configuration_et_rondes(db: PgPool) {
     let html = c.get(&page, &c.admin).await.1;
     assert!(html.contains("Régénérer") && html.contains(r#"value="generer""#) && !html.contains("déjà planifié"));
     assert_eq!(c.post(&r1, &c.admin, "op=regenerer").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&r1, &c.staff, "op=regenerer").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&r1, "", "op=regenerer").await.0, StatusCode::SEE_OTHER);
 
-    // Ronde générée : rondes et premier lundi figés.
+    // Ronde générée : rondes et premier lundi figés, désactivation refusée.
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2026-11-30").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("ne changent plus"));
+    let (st, html) = c.post(&config, &c.admin, "").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("ne peut plus être désactivée"));
 
-    // Un match planifié : bouton désactivé, raison affichée, refus côté serveur.
+    // Ronde 2 générée : la ronde 1 ne se régénère plus (bouton désactivé, raison, refus serveur).
+    let r2 = format!("{page}/pre-saison/rondes/2");
+    assert_eq!(c.post(&r2, &c.admin, "op=generer").await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&page, &c.admin).await.1;
+    assert!(html.contains("une ronde suivante est déjà générée") && html.contains(r#"disabled name="op" value="regenerer""#));
+    let (st, html) = c.post(&r1, &c.admin, "op=regenerer").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("une ronde suivante est déjà générée"));
+
+    // Un match de la ronde 2 planifié : même chose pour elle.
     sqlx::query(
-        "update matches set scheduled_at = now() where id = (select m.id from matches m join divisions d on d.id = m.division_id
-         where d.season_id = $1 limit 1)",
+        "update matches set scheduled_at = now() where id = (select m.id from matches m join weeks w on w.id = m.week_id
+         join divisions d on d.id = m.division_id where d.season_id = $1 and w.index = 2 limit 1)",
     )
     .bind(season)
     .execute(&c.db)
     .await
     .unwrap();
-    let html = c.get(&page, &c.admin).await.1;
-    assert!(html.contains("déjà planifié") && html.contains(r#"disabled name="op" value="regenerer""#));
-    let (st, html) = c.post(&r1, &c.admin, "op=regenerer").await;
+    assert!(c.get(&page, &c.admin).await.1.contains("un match de la ronde est déjà planifié"));
+    let (st, html) = c.post(&r2, &c.admin, "op=regenerer").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà planifié"));
+
+    // Saison démarrée : configuration refusée.
+    sqlx::query("update seasons set status = 'running' where id = $1").bind(season).execute(&c.db).await.unwrap();
+    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2026-11-30&min_matches=2").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("interdit cette modification"));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn saison_d_une_autre_organisation(db: PgPool) {
+    let c = setup(db).await;
+    let org: Uuid =
+        sqlx::query_scalar("insert into organizations (discord_guild_id, name) values ('guild2', 'Autre') returning id")
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+    let league: Uuid = c.scalar("insert into leagues (organization_id, name) values ($1, 'L2') returning id", org).await;
+    let season: Uuid = sqlx::query_scalar(
+        "insert into seasons (organization_id, league_id, name, first_monday, status)
+         values ($1, $2, 'Ailleurs', '2027-01-04', 'registration') returning id",
+    )
+    .bind(org)
+    .bind(league)
+    .fetch_one(&c.db)
+    .await
+    .unwrap();
+    let base = format!("/admin/saisons/{season}");
+    assert_eq!(c.post(&format!("{base}/pre-saison"), &c.admin, CONFIG).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.post(&format!("{base}/pre-saison/rondes/1"), &c.admin, "op=generer").await.0, StatusCode::NOT_FOUND);
+    let st: Uuid = c
+        .scalar(
+            "with t as (insert into teams (organization_id, name) values ($1, 'X') returning id)
+             insert into season_teams (organization_id, season_id, team_id)
+             select $1, s.id, t.id from seasons s, t where s.organization_id = $1 returning id",
+            org,
+        )
+        .await;
+    assert_eq!(c.post(&format!("{base}/placement/eligibilite/{st}"), &c.admin, "forcer=1").await.0, StatusCode::NOT_FOUND);
+    let rounds: Option<i32> = c.scalar("select preseason_rounds from seasons where id = $1", season).await;
+    assert_eq!(rounds, None);
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -260,5 +323,14 @@ async fn placement_proposition_eligibilite_et_detail(db: PgPool) {
     assert_eq!(c.get(&format!("{uri}?equipe={stranger}"), &c.admin).await.0, StatusCode::NOT_FOUND);
     assert_eq!(c.post(&format!("{uri}/eligibilite/{stranger}"), &c.admin, "forcer=1").await.0, StatusCode::NOT_FOUND);
     let forced: bool = c.scalar("select preseason_forced from season_teams where id = $1", stranger).await;
+    assert!(!forced);
+
+    // Roster sous le minimum : pas de bouton, refus côté serveur.
+    let small = c.registered(season, "Petite", 3).await;
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(!html.contains(&format!("eligibilite/{small}")));
+    let (st, html) = c.post(&format!("{uri}/eligibilite/{small}"), &c.admin, "forcer=1").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("ne contourne pas le minimum de 4 joueurs"));
+    let forced: bool = c.scalar("select preseason_forced from season_teams where id = $1", small).await;
     assert!(!forced);
 }

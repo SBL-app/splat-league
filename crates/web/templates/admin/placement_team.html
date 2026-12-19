@@ -1,6 +1,6 @@
 <li class="placement-team" id="team-{{ t.row.season_team_id }}"{% if t.editable %} draggable="true"{% endif %}>
   <strong>{{ t.row.team_name }}</strong>{% if t.forced %} <span class="badge badge-info">éligibilité forcée</span>{% endif %}<br>
-  <span{% if t.row.roster_size < 4 %} class="placement-small"{% endif %}>Roster : {{ t.row.roster_size }} joueur(s){% if t.row.roster_size < 4 %} (incomplet){% endif %}</span><br>
+  <span{% if t.row.roster_size < splat_core::roster::ROSTER_MIN %} class="placement-small"{% endif %}>Roster : {{ t.row.roster_size }} joueur(s){% if t.row.roster_size < splat_core::roster::ROSTER_MIN %} (incomplet){% endif %}</span><br>
   {% if let Some(p) = t.row.previous_division %}<small>Saison précédente : {{ p.division_name }} ({{ p.season_name }})</small><br>{% endif %}
   {% if let Some(reason) = t.ineligible %}<span class="placement-reason">{{ reason }}</span><br>{% endif %}
   {% if t.editable %}
@@ -13,10 +13,11 @@
   {% endif %}
   <span class="placement-actions">
     {% if preseason_created %}<a href="/admin/saisons/{{ overview.season.id }}/placement?equipe={{ t.row.season_team_id }}#detail" data-detail>Détail</a>{% endif %}
+    {% let force_url = format!("/admin/saisons/{}/placement/eligibilite/{}", sid, t.row.season_team_id) %}
     {% if t.forced %}
-    <button class="btn btn-ghost" type="submit" formaction="/admin/saisons/{{ overview.season.id }}/placement/eligibilite/{{ t.row.season_team_id }}" name="forcer" value="0">Annuler le forçage</button>
-    {% else if t.ineligible.is_some() && t.row.roster_size >= 4 %}{# le forçage ne contourne pas le roster minimum #}
-    <button class="btn btn-ghost" type="submit" formaction="/admin/saisons/{{ overview.season.id }}/placement/eligibilite/{{ t.row.season_team_id }}" name="forcer" value="1">Forcer l'éligibilité</button>
+    {% call ui::button(variant="ghost", name="forcer", value="0", formaction=force_url) %}Annuler le forçage{% endcall %}
+    {% else if t.ineligible.is_some() && t.row.roster_size >= splat_core::roster::ROSTER_MIN %}{# le forçage ne contourne pas le roster minimum #}
+    {% call ui::button(variant="ghost", name="forcer", value="1", formaction=force_url) %}Forcer l'éligibilité{% endcall %}
     {% endif %}
   </span>
 </li>

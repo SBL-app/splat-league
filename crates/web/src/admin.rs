@@ -272,6 +272,8 @@ struct PreseasonRoundView {
     starts: String,
     generated: bool,
     locked: bool,
+    /// Une ronde suivante est générée : régénération refusée.
+    later: bool,
     /// Prochaine ronde à générer.
     next: bool,
 }
@@ -293,6 +295,7 @@ async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonVi
     let tz = current_organization(state).await?.timezone;
     let suggested = suggested_swiss_rounds(a.team_count);
     let mut previous_generated = true;
+    let last_generated = a.rounds.iter().filter(|r| r.generated).map(|r| r.index).max().unwrap_or(0);
     let rounds = a
         .rounds
         .iter()
@@ -304,6 +307,7 @@ async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonVi
                 starts: fmt_date(&r.starts_at, &tz),
                 generated: r.generated,
                 locked: r.locked,
+                later: r.index < last_generated,
                 next,
             }
         })
@@ -778,6 +782,10 @@ pub async fn eligibility_post(
     let error = match r {
         Ok(()) => return Ok(Redirect::to(&format!("/admin/saisons/{id}/placement")).into_response()),
         Err(Error::UnknownSeasonTeam(_)) => return Err(AppError::status(StatusCode::NOT_FOUND, "équipe introuvable")),
+        Err(Error::RosterTooSmall { size, .. }) => format!(
+            "Roster de {size} joueur(s) : le forçage ne contourne pas le minimum de {} joueurs.",
+            splat_core::roster::ROSTER_MIN
+        ),
         Err(e) => svc::<()>(Err(e))?.unwrap_err(),
     };
     placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), PlacementQuery::default(), Some(error))

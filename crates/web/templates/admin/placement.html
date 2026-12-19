@@ -47,7 +47,7 @@
     <section class="placement-column" aria-labelledby="col-ineligible">
       <h2 id="col-ineligible">Non éligible</h2>
       {% if ineligible.is_empty() %}<p>Aucune équipe non éligible.</p>{% endif %}
-      <ul data-division="">
+      <ul>{# sans data-division : pas de dépôt ici #}
         {% for t in ineligible %}{% include "admin/placement_team.html" %}{% endfor %}
       </ul>
     </section>

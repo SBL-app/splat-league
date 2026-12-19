@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use splat_core::roster::ROSTER_MIN;
 use splat_core::swiss::SwissStandingRow;
 use splat_core::swiss::eligibility::{EligibilityInput, EligibilityVerdict, check_preseason_eligibility};
 use splat_core::swiss::placement::{PlacementInput, PlacementStanding, propose_placement};
@@ -128,6 +129,21 @@ pub async fn set_preseason_eligibility_override(
     let season = load_season(&mut tx, season_id).await?;
     if !matches!(season.status, SeasonStatus::Draft | SeasonStatus::Registration) {
         return Err(Error::SeasonNotEditable(season.status));
+    }
+    if forced {
+        // Le forçage ne contourne que le minimum de matchs : inutile (et trompeur) sous le roster minimum.
+        let size = sqlx::query_scalar!(
+            r#"select (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as "n!"
+               from season_teams st where st.id = $1 and st.season_id = $2"#,
+            season_team_id,
+            season_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::UnknownSeasonTeam(season_team_id))?;
+        if size < ROSTER_MIN {
+            return Err(Error::RosterTooSmall { season_team_id, size });
+        }
     }
     let n = sqlx::query!(
         "update season_teams set preseason_forced = $3,

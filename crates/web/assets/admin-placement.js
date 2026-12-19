@@ -1,5 +1,5 @@
 // Écran de placement (#25) : glisser-déposer natif (HTML5) par-dessus les <select>, qui restent la seule source du
-// formulaire, et panneau de détail chargé sans recharger la page (le placement en cours n'est pas perdu).
+// formulaire (pas de dépôt dans « Non éligible »), et panneau de détail chargé sans recharger la page (le placement en cours n'est pas perdu).
 // Sans JavaScript, tout fonctionne avec les listes déroulantes et les liens « Détail ».
 const columnOf = (division) => document.querySelector(`.placement-column ul[data-division="${division}"]`);
 
@@ -26,9 +26,14 @@ document.addEventListener('click', async (e) => {
   const link = e.target.closest('a[data-detail]');
   if (!link) return;
   e.preventDefault();
-  const html = await (await fetch(link.href)).text();
-  const panel = new DOMParser().parseFromString(html, 'text/html').getElementById('detail');
-  if (!panel) return;
-  document.getElementById('detail').replaceWith(panel);
-  panel.focus();
+  try {
+    const res = await fetch(link.href);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const panel = new DOMParser().parseFromString(await res.text(), 'text/html').getElementById('detail');
+    if (!panel) throw new Error('panneau absent');
+    document.getElementById('detail').replaceWith(panel);
+    panel.focus();
+  } catch {
+    window.location.href = link.href; // navigation normale : la page affiche l'erreur ou le panneau
+  }
 });

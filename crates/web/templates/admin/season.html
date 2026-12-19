@@ -48,9 +48,10 @@
       <strong>Ronde {{ r.index }}</strong> — {{ r.starts }}
       {% if r.generated %}
       <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
-        {% call ui::button(variant="secondary", disabled=r.locked, name="op", value="regenerer") %}Régénérer{% endcall %}
+        {% call ui::button(variant="secondary", disabled=r.locked || r.later, name="op", value="regenerer") %}Régénérer{% endcall %}
       </form>
-      {% if r.locked %}<span class="preseason-reason">Régénération impossible : un match de la ronde est déjà planifié.</span>{% endif %}
+      {% if r.locked %}<span class="preseason-reason">Régénération impossible : un match de la ronde est déjà planifié.</span>
+      {% else if r.later %}<span class="preseason-reason">Régénération impossible : une ronde suivante est déjà générée.</span>{% endif %}
       {% else if r.next %}
       <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
         {% call ui::button(name="op", value="generer") %}Générer{% endcall %}
