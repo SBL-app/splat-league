@@ -77,6 +77,8 @@ pub enum Error {
     InvalidTeamName,
     #[error("pseudo en jeu manquant")]
     MissingInGameName,
+    #[error("l'organisation impose l'import SplatNet 3 : au moins un joueur de l'équipe doit avoir lié son compte Nintendo")]
+    ImportLinkRequired,
     #[error("déjà dans une équipe pour cette saison")]
     AlreadyInTeam,
     #[error("équipe déjà inscrite à cette saison")]

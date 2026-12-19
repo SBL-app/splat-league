@@ -16,6 +16,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
+use crate::nintendo::{enqueue_teams_without_link, is_linked};
 use crate::teams::{assert_captain, season_roster_phase};
 use crate::{Db, Error, Result, RosterMoveKind, RosterMoveStatus, Ts, ts};
 
@@ -265,15 +266,18 @@ pub async fn request_leave(db: &Db, season_team_id: Uuid, user_id: Uuid, by_user
     Ok(id)
 }
 
+/// Issue d'une décision du staff, pour notifier les équipes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveDecision {
+    pub from: Option<Uuid>,
+    pub to: Option<Uuid>,
+    /// Équipe quittée par son dernier joueur lié au compte Nintendo (départ ou transfert approuvé) alors que
+    /// l'organisation impose l'import : l'alerte capitaine + staff (`team.no_nintendo_link`) est enfilée dans la décision.
+    pub unlinked_team: Option<Uuid>,
+}
+
 /// Décision du staff (rôle vérifié par l'appelant). Approbation : règles revérifiées puis roster mis à jour.
-/// Renvoie `(from_season_team_id, to_season_team_id)` pour notifier les équipes.
-pub async fn decide_move(
-    db: &Db,
-    move_id: Uuid,
-    staff_user_id: Uuid,
-    approve: bool,
-    now: Timestamp,
-) -> Result<(Option<Uuid>, Option<Uuid>)> {
+pub async fn decide_move(db: &Db, move_id: Uuid, staff_user_id: Uuid, approve: bool, now: Timestamp) -> Result<MoveDecision> {
     let mut tx = db.begin().await?;
     let m = lock_move(&mut tx, move_id).await?;
     if m.status != RosterMoveStatus::PendingStaff {
@@ -335,8 +339,14 @@ pub async fn decide_move(
     if approve && m.kind == RosterMoveKind::Transfer {
         enqueue_bot_event(&mut tx, m.organization_id, "move.approved", &serde_json::json!({ "move_id": move_id })).await?;
     }
+    let mut unlinked_team = None;
+    if let (true, Some(from)) = (approve, m.from)
+        && is_linked(&mut tx, m.user_id).await?
+    {
+        unlinked_team = enqueue_teams_without_link(&mut tx, &[from]).await?.first().copied();
+    }
     tx.commit().await?;
-    Ok((m.from, m.to))
+    Ok(MoveDecision { from: m.from, to: m.to, unlinked_team })
 }
 
 async fn list(

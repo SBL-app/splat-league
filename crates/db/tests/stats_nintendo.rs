@@ -124,11 +124,11 @@ async fn liaison_nintendo(db: PgPool) {
     assert_eq!(decrypt_token(&key, &stored).unwrap(), "secret-2");
     assert_eq!(season_team_links(&s.db, st).await.unwrap().iter().filter(|(_, l)| *l).count(), 1);
 
-    assert!(check_import_requirement(&s.db, st).await.unwrap());
+    assert!(check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
     sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
-    assert!(check_import_requirement(&s.db, st).await.unwrap());
+    assert!(check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
     assert_eq!(unlink_nintendo(&s.db, users[0]).await.unwrap(), [st]);
-    assert!(!check_import_requirement(&s.db, st).await.unwrap());
+    assert!(!check_import_requirement(&mut s.db.acquire().await.unwrap(), st).await.unwrap());
     let expected = [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))];
     assert_eq!(s.events().await, expected);
     // Second déliage : rien à supprimer, pas de nouvelle alerte.
@@ -160,4 +160,20 @@ async fn equipe_sans_joueur_lie_enfilee_dans_la_transaction(db: PgPool) {
     enqueue_teams_without_link(&mut tx, &[st, linked]).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
+}
+
+#[sqlx::test]
+async fn nouvelle_liaison_met_a_jour_le_consentement(db: PgPool) {
+    let s = Seed::new(db).await;
+    let u = s.user("u").await;
+    let key = [9u8; 32];
+    link_nintendo(&s.db, &key, u, "t1").await.unwrap();
+    sqlx::query("update nintendo_links set created_at = '2020-01-01T00:00:00Z'").execute(&s.db).await.unwrap();
+    link_nintendo(&s.db, &key, u, "t2").await.unwrap();
+    let recent: bool = sqlx::query_scalar("select created_at > '2026-01-01T00:00:00Z' from nintendo_links where user_id = $1")
+        .bind(u)
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    assert!(recent, "created_at trace le dernier consentement");
 }
