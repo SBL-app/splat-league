@@ -209,6 +209,7 @@ pub struct PreseasonGame {
 /// Lecture seule. Erreurs : [`Error::UnknownSeasonTeam`] si l'équipe n'est pas inscrite à `season_id`,
 /// [`Error::PreseasonMissing`] si la pré-saison n'a pas été créée.
 pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uuid) -> Result<PreseasonTeamDetail> {
+    // Jamais deux connexions du pool à la fois : celle-ci est rendue avant `preseason_standings`.
     let mut conn = db.acquire().await?;
     let s = sqlx::query!(
         r#"select s.league_id, s.first_monday as "first_monday: SqlDate" from season_teams st join seasons s on s.id = st.season_id
@@ -220,7 +221,9 @@ pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uui
     .await?
     .ok_or(Error::UnknownSeasonTeam(season_team_id))?;
     let container = container_id(&mut conn, season_id).await?.ok_or(Error::PreseasonMissing)?;
+    drop(conn);
     let standings = preseason_standings(db, season_id).await?;
+    let mut conn = db.acquire().await?;
     let previous = previous_placements(&mut conn, s.league_id, s.first_monday).await?;
     // season_team -> (équipe durable, nom)
     let teams: HashMap<Uuid, (Uuid, String)> = sqlx::query!(
@@ -259,20 +262,21 @@ pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uui
                 .map(|g| PreseasonGame { number: g.number, mode: g.mode, stage: g.stage, won: g.winner == me })
                 .collect();
             gs.sort_by_key(|g| g.number);
-            PreseasonTeamMatch {
-                round: rounds.get(&m.week_id).copied().unwrap_or_default(),
+            // Incohérence de données (semaine hors du conteneur, adversaire d'une autre saison) : erreur, pas de défaut.
+            Ok(PreseasonTeamMatch {
+                round: *rounds.get(&m.week_id).ok_or(Error::WeekNotFound)?,
                 status: if sc.is_some() { PreseasonMatchStatus::Played } else { PreseasonMatchStatus::NotPlayed },
                 opponent: Some(PreseasonOpponent {
                     season_team_id: opp,
-                    team_name: teams.get(&opp).map(|t| t.1.clone()).unwrap_or_default(),
+                    team_name: teams.get(&opp).ok_or(Error::UnknownSeasonTeam(opp))?.1.clone(),
                     swiss_rank: standings.iter().find(|r| r.team_id == opp).map(|r| r.rank),
                     previous: previous_of(opp),
                 }),
                 score: sc,
                 games: gs,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let byes = sqlx::query_scalar!(
         "select w.index from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1 and b.season_team_id = $2",
         container,

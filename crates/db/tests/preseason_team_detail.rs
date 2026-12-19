@@ -143,3 +143,45 @@ async fn equipe_hors_saison(db: PgPool) {
         assert!(matches!(preseason_team_detail(&s.db, season, t).await, Err(Error::UnknownSeasonTeam(id)) if id == t));
     }
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn forfait_et_saison_precedente_la_plus_recente(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (ta, tb) = (s.team("A").await, s.team("B").await);
+
+    // Deux saisons terminées : A est en D2 dans la plus ancienne, en D1 dans la plus récente. Une saison terminée
+    // après la saison courante est ignorée.
+    for (name, monday, rank) in [("S-2", "2025-01-06", 2), ("S-1", "2026-01-05", 1), ("S+1", "2028-01-03", 3)] {
+        let old = s.season(name, "finished", monday).await;
+        let d = s.division(old, rank).await;
+        register(&s, old, ta, Some(d), &format!("{name}a")).await;
+    }
+
+    let season = s.season("S1", "registration", "2027-02-01").await;
+    sqlx::query("update seasons set preseason_rounds = 1, preseason_first_monday = '2027-01-04' where id = $1")
+        .bind(season)
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let (a, b) = (register(&s, season, ta, None, "a").await, register(&s, season, tb, None, "b").await);
+    let container = create_preseason(&s.db, season).await.unwrap().division_id;
+    // B perd par forfait contre A.
+    s.played_match(container, week(&s, container, 1).await, b, a, "preseason", "", Some("A")).await;
+
+    let d = preseason_team_detail(&s.db, season, a).await.unwrap();
+    assert_eq!(d.previous, Some(PreviousPlacement { division_name: "D1".into(), division_rank: 1, rank: 1 }));
+    let m = &d.matches[0];
+    assert_eq!(m.status, PreseasonMatchStatus::Played);
+    assert!(m.score.is_some_and(|(me, them)| me > them));
+    assert!(m.games.is_empty());
+    let st = d.standing.unwrap();
+    assert_eq!((st.played, st.wins), (1, 1));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn pre_saison_absente(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-02-01").await;
+    let a = s.team_with_players(season, "A", None, 4).await.0;
+    assert!(matches!(preseason_team_detail(&s.db, season, a).await, Err(Error::PreseasonMissing)));
+}
