@@ -638,7 +638,7 @@ pub async fn battles_post(
     let error = if ids.is_empty() {
         "Choisis au moins une partie.".to_string()
     } else {
-        match splat_db::import::select_battles_by_staff(&state.db, id, &ids).await {
+        match splat_db::import::select_battles_by_staff(&state.db, id, user.id, &ids).await {
             Ok(splat_db::import::ImportOutcome::Decided(_)) => {
                 if head.kind == MatchKind::Playoff {
                     splat_db::playoffs::advance_playoffs(&state.db, head.division_id).await?;
@@ -649,7 +649,7 @@ pub async fn battles_post(
                 "Sélection enregistrée, mais aucune équipe n'atteint 4 victoires : le match n'est pas décidé.".to_string()
             }
             Err(Error::MatchNotFound) => return Err(not_found()),
-            Err(Error::Import(e)) => format!("Sélection refusée : {e}."),
+            Err(Error::Import(e) | Error::InvalidTransition(e)) => format!("Sélection refusée : {e}."),
             Err(e) => return Err(e.into()),
         }
     };

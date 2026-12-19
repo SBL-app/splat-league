@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::match_scores::games_of;
+use crate::scores::{close_dispute, enqueue_result_final, guard_staff_selection};
 use crate::{Db, Error, Result, Ts, ts};
 
 /// Fenêtre d'import : de l'heure prévue du match à +2 h 30.
@@ -211,15 +212,21 @@ pub async fn apply_import(
     let last = associate_games(&ctx.expected, &ctx.rosters, &last_seen, false);
     let divergent = first.wins() != last.wins();
     let (assoc, other) = if first.complete || !last.complete { (first, last) } else { (last, first) };
-    let outcome = persist(&mut tx, ctx, &assoc, divergent.then(|| other.wins())).await?;
+    let outcome = persist(&mut tx, ctx, &assoc, divergent.then(|| other.wins()), None).await?;
     tx.commit().await?;
     Ok(outcome)
 }
 
 /// Secours staff : manches sélectionnées, dans l'ordre, parmi les parties importées conservées du match.
 /// Refusée sans rien écrire si une partie est inconnue ou choisie deux fois, si une partie choisie n'est pas
-/// utilisée (après la manche décisive), ou si elle est incomplète sur un match déjà décidé (manches désynchronisées).
-pub async fn select_battles_by_staff(db: &Db, match_id: Uuid, battle_ids: &[String]) -> Result<ImportOutcome> {
+/// utilisée (après la manche décisive), si elle est incomplète sur un match déjà décidé (manches désynchronisées), ou si
+/// elle inverse le vainqueur d'un tour de playoffs déjà suivi. Un litige est fermé au nom du staff si le match est validé.
+pub async fn select_battles_by_staff(
+    db: &Db,
+    match_id: Uuid,
+    staff_user_id: Uuid,
+    battle_ids: &[String],
+) -> Result<ImportOutcome> {
     let ctx = load_import_context(db, match_id).await?;
     let mut tx = db.begin().await?;
     let stored = stored_battles(&mut tx, match_id).await?;
@@ -253,7 +260,10 @@ pub async fn select_battles_by_staff(db: &Db, match_id: Uuid, battle_ids: &[Stri
             ));
         }
     }
-    let outcome = persist(&mut tx, &ctx, &assoc, None).await?;
+    let wins = assoc.wins();
+    let new = assoc.complete.then_some((wins.a, wins.b));
+    let corrected = guard_staff_selection(&mut tx, match_id, new, !assoc.unregistered.is_empty()).await?;
+    let outcome = persist(&mut tx, &ctx, &assoc, None, Some((staff_user_id, corrected))).await?;
     tx.commit().await?;
     Ok(outcome)
 }
@@ -273,6 +283,8 @@ async fn persist(
     ctx: &ImportContext,
     assoc: &Association,
     other_import: Option<MatchScore>,
+    // Sélection staff : `(id du staff, corrected)`, où `corrected` dit si un résultat final déjà publié change.
+    staff: Option<(Uuid, bool)>,
 ) -> Result<ImportOutcome> {
     let (match_id, org) = (ctx.match_id, ctx.organization_id);
     sqlx::query!("update imported_battles set game_number = null where match_id = $1", match_id).execute(&mut *conn).await?;
@@ -364,15 +376,28 @@ async fn persist(
         }
     } else {
         let validated = sqlx::query_scalar!(
-            "update matches set status = 'validated', validation_deadline = null where id = $1 and status <> 'validated'
-             returning id",
+            "update matches set status = 'validated', validation_deadline = null, forfeit_loser = null,
+             historical_score_a = null, historical_score_b = null where id = $1 and status <> 'validated' returning id",
             match_id
         )
         .fetch_optional(&mut *conn)
         .await?;
+        // Les manches importées font foi, y compris sur un match déjà validé : plus de score historique.
+        sqlx::query!("update matches set historical_score_a = null, historical_score_b = null where id = $1", match_id)
+            .execute(&mut *conn)
+            .await?;
         if let (Some(_), ImportDecision::ValidateDivergent, Some(manual)) = (validated, decision, ctx.manual) {
             let payload = serde_json::json!({ "match_id": match_id, "manual": { "a": manual.a, "b": manual.b } });
             enqueue_bot_event(conn, org, "match.import_divergent", &payload).await?;
+        }
+        let corrected = staff.is_some_and(|(_, c)| c);
+        if let Some((staff_user_id, _)) = staff {
+            close_dispute(conn, match_id, staff_user_id, None).await?;
+        }
+        // Annonce dans `#résultats` au passage à `validated`, ou si le staff change un résultat déjà publié ; manches
+        // déjà écrites ci-dessus, dans la même transaction.
+        if validated.is_some() || corrected {
+            enqueue_result_final(conn, org, match_id, corrected).await?;
         }
         purge_unassociated_battles(conn, match_id).await?;
     }

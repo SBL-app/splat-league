@@ -27,6 +27,7 @@ struct Seeded {
     match_id: Uuid,
     org: Uuid,
     users: HashMap<String, Uuid>,
+    staff: Uuid,
 }
 
 /// Match Alpha (A) vs Beta (B) prévu à T, manches 1..7 en zones sur s1..s7 ; a1 et b1 liés.
@@ -134,7 +135,9 @@ async fn seed(db: &PgPool) -> Seeded {
     .fetch_one(db)
     .await
     .unwrap();
-    Seeded { match_id, org, users }
+    let staff =
+        q("insert into users (discord_id, discord_username) values ('staff', 'staff') returning id").fetch_one(db).await.unwrap();
+    Seeded { match_id, org, users, staff }
 }
 
 fn jiff_sqlx(t: Timestamp) -> splat_db::Ts {
@@ -252,7 +255,8 @@ async fn import_partiel_puis_complet(db: PgPool) {
     ]);
     assert_eq!(cycle(&db, &fake, 65).await, vec![(s.match_id, Import(Decided(Validate)))]);
     assert_eq!(status(&db, s.match_id).await, "validated");
-    assert!(events(&db).await.is_empty());
+    let final_event = ("match.result_final".to_string(), serde_json::json!({ "match_id": s.match_id, "corrected": false }));
+    assert_eq!(events(&db).await, std::slice::from_ref(&final_event));
 
     let g: Vec<_> = games(&db, s.match_id).await;
     let expected = [(1, "s1", "A"), (2, "s2", "B"), (3, "s3", "A"), (4, "s4", "A"), (5, "s5", "A")];
@@ -276,9 +280,10 @@ async fn import_partiel_puis_complet(db: PgPool) {
     assert_eq!(kept.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["bt-20", "bt-30", "bt-40", "bt-5", "bt-50"]);
     assert!(kept.iter().all(|k| k.1.is_some()));
 
-    // Match validé : plus interrogé.
+    // Match validé : plus interrogé, plus annoncé.
     cycle(&db, &fake, 70).await;
     assert_eq!(fake.tokens.borrow().len(), 2);
+    assert_eq!(events(&db).await, [final_event]);
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -301,11 +306,15 @@ async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(ValidateDivergent)))]);
     assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "A"));
     let expected = serde_json::json!({ "match_id": s.match_id, "manual": { "a": 0, "b": 4 } });
-    assert_eq!(events(&db).await, [("match.import_divergent".to_string(), expected)]);
+    let final_event = serde_json::json!({ "match_id": s.match_id, "corrected": false });
+    assert_eq!(
+        events(&db).await,
+        [("match.import_divergent".to_string(), expected), ("match.result_final".to_string(), final_event)]
+    );
     // Même décision rejouée (match déjà validé) : rien de plus.
     let ids: Vec<String> = (0..4).map(|i| format!("bt-{}", i * 10)).collect();
-    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
-    assert_eq!(events(&db).await.len(), 1);
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(events(&db).await.len(), 2);
 }
 
 /// Événements refusés au commit : la transaction de l'import échoue (constraint trigger différé).
@@ -387,7 +396,7 @@ async fn joueur_non_inscrit_litige_staff(db: PgPool) {
     assert_eq!(events(&db).await, [("dispute.opened".to_string(), expected)]);
     // Le staff resélectionne les mêmes parties : déjà en litige, ni second litige ni second événement.
     let ids: Vec<String> = [0, 10, 20, 30].map(|m| format!("bt-{m}")).into();
-    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(DisputeUnregistered));
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(DisputeUnregistered));
     assert_eq!(events(&db).await.len(), 1);
     let n: i64 = sqlx::query_scalar("select count(*) from disputes").fetch_one(&db).await.unwrap();
     assert_eq!(n, 1);
@@ -414,10 +423,28 @@ async fn secours_staff_selection_puis_validation(db: PgPool) {
     assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
 
     let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
-    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(Validate));
     let expected = (1..=4).map(|n| (n, "s9".to_string(), "A".to_string())).collect::<Vec<_>>();
     assert_eq!(games(&db, s.match_id).await, expected);
     assert_eq!(status(&db, s.match_id).await, "validated");
+    let final_event = ("match.result_final".to_string(), serde_json::json!({ "match_id": s.match_id, "corrected": false }));
+    assert_eq!(events(&db).await, std::slice::from_ref(&final_event));
+    // Sélection rejouée sur le match validé : pas de seconde annonce.
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(events(&db).await, [final_event]);
+}
+
+/// Validation par sélection du staff en échec au commit : ni statut, ni événement.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_rollback_aucun_evenement(db: PgPool) {
+    let s = seed(&db).await;
+    let fake = Fake::new([5, 15, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect());
+    assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+    fail_on_bot_event_commit(&db).await;
+    let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
+    assert!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.is_err());
+    assert_eq!(status(&db, s.match_id).await, "in_progress");
+    assert!(events(&db).await.is_empty());
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -457,4 +484,134 @@ async fn imports_divergents_litige_staff(db: PgPool) {
     assert_eq!(reason, "Imports divergents");
     let kinds: Vec<String> = events(&db).await.into_iter().map(|e| e.0).collect();
     assert_eq!(kinds, ["dispute.opened"]);
+}
+
+/// Parties sur une carte non prévue (aucune association), puis match posé dans l'état `status` avec 4 manches gagnées
+/// par B (score saisi à la main) ; renvoie les parties à sélectionner (4 victoires de A).
+async fn staff_case(db: &PgPool, s: &Seeded, status: &str) -> [String; 4] {
+    let fake = Fake::new([5, 15, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect());
+    assert_eq!(cycle(db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+    sqlx::query(
+        "update matches set status = $2::match_status, forfeit_loser = case when $2 = 'forfeit' then 'A' end where id = $1",
+    )
+    .bind(s.match_id)
+    .bind(status)
+    .execute(db)
+    .await
+    .unwrap();
+    for n in 1..=4 {
+        sqlx::query(
+            "insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, 'SZ', $4, 'B')",
+        )
+        .bind(s.org)
+        .bind(s.match_id)
+        .bind(n)
+        .bind(format!("s{n}"))
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from)
+}
+
+fn result_final(s: &Seeded, corrected: bool) -> (String, serde_json::Value) {
+    ("match.result_final".to_string(), serde_json::json!({ "match_id": s.match_id, "corrected": corrected }))
+}
+
+/// Forfait remplacé par la sélection du staff : forfait effacé, annonce corrigée.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_remplace_un_forfait(db: PgPool) {
+    let s = seed(&db).await;
+    let ids = staff_case(&db, &s, "forfeit").await;
+    sqlx::query("delete from games").execute(&db).await.unwrap();
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(status(&db, s.match_id).await, "validated");
+    let cols: (Option<String>, Option<i32>, Option<i32>) =
+        sqlx::query_as("select forfeit_loser, historical_score_a, historical_score_b from matches where id = $1")
+            .bind(s.match_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(cols, (None, None, None));
+    assert_eq!(events(&db).await, [result_final(&s, true)]);
+}
+
+/// Sélection complète sur un match validé : annonce corrigée si le résultat change, rien s'il est identique.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_corrige_un_match_valide(db: PgPool) {
+    let s = seed(&db).await;
+    let ids = staff_case(&db, &s, "validated").await;
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(ValidateDivergent));
+    assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "A"));
+    assert_eq!(events(&db).await, [result_final(&s, true)]);
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(events(&db).await, [result_final(&s, true)]);
+}
+
+/// Playoffs : la sélection ne peut pas inverser le vainqueur d'un tour déjà suivi.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_playoff_tour_suivant_refuse(db: PgPool) {
+    let s = seed(&db).await;
+    let ids = staff_case(&db, &s, "validated").await;
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 1").execute(&db).await.unwrap();
+    sqlx::query(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, kind, playoff_round, playoff_position)
+         select organization_id, division_id, week_id, week_id, team_a_id, team_b_id, 'unscheduled', 'playoff', 2, 1
+         from matches where id = $1",
+    )
+    .bind(s.match_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let err = select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap_err();
+    assert!(matches!(err, splat_db::Error::InvalidTransition(_)), "{err:?}");
+    assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "B"));
+    assert!(events(&db).await.is_empty());
+}
+
+/// Joueur non inscrit dans la sélection sur un forfait : refus métier, forfait conservé, rien d'enfilé.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_litige_sur_forfait_refuse(db: PgPool) {
+    let s = seed(&db).await;
+    let mut with_ringer = seen(&["a1", "a2", "a3"]);
+    with_ringer.push(ImportedPlayer { npln_id: "n-zz".into(), name: "Ringer#9".into() });
+    let mut history: Vec<_> = [5, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect();
+    history.insert(1, battle_with(15, "s9", Side::A, with_ringer));
+    let fake = Fake::new(history);
+    assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+    sqlx::query("update matches set status = 'forfeit', forfeit_loser = 'B' where id = $1")
+        .bind(s.match_id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
+    let err = select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap_err();
+    assert!(matches!(&err, splat_db::Error::InvalidTransition(m) if m.contains("le forfait")), "{err:?}");
+    assert_eq!(status(&db, s.match_id).await, "forfeit");
+    let loser: Option<String> =
+        sqlx::query_scalar("select forfeit_loser from matches where id = $1").bind(s.match_id).fetch_one(&db).await.unwrap();
+    assert_eq!(loser.as_deref(), Some("B"));
+    assert!(games(&db, s.match_id).await.is_empty());
+    assert!(events(&db).await.is_empty());
+}
+
+/// Litige tranché par la sélection du staff : litige fermé à son nom, résultat annoncé.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_ferme_le_litige(db: PgPool) {
+    let s = seed(&db).await;
+    let ids = staff_case(&db, &s, "disputed").await;
+    sqlx::query("insert into disputes (organization_id, match_id, reason) values ($1, $2, 'Score contesté')")
+        .bind(s.org)
+        .bind(s.match_id)
+        .execute(&db)
+        .await
+        .unwrap();
+    // Score saisi (0-4) contredit par la sélection : divergence signalée, puis annonce.
+    assert_eq!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.unwrap(), Decided(ValidateDivergent));
+    assert_eq!(status(&db, s.match_id).await, "validated");
+    let (st, by): (String, Option<Uuid>) =
+        sqlx::query_as("select status::text, resolved_by from disputes").fetch_one(&db).await.unwrap();
+    assert_eq!((st.as_str(), by), ("resolved", Some(s.staff)));
+    let divergent = serde_json::json!({ "match_id": s.match_id, "manual": { "a": 0, "b": 4 } });
+    assert_eq!(events(&db).await, [("match.import_divergent".to_string(), divergent), result_final(&s, false)]);
 }
