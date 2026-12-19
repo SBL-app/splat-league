@@ -10,10 +10,10 @@
 <{{ tag }} class="card{% if accent %} card-accent{% endif %}{% if !class.is_empty() %} {{ class }}{% endif %}">{{ caller() }}</{{ tag }}>
 {% endmacro %}
 
-{# Button — variant : primary (défaut), secondary, danger, ghost ; type : submit (défaut), button ou reset.
-   Pour un lien : <a class="btn btn-secondary" href="…">. #}
-{% macro button(variant="primary", type="submit", disabled=false, name="", value="") %}
-<button class="btn btn-{{ variant }}" type="{{ type }}"{% if disabled %} disabled{% endif %}{% if !name.is_empty() %} name="{{ name }}"{% endif %}{% if !value.is_empty() %} value="{{ value }}"{% endif %}>{{ caller() }}</button>
+{# Button — variant : primary (défaut), secondary, danger, ghost ; type : submit (défaut), button ou reset ;
+   formaction : envoie le formulaire englobant vers une autre URL. Pour un lien : <a class="btn btn-secondary" href="…">. #}
+{% macro button(variant="primary", type="submit", disabled=false, name="", value="", formaction="") %}
+<button class="btn btn-{{ variant }}" type="{{ type }}"{% if disabled %} disabled{% endif %}{% if !name.is_empty() %} name="{{ name }}"{% endif %}{% if !value.is_empty() %} value="{{ value }}"{% endif %}{% if !formaction.is_empty() %} formaction="{{ formaction }}"{% endif %}>{{ caller() }}</button>
 {% endmacro %}
 
 {# Breadcrumbs — items : &[BreadcrumbItem] ; le dernier est la page courante (pas un lien). #}

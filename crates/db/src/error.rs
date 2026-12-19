@@ -159,6 +159,8 @@ pub enum Error {
     PreseasonPreviousRoundMissing,
     #[error("régénération impossible : un match de la ronde est déjà planifié")]
     PreseasonRoundNotEmpty,
+    #[error("régénération impossible : une ronde suivante est déjà générée")]
+    PreseasonLaterRoundExists,
     #[error("appariement de pré-saison impossible : {0}")]
     PreseasonPairing(splat_core::swiss::pairing::SwissPairingError),
 

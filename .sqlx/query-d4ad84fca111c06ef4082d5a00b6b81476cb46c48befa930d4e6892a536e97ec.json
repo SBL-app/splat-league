@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as \"n!\"\n               from season_teams st where st.id = $1 and st.season_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d4ad84fca111c06ef4082d5a00b6b81476cb46c48befa930d4e6892a536e97ec"
+}
