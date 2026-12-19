@@ -58,8 +58,6 @@ pub struct WeekMatch {
     pub scheduled_at: Option<Ts>,
     pub thread_id: Option<String>,
     pub status: MatchStatus,
-    /// Match arrivé dans cette semaine par un report (`week_id` ≠ `original_week_id`).
-    pub postponed: bool,
 }
 
 /// Matchs actuellement rattachés à la semaine, reportés compris.
@@ -67,7 +65,7 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
     Ok(sqlx::query_as!(
         WeekMatch,
         r#"select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as "scheduled_at: Ts",
-                  m.discord_thread_id as thread_id, m.status as "status: _", (m.week_id <> m.original_week_id) as "postponed!"
+                  m.discord_thread_id as thread_id, m.status as "status: _"
            from matches m
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id

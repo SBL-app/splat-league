@@ -74,8 +74,9 @@ pub async fn announce_due<G: ThreadGateway>(db: &Db, gw: &G, site_url: &str, now
     Ok(done)
 }
 
-/// Ordre choisi pour qu'un rejeu ne duplique rien : fils (enregistrés dès leur création), annonce, `announced_at`,
-/// puis les avis de report. Un crash juste avant `announced_at` peut seulement redoubler l'annonce.
+/// Ordre choisi pour qu'un rejeu ne duplique rien : fils (enregistrés dès leur création), annonce, puis `announced_at`.
+/// Un crash juste avant `announced_at` peut seulement redoubler l'annonce. Le report d'un match est annoncé dans son
+/// fil au moment de la décision (`postponement.decided`, `match.deadline_applied`, #89), pas ici.
 /// Semaine déjà annoncée : crée seulement les fils manquants et annonce ces matchs-là.
 async fn announce_week<G: ThreadGateway>(
     db: &Db,
@@ -94,17 +95,11 @@ async fn announce_week<G: ThreadGateway>(
     let matches = week_matches(db, w.week_id).await?;
 
     let mut lines = vec![];
-    let mut postponed = vec![];
     for m in &matches {
         let thread = match &m.thread_id {
             // Semaine déjà annoncée : seuls les matchs arrivés depuis (fil créé ci-dessous) sont annoncés.
             Some(_) if w.announced => continue,
-            Some(t) => {
-                if m.postponed {
-                    postponed.push(t.clone());
-                }
-                t.clone()
-            }
+            Some(t) => t.clone(),
             None => {
                 let t = gw.create_private_thread(channel, &thread_name(m, w.index)).await?;
                 set_match_thread(db, m.match_id, &t).await?;
@@ -130,12 +125,6 @@ async fn announce_week<G: ThreadGateway>(
         return Ok(true);
     }
     mark_week_announced(db, w.week_id, now).await?;
-    for t in postponed {
-        let msg = Message::new(format!("Match reporté en semaine de rattrapage ({dates})."));
-        if let Err(e) = gw.post_to_channel(&t, &msg).await {
-            tracing::warn!("avis de report non posté dans le fil {t} : {e:#}");
-        }
-    }
     Ok(true)
 }
 
@@ -235,7 +224,7 @@ const MONTHS: [&str; 12] =
     ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 /// « lundi 4 janvier ».
-fn day(z: &ZonedDateTime) -> String {
+pub(crate) fn day(z: &ZonedDateTime) -> String {
     let weekday = WEEKDAYS[z.weekday().to_monday_zero_offset() as usize];
     format!("{weekday} {} {}", z.day(), MONTHS[z.month() as usize - 1])
 }

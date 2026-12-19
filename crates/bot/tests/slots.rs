@@ -240,8 +240,9 @@ async fn proposition_puis_acceptation_par_l_adversaire(db: PgPool) {
     let edited = |id: &str| edits.iter().find(|e| e.id == id).unwrap().clone();
     assert!(edited("1000").content.ends_with("Accepté.") && edited("1000").buttons.is_empty());
     assert!(edited("1001").content.ends_with("Retiré.") && edited("1001").buttons.is_empty());
-    // Premier message : contenu inchangé (vide), plus de bouton « Proposer un créneau ».
-    assert_eq!(edited(FIRST), Sent { channel: THREAD.into(), id: FIRST.into(), content: String::new(), buttons: vec![] });
+    // Premier message : contenu inchangé (vide), plus de bouton « Proposer un créneau » (reste « Demander un report »).
+    let buttons = vec![Action::RequestPostponement(w.m).custom_id()];
+    assert_eq!(edited(FIRST), Sent { channel: THREAD.into(), id: FIRST.into(), content: String::new(), buttons });
 
     // Rejeu de toute la file (crash avant `processed_at`) : rien de plus dans le fil.
     sqlx::query("update bot_events set processed_at = null").execute(&w.db).await.unwrap();
@@ -304,7 +305,7 @@ async fn actions_du_site_publiees_dans_le_fil(db: PgPool) {
     assert_eq!(w.gw.pins(), (vec!["1001".to_string()], vec![]));
     let edits = w.gw.edits();
     assert!(edits.iter().any(|e| e.id == "1000" && e.buttons.is_empty()));
-    assert!(edits.iter().any(|e| e.id == FIRST && e.buttons.is_empty()));
+    assert!(edits.iter().any(|e| e.id == FIRST && e.buttons == [Action::RequestPostponement(w.m).custom_id()]));
 
     // Rejeu de `slot.accepted` : l'heure est déjà annoncée.
     sqlx::query("update bot_events set processed_at = null where kind = 'slot.accepted'").execute(&w.db).await.unwrap();

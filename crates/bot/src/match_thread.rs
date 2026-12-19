@@ -14,6 +14,10 @@ pub fn first_message_buttons(match_id: Uuid, status: MatchStatus) -> Vec<Button>
         let custom_id = Action::ProposeSlot(match_id).custom_id();
         buttons.push(Button { custom_id, label: "Proposer un créneau", style: ButtonStyle::Primary });
     }
+    if matches!(status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
+        let custom_id = Action::RequestPostponement(match_id).custom_id();
+        buttons.push(Button { custom_id, label: "Demander un report", style: ButtonStyle::Secondary });
+    }
     buttons
 }
 

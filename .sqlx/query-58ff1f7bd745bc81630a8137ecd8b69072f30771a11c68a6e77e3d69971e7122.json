@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select discord_message_id from bot_events where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "discord_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bot_events",
+            "name": "discord_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "58ff1f7bd745bc81630a8137ecd8b69072f30771a11c68a6e77e3d69971e7122"
+}

@@ -98,6 +98,8 @@ pub async fn request_postponement(db: &Db, match_id: Uuid, by_user_id: Uuid, _no
     )
     .fetch_one(&mut *tx)
     .await?;
+    let payload = serde_json::json!({ "match_id": match_id, "postponement_id": id });
+    enqueue_bot_event(&mut tx, m.organization_id, "postponement.requested", &payload).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -151,6 +153,8 @@ pub async fn respond_to_postponement(db: &Db, postponement_id: Uuid, by_user_id:
         let payload = serde_json::json!({ "postponement_id": postponement_id });
         enqueue_bot_event(&mut tx, m.organization_id, "postponement.pending_staff", &payload).await?;
     }
+    let payload = serde_json::json!({ "match_id": p.match_id, "postponement_id": postponement_id, "accepted": accept });
+    enqueue_bot_event(&mut tx, m.organization_id, "postponement.answered", &payload).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -180,6 +184,8 @@ pub async fn decide_postponement(
     }
     set_status(&mut tx, postponement_id, if approve { PostponementStatus::Approved } else { PostponementStatus::Rejected })
         .await?;
+    let payload = serde_json::json!({ "match_id": p.match_id, "postponement_id": postponement_id, "approved": approve });
+    enqueue_bot_event(&mut tx, m.organization_id, "postponement.decided", &payload).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -217,7 +223,7 @@ async fn move_to_catchup(conn: &mut PgConnection, match_id: Uuid, division_id: U
 
 /// Report en rattrapage décidé par le staff (E13) : ne compte dans le quota de personne. Aucune ligne
 /// `postponements` n'est créée ; les demandes d'équipe encore en attente sur ce match sont rejetées (sans objet :
-/// sinon elles garderaient un quota bloqué). `postponement.decided` n'existe pas encore côté bot : aucun événement.
+/// sinon elles garderaient un quota bloqué). Événement `postponement.decided` sans `postponement_id`.
 // ponytail: `staff_user_id` et `now` non historisés (aucune colonne, pas de migration) ; à ajouter avec un journal d'audit.
 pub async fn staff_postpone(db: &Db, match_id: Uuid, _staff_user_id: Uuid, _now: Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -229,6 +235,8 @@ pub async fn staff_postpone(db: &Db, match_id: Uuid, _staff_user_id: Uuid, _now:
         return Err(Error::AlreadyInCatchup);
     }
     move_to_catchup(&mut tx, match_id, m.division_id).await?;
+    let payload = serde_json::json!({ "match_id": match_id, "postponement_id": null, "approved": true });
+    enqueue_bot_event(&mut tx, m.organization_id, "postponement.decided", &payload).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -267,8 +275,11 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
         a: ctx(&mut tx, m.team_a_id).await?,
         b: ctx(&mut tx, m.team_b_id).await?,
     });
+    // Issue annoncée dans le fil (`match.deadline_applied`) ; la pré-saison n'en a pas.
+    let mut announced = serde_json::json!({ "match_id": match_id });
     match outcome {
         DeadlineOutcome::AutoPostpone => {
+            announced["outcome"] = "auto_postpone".into();
             for team in [m.team_a_id, m.team_b_id] {
                 sqlx::query!(
                     "insert into postponements (organization_id, match_id, season_team_id, automatic, status)
@@ -284,6 +295,8 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
         }
         DeadlineOutcome::Forfeit { loser } => {
             let loser = if loser == Side::A { "A" } else { "B" };
+            announced["outcome"] = "forfeit".into();
+            announced["loser"] = loser.into();
             sqlx::query!("update matches set status = 'forfeit', forfeit_loser = $2 where id = $1", match_id, loser)
                 .execute(&mut *tx)
                 .await?;
@@ -299,11 +312,16 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
             };
             let payload = serde_json::json!({ "match_id": match_id, "reason": reason });
             enqueue_bot_event(&mut tx, m.organization_id, "match.staff_decision", &payload).await?;
+            announced["outcome"] = "staff_decision".into();
+            announced["reason"] = reason.into();
         }
         // Pré-saison : « non joué », sans report, forfait, sanction ni événement.
         DeadlineOutcome::NotPlayed => {
             sqlx::query!("update matches set status = 'not_played' where id = $1", match_id).execute(&mut *tx).await?;
         }
+    }
+    if announced.get("outcome").is_some() {
+        enqueue_bot_event(&mut tx, m.organization_id, "match.deadline_applied", &announced).await?;
     }
     tx.commit().await?;
     Ok(Some(outcome))
@@ -426,4 +444,39 @@ pub async fn queue_postponements(db: &Db, organization_id: Uuid, divisions: Opti
 /// Organisation d'un report (cloisonnement par l'appelant) ; `None` s'il n'existe pas.
 pub async fn postponement_organization(db: &Db, postponement_id: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!("select organization_id from postponements where id = $1", postponement_id).fetch_optional(db).await?)
+}
+
+/// Demande de report telle que le bot l'affiche dans le fil du match (#89).
+#[derive(Debug, Clone)]
+pub struct PostponementMessage {
+    pub id: Uuid,
+    pub match_id: Uuid,
+    /// Équipe qui a demandé le report.
+    pub season_team_id: Uuid,
+    pub team_name: String,
+    pub status: PostponementStatus,
+    pub discord_message_id: Option<String>,
+}
+
+/// Reports du match, du plus ancien au plus récent.
+pub async fn postponement_messages(db: &Db, match_id: Uuid) -> Result<Vec<PostponementMessage>> {
+    Ok(sqlx::query_as!(
+        PostponementMessage,
+        r#"select p.id, p.match_id, p.season_team_id, t.name as team_name,
+                  p.status as "status: PostponementStatus", p.discord_message_id
+           from postponements p
+           join season_teams st on st.id = p.season_team_id join teams t on t.id = st.team_id
+           where p.match_id = $1
+           order by p.created_at, p.id"#,
+        match_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn set_postponement_message(db: &Db, postponement_id: Uuid, message_id: &str) -> Result<()> {
+    sqlx::query!("update postponements set discord_message_id = $2 where id = $1", postponement_id, message_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
