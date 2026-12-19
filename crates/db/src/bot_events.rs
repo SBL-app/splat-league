@@ -21,6 +21,7 @@ pub const KINDS: &[&str] = &[
     "slot.proposed",
     "slot.accepted",
     "match.scheduled_by_staff",
+    "match.score_submitted",
     "postponement.requested",
     "postponement.answered",
     "postponement.decided",

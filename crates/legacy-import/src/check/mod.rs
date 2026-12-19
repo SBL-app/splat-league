@@ -151,7 +151,8 @@ fn normalize(s: &LegacySnapshot, merge: &CaseMerge, decisions: Option<&Decisions
     for m in &s.members {
         let has_discord = s.users.iter().any(|u| u.id == m.user_id && u.discord_id.is_some());
         let (Some(&c), true) = (canon.get(&m.team_id), has_discord) else { continue };
-        let team_captain = s.teams.iter().any(|t| t.id == m.team_id && t.captain_user_id == Some(m.user_id));
+        // Capitaine de n'importe quelle équipe du groupe fusionné.
+        let team_captain = s.teams.iter().any(|t| canon.get(&t.id) == Some(&c) && t.captain_user_id == Some(m.user_id));
         let e = n.members.entry((c, m.user_id)).or_default();
         e.captain |= m.role == "captain" || team_captain;
         e.joined_at = match (e.joined_at.take(), m.joined_at.clone()) {

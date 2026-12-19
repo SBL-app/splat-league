@@ -1,18 +1,23 @@
 //! Premier message du fil de match (#86) : sa rangée de boutons suit l'état du match.
 
 use splat_db::week_start::match_thread;
-use splat_db::{Db, MatchStatus};
+use splat_db::{Db, MapMode, MatchStatus};
 use uuid::Uuid;
 
 use crate::interactions::Action;
 use crate::messages::{Button, ButtonStyle, Message, ThreadMessenger};
 
 /// Boutons du premier message selon l'état du match ; un ticket qui ajoute un bouton complète cette fonction.
-pub fn first_message_buttons(match_id: Uuid, status: MatchStatus) -> Vec<Button> {
+/// `imposed` : semaine en cartes imposées (le pick/ban a son propre déroulé).
+pub fn first_message_buttons(match_id: Uuid, status: MatchStatus, imposed: bool) -> Vec<Button> {
     let mut buttons = vec![];
     if status == MatchStatus::Unscheduled {
         let custom_id = Action::ProposeSlot(match_id).custom_id();
         buttons.push(Button { custom_id, label: "Proposer un créneau", style: ButtonStyle::Primary });
+    }
+    if imposed && matches!(status, MatchStatus::Scheduled | MatchStatus::InProgress) {
+        let custom_id = Action::ScoreStart(match_id).custom_id();
+        buttons.push(Button { custom_id, label: "Saisir le score", style: ButtonStyle::Primary });
     }
     if matches!(status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
         let custom_id = Action::RequestPostponement(match_id).custom_id();
@@ -27,6 +32,7 @@ pub async fn refresh_first_message<G: ThreadMessenger>(db: &Db, gw: &G, match_id
     let Some(t) = match_thread(db, match_id).await? else { return Ok(()) };
     let (Some(thread), Some(message)) = (&t.thread_id, &t.first_message_id) else { return Ok(()) };
     // Contenu vide : seul le rang de boutons change.
-    let msg = Message { buttons: first_message_buttons(match_id, t.status), ..Default::default() };
+    let msg =
+        Message { buttons: first_message_buttons(match_id, t.status, t.map_mode == MapMode::Imposed), ..Default::default() };
     gw.edit_message(thread, message, &msg).await
 }
