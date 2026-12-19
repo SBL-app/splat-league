@@ -13,7 +13,7 @@
   <div><dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd></div>
 </dl>
 {% if let Some(u) = user %}{% if u.staff && m.status != splat_db::MatchStatus::Unscheduled %}
-<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a></p>
+<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}/parties">Parties importées</a></p>
 {% endif %}{% endif %}
 {% include "match/score.html" %}
 {% include "match/slots.html" %}
