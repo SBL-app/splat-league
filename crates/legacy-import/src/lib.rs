@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod decisions;
+mod history;
 pub mod import;
 pub mod legacy;
 pub mod output;

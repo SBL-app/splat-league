@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain, joined_at)\n                 values ($1, $2, $3, $4, $5, coalesce($6, now()))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36f92dacc00bdbd4453b981609de2dec22d7ca8282b142b3c8964a73e8e22380"
+}
