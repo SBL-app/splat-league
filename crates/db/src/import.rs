@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::match_scores::games_of;
+use crate::scores::enqueue_result_final;
 use crate::{Db, Error, Result, Ts, ts};
 
 /// Fenêtre d'import : de l'heure prévue du match à +2 h 30.
@@ -370,9 +371,13 @@ async fn persist(
         )
         .fetch_optional(&mut *conn)
         .await?;
-        if let (Some(_), ImportDecision::ValidateDivergent, Some(manual)) = (validated, decision, ctx.manual) {
-            let payload = serde_json::json!({ "match_id": match_id, "manual": { "a": manual.a, "b": manual.b } });
-            enqueue_bot_event(conn, org, "match.import_divergent", &payload).await?;
+        if validated.is_some() {
+            if let (ImportDecision::ValidateDivergent, Some(manual)) = (decision, ctx.manual) {
+                let payload = serde_json::json!({ "match_id": match_id, "manual": { "a": manual.a, "b": manual.b } });
+                enqueue_bot_event(conn, org, "match.import_divergent", &payload).await?;
+            }
+            // Annonce dans `#résultats` : manches déjà écrites ci-dessus, dans la même transaction.
+            enqueue_result_final(conn, org, match_id, false).await?;
         }
         purge_unassociated_battles(conn, match_id).await?;
     }

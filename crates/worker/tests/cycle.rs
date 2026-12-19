@@ -252,7 +252,8 @@ async fn import_partiel_puis_complet(db: PgPool) {
     ]);
     assert_eq!(cycle(&db, &fake, 65).await, vec![(s.match_id, Import(Decided(Validate)))]);
     assert_eq!(status(&db, s.match_id).await, "validated");
-    assert!(events(&db).await.is_empty());
+    let final_event = ("match.result_final".to_string(), serde_json::json!({ "match_id": s.match_id, "corrected": false }));
+    assert_eq!(events(&db).await, std::slice::from_ref(&final_event));
 
     let g: Vec<_> = games(&db, s.match_id).await;
     let expected = [(1, "s1", "A"), (2, "s2", "B"), (3, "s3", "A"), (4, "s4", "A"), (5, "s5", "A")];
@@ -276,9 +277,10 @@ async fn import_partiel_puis_complet(db: PgPool) {
     assert_eq!(kept.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["bt-20", "bt-30", "bt-40", "bt-5", "bt-50"]);
     assert!(kept.iter().all(|k| k.1.is_some()));
 
-    // Match validé : plus interrogé.
+    // Match validé : plus interrogé, plus annoncé.
     cycle(&db, &fake, 70).await;
     assert_eq!(fake.tokens.borrow().len(), 2);
+    assert_eq!(events(&db).await, [final_event]);
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -301,11 +303,15 @@ async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(ValidateDivergent)))]);
     assert!(games(&db, s.match_id).await.iter().all(|g| g.2 == "A"));
     let expected = serde_json::json!({ "match_id": s.match_id, "manual": { "a": 0, "b": 4 } });
-    assert_eq!(events(&db).await, [("match.import_divergent".to_string(), expected)]);
+    let final_event = serde_json::json!({ "match_id": s.match_id, "corrected": false });
+    assert_eq!(
+        events(&db).await,
+        [("match.import_divergent".to_string(), expected), ("match.result_final".to_string(), final_event)]
+    );
     // Même décision rejouée (match déjà validé) : rien de plus.
     let ids: Vec<String> = (0..4).map(|i| format!("bt-{}", i * 10)).collect();
     assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
-    assert_eq!(events(&db).await.len(), 1);
+    assert_eq!(events(&db).await.len(), 2);
 }
 
 /// Événements refusés au commit : la transaction de l'import échoue (constraint trigger différé).
@@ -418,6 +424,24 @@ async fn secours_staff_selection_puis_validation(db: PgPool) {
     let expected = (1..=4).map(|n| (n, "s9".to_string(), "A".to_string())).collect::<Vec<_>>();
     assert_eq!(games(&db, s.match_id).await, expected);
     assert_eq!(status(&db, s.match_id).await, "validated");
+    let final_event = ("match.result_final".to_string(), serde_json::json!({ "match_id": s.match_id, "corrected": false }));
+    assert_eq!(events(&db).await, std::slice::from_ref(&final_event));
+    // Sélection rejouée sur le match validé : pas de seconde annonce.
+    assert_eq!(select_battles_by_staff(&db, s.match_id, &ids).await.unwrap(), Decided(Validate));
+    assert_eq!(events(&db).await, [final_event]);
+}
+
+/// Validation par sélection du staff en échec au commit : ni statut, ni événement.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn secours_staff_rollback_aucun_evenement(db: PgPool) {
+    let s = seed(&db).await;
+    let fake = Fake::new([5, 15, 25, 35].into_iter().map(|m| battle(m, "s9", Side::A)).collect());
+    assert_eq!(cycle(&db, &fake, 40).await, vec![(s.match_id, Import(Pending))]);
+    fail_on_bot_event_commit(&db).await;
+    let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
+    assert!(select_battles_by_staff(&db, s.match_id, &ids).await.is_err());
+    assert_eq!(status(&db, s.match_id).await, "in_progress");
+    assert!(events(&db).await.is_empty());
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
