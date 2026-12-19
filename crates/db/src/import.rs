@@ -216,16 +216,42 @@ pub async fn apply_import(
 }
 
 /// Secours staff : manches sélectionnées, dans l'ordre, parmi les parties importées conservées du match.
+/// Refusée sans rien écrire si une partie est inconnue ou choisie deux fois, si une partie choisie n'est pas
+/// utilisée (après la manche décisive), ou si elle est incomplète sur un match déjà décidé (manches désynchronisées).
 pub async fn select_battles_by_staff(db: &Db, match_id: Uuid, battle_ids: &[String]) -> Result<ImportOutcome> {
     let ctx = load_import_context(db, match_id).await?;
     let mut tx = db.begin().await?;
     let stored = stored_battles(&mut tx, match_id).await?;
+    if battle_ids.iter().enumerate().any(|(i, id)| battle_ids[..i].contains(id)) {
+        return Err(Error::Import("une partie est choisie plusieurs fois".into()));
+    }
     let battles = battle_ids
         .iter()
         .map(|id| stored.iter().find(|(bid, _)| bid == id).map(|(_, b)| b.clone()))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| Error::Import("partie importée inconnue pour ce match".into()))?;
     let assoc = associate_games(&ctx.expected, &ctx.rosters, &battles, true);
+    if assoc.games.len() < battles.len() {
+        return Err(Error::Import(format!(
+            "{} partie(s) choisie(s) en trop, après la manche décisive ou au-delà des manches prévues",
+            battles.len() - assoc.games.len()
+        )));
+    }
+    if !assoc.complete {
+        let decided = sqlx::query_scalar!(
+            r#"select status in ('validated', 'disputed', 'forfeit', 'not_played')
+                      or exists (select 1 from games where match_id = $1) as "decided!"
+               from matches where id = $1"#,
+            match_id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if decided {
+            return Err(Error::Import(
+                "sélection incomplète sur un match déjà décidé : aucune équipe n'atteint 4 victoires".into(),
+            ));
+        }
+    }
     let outcome = persist(&mut tx, &ctx, &assoc, None).await?;
     tx.commit().await?;
     Ok(outcome)
