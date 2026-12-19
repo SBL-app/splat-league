@@ -8,7 +8,7 @@ use splat_bot::announcements::Env;
 use splat_bot::events::{Registry, process_batch};
 use splat_bot::interactions::{Action, Input, Reply, handle};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
-use splat_bot::postponements::{ANSWERED, REQUESTED};
+use splat_bot::postponements::{ANSWERED, NO_POSTPONE_KIND, REQUESTED};
 use splat_db::postponements::{apply_deadline, decide_postponement, request_postponement, staff_postpone};
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -359,4 +359,48 @@ async fn echeance_decision_du_staff(db: PgPool) {
     assert_eq!(w.gw.posts().len(), 1);
     assert_eq!(w.last_post(), "Échéance : décision du staff (match planifié mais non joué).");
     w.replay_posts_nothing().await;
+}
+
+/// Playoffs (et pré-saison) : la vraie raison du refus, pas « quota atteint ».
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn aucun_report_en_playoffs(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("update matches set kind = 'playoff', playoff_round = 1, playoff_position = 0").execute(&w.db).await.unwrap();
+    assert_eq!(w.click("11", Action::RequestPostponement(w.m)).await, NO_POSTPONE_KIND);
+    assert_eq!(w.click("12", Action::RequestPostponement(w.m)).await, "Pas capitaine de l'équipe.");
+    assert!(w.process_events().await == 0 && w.gw.posts().is_empty());
+}
+
+/// Match terminé entre l'accord et la décision : la validation devient sans objet, et le fil le dit.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn validation_sans_objet_si_le_match_est_termine(db: PgPool) {
+    let w = world(db).await;
+    w.click("11", Action::RequestPostponement(w.m)).await;
+    let p = w.postponement().await;
+    w.click("21", Action::AcceptPostponement(p)).await;
+    w.process_events().await;
+    sqlx::query("update matches set status = 'validated'").execute(&w.db).await.unwrap();
+    decide_postponement(&w.db, p, Uuid::new_v4(), true, NOW.parse().unwrap()).await.unwrap();
+    let payload: serde_json::Value =
+        sqlx::query_scalar("select payload from bot_events where kind = 'postponement.decided'").fetch_one(&w.db).await.unwrap();
+    assert_eq!((payload["approved"].as_bool(), payload["superseded"].as_bool()), (Some(false), Some(true)));
+    w.process_events().await;
+    assert_eq!(w.last_post(), "Report sans objet (match déjà déplacé ou terminé).");
+    w.replay_posts_nothing().await;
+}
+
+/// « Accepter » sur un match terminé : refusé, rien n'arrive au staff ; « Refuser » libère toujours le quota.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn accord_refuse_si_le_match_est_termine(db: PgPool) {
+    let w = world(db).await;
+    w.click("11", Action::RequestPostponement(w.m)).await;
+    let p = w.postponement().await;
+    sqlx::query("update matches set status = 'validated'").execute(&w.db).await.unwrap();
+    assert_eq!(w.click("21", Action::AcceptPostponement(p)).await, "Seul un match non planifié ou planifié peut être reporté.");
+    let staff: i64 = sqlx::query_scalar("select count(*) from bot_events where kind = 'postponement.pending_staff'")
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(staff, 0);
+    assert_eq!(w.click("21", Action::RefusePostponement(p)).await, ANSWERED);
 }

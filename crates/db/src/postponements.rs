@@ -147,6 +147,10 @@ pub async fn respond_to_postponement(db: &Db, postponement_id: Uuid, by_user_id:
     }
     let other = if p.season_team_id == m.team_a_id { m.team_b_id } else { m.team_a_id };
     assert_captain(&mut tx, by_user_id, other).await?;
+    // Match joué ou décidé entre-temps : on ne l'envoie plus au staff (un refus reste possible, il libère le quota).
+    if accept && !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) {
+        return Err(Error::MatchNotPostponable);
+    }
     set_status(&mut tx, postponement_id, if accept { PostponementStatus::PendingStaff } else { PostponementStatus::Rejected })
         .await?;
     if accept {
@@ -173,18 +177,21 @@ pub async fn decide_postponement(
     if p.status != PostponementStatus::PendingStaff {
         return Err(Error::PostponementWrongState);
     }
-    let mut approve = approve;
+    let (mut approve, mut superseded) = (approve, false);
     if approve {
         // Match déjà déplacé ou terminé entre-temps : la demande devient sans objet, on la rejette.
         if matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled) && m.week_kind != WeekKind::Catchup {
             move_to_catchup(&mut tx, p.match_id, m.division_id).await?;
         } else {
-            approve = false;
+            (approve, superseded) = (false, true);
         }
     }
     set_status(&mut tx, postponement_id, if approve { PostponementStatus::Approved } else { PostponementStatus::Rejected })
         .await?;
-    let payload = serde_json::json!({ "match_id": p.match_id, "postponement_id": postponement_id, "approved": approve });
+    let mut payload = serde_json::json!({ "match_id": p.match_id, "postponement_id": postponement_id, "approved": approve });
+    if superseded {
+        payload["superseded"] = true.into();
+    }
     enqueue_bot_event(&mut tx, m.organization_id, "postponement.decided", &payload).await?;
     tx.commit().await?;
     Ok(())
@@ -479,4 +486,9 @@ pub async fn set_postponement_message(db: &Db, postponement_id: Uuid, message_id
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Type du match (le bouton du fil refuse d'emblée playoffs et pré-saison) ; `None` s'il n'existe pas.
+pub async fn match_kind(db: &Db, match_id: Uuid) -> Result<Option<MatchKind>> {
+    Ok(sqlx::query_scalar!(r#"select kind as "kind: MatchKind" from matches where id = $1"#, match_id).fetch_optional(db).await?)
 }

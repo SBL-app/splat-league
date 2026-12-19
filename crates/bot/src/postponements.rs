@@ -16,11 +16,11 @@ use splat_core::Side;
 use splat_core::postpone::POSTPONE_QUOTA;
 use splat_db::bot_events::{BotEventRow, event_message, set_event_message};
 use splat_db::postponements::{
-    PostponementMessage, postponement_messages, request_postponement, respond_to_postponement, set_postponement_message,
-    team_postpone_ctx,
+    PostponementMessage, match_kind, postponement_messages, request_postponement, respond_to_postponement,
+    set_postponement_message, team_postpone_ctx,
 };
 use splat_db::week_start::{MatchThread, match_thread};
-use splat_db::{Db, Error, PostponementStatus};
+use splat_db::{Db, Error, MatchKind, PostponementStatus};
 use uuid::Uuid;
 
 use crate::announcements::{Env, payload_id, register_all, staff_reason};
@@ -32,6 +32,8 @@ use crate::messages::{Button, ButtonStyle, Message, ThreadMessenger, neutralize,
 
 pub const REQUESTED: &str = "Demande de report envoyée : l'équipe adverse est prévenue dans le fil.";
 pub const ANSWERED: &str = "Réponse enregistrée : elle arrive dans le fil.";
+/// Même phrase que le site (`crates/web/src/match_postpone.rs`).
+pub const NO_POSTPONE_KIND: &str = "Aucun report possible en playoffs ni en pré-saison.";
 
 /// Refus métier → réponse éphémère ; panne → erreur (réponse générique, journalisée).
 fn refusal(e: Error) -> anyhow::Result<Reply> {
@@ -52,6 +54,10 @@ pub async fn request(db: &Db, user: Uuid, match_id: Uuid, now: Timestamp) -> any
     let Some(t) = match_thread(db, match_id).await? else { return refusal(Error::MatchNotFound) };
     let side = splat_db::teams::captain_side(&mut *db.acquire().await?, user, t.team_a_id, t.team_b_id).await?;
     let Some(side) = side else { return refusal(Error::NotCaptain) };
+    // Le service répondrait « quota atteint » : on donne la vraie raison.
+    if matches!(match_kind(db, match_id).await?, Some(MatchKind::Playoff | MatchKind::Preseason)) {
+        return Ok(Reply::Ephemeral(NO_POSTPONE_KIND.into()));
+    }
     let text = match request_postponement(db, match_id, user, now).await {
         Ok(_) => REQUESTED.to_string(),
         Err(e @ Error::PostponeQuota) => sentence(&e),
@@ -188,12 +194,13 @@ pub async fn handle_answered<M: ThreadMessenger>(env: &Env<M>, ev: &BotEventRow)
     announce(&env.db, &env.discord, ev, |_| Ok(text.into())).await
 }
 
-/// `postponement.decided` `{match_id, postponement_id, approved}` ; `postponement_id` nul : report décidé par le staff.
+/// `postponement.decided` `{match_id, postponement_id, approved, superseded?}` ; `postponement_id` nul : report décidé par le staff.
 pub async fn handle_decided<M: ThreadMessenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let by_staff = ev.payload.get("postponement_id").is_none_or(|v| v.is_null());
-    let approved = flag(ev, "approved");
+    let (approved, superseded) = (flag(ev, "approved"), flag(ev, "superseded"));
     announce(&env.db, &env.discord, ev, |t| {
         Ok(match (approved, by_staff) {
+            _ if superseded => "Report sans objet (match déjà déplacé ou terminé).".into(),
             (true, false) => format!("Report validé : match en semaine de rattrapage {}.", dates(t)),
             (true, true) => format!("Report décidé par le staff : match en semaine de rattrapage {}.", dates(t)),
             (false, _) => "Report refusé par le staff.".into(),

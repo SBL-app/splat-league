@@ -192,7 +192,8 @@ quand l'oubli du message coûte cher.
 
 Le premier message du fil porte **Demander un report** tant que le match est `unscheduled` ou `scheduled` →
 `request_postponement` ; réponse éphémère avec les reports restants de l'équipe (refus du service, quota compris :
-éphémère). Le gestionnaire de `postponement.requested` poste « **Équipe** demande un report du match. », mentionne les
+éphémère ; playoffs et pré-saison : « Aucun report possible en playoffs ni en pré-saison. »). « Accepter » sur un match
+qui n'est plus à jouer est refusé (`MatchNotPostponable`) ; « Refuser » reste possible et libère le quota. Le gestionnaire de `postponement.requested` poste « **Équipe** demande un report du match. », mentionne les
 capitaines adverses (snowflakes, `allowed_mentions` restreint) et porte **Accepter** / **Refuser**
 (`respond_to_postponement`). Code : `crates/bot/src/postponements.rs`.
 
@@ -202,7 +203,7 @@ capitaines adverses (snowflakes, `allowed_mentions` restreint) et porte **Accept
 |---|---|---|
 | `postponement.requested` `{match_id, postponement_id}` | `request_postponement` | La demande, avec ses boutons |
 | `postponement.answered` `{match_id, postponement_id, accepted}` | `respond_to_postponement` | « Report accepté par l'équipe adverse, en attente du staff. » / « Report refusé par l'équipe adverse. » |
-| `postponement.decided` `{match_id, postponement_id, approved}` | `decide_postponement` ; `staff_postpone` (`postponement_id` nul) | « Report validé : match en semaine de rattrapage du … au … » / « Report refusé par le staff. » / « Report décidé par le staff : … » |
+| `postponement.decided` `{match_id, postponement_id, approved, superseded?}` | `decide_postponement` ; `staff_postpone` (`postponement_id` nul) | « Report validé : match en semaine de rattrapage du … au … » / « Report refusé par le staff. » / « Report sans objet (match déjà déplacé ou terminé). » (`superseded`) / « Report décidé par le staff : … » |
 | `match.deadline_applied` `{match_id, outcome, loser?, reason?}` | `apply_deadline` (pas la pré-saison) | « Échéance : report automatique… » / « forfait de **Équipe** » / « décision du staff (raison) » |
 
 Tous ces messages viennent des gestionnaires, que l'action soit faite sur le site ou dans le fil : jamais de doublon,

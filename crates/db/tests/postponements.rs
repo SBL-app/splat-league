@@ -437,3 +437,15 @@ async fn report_staff_sans_ligne_postponements(db: PgPool) {
     sqlx::query("update matches set status = 'validated' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
     assert!(matches!(staff_postpone(&w.s.db, w.m, Uuid::new_v4(), at(NOW)).await, Err(Error::MatchNotPostponable)));
 }
+
+/// Match terminé avant la réponse adverse : l'accord est refusé (rien au staff), le refus reste possible.
+#[sqlx::test]
+async fn accord_refuse_sur_match_termine(db: PgPool) {
+    let w = world(db).await;
+    let p = request_postponement(&w.s.db, w.m, w.cap_a, at(NOW)).await.unwrap();
+    sqlx::query("update matches set status = 'validated' where id = $1").bind(w.m).execute(&w.s.db).await.unwrap();
+    assert!(matches!(respond_to_postponement(&w.s.db, p, w.cap_b, true).await, Err(Error::MatchNotPostponable)));
+    assert_eq!(w.s.count("select count(*) from bot_events where kind = 'postponement.pending_staff'").await, 0);
+    respond_to_postponement(&w.s.db, p, w.cap_b, false).await.unwrap();
+    assert_eq!(team_postpone_ctx(&w.s.db, w.a).await.unwrap().pending, 0);
+}
