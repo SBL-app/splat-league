@@ -77,6 +77,36 @@ pub struct TeamMember {
     pub joined_at: Option<String>,
 }
 
+/// Un report (`match_report`) : motif et demandeur non repris.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub game_id: i64,
+    pub team_id: i64,
+    pub created_at: Option<DateTime>,
+}
+
+/// Une soumission de score (`match_result` ou `game_result`), toutes les lignes ; seules les contestations sont reprises.
+#[derive(Debug, Clone)]
+pub struct ScoreSubmission {
+    pub table: &'static str,
+    pub status: String,
+    pub game_id: i64,
+    pub submitted_by_id: Option<i64>,
+    /// `contest_reason` (`match_result` seulement).
+    pub reason: Option<String>,
+    pub created_at: Option<DateTime>,
+}
+
+/// Une proposition de créneau (`match_proposal`).
+#[derive(Debug, Clone)]
+pub struct Proposal {
+    pub game_id: i64,
+    pub proposer_id: Option<i64>,
+    pub proposed_date: Option<DateTime>,
+    pub status: String,
+    pub created_at: Option<DateTime>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LegacySnapshot {
     pub seasons: Vec<Season>,
@@ -89,9 +119,30 @@ pub struct LegacySnapshot {
     pub team_stat_ties: Vec<i64>,
     pub registrations: Vec<Registration>,
     pub members: Vec<TeamMember>,
+    pub reports: Vec<Report>,
+    pub results: Vec<ScoreSubmission>,
+    pub proposals: Vec<Proposal>,
     /// Lignes lues par table (0 pour une table facultative absente).
     pub rows_read: BTreeMap<String, i64>,
     pub absent_tables: Vec<String>,
+}
+
+/// Statuts connus (entités Doctrine de `main`) ; un autre statut refuse l'import (#52).
+pub const RESULT_STATUSES: [(&str, &str); 6] = [
+    ("match_result", "pending"),
+    ("match_result", "validated"),
+    ("match_result", "contested"),
+    ("game_result", "pending_validation"),
+    ("game_result", "confirmed"),
+    ("game_result", "disputed"),
+];
+pub const PROPOSAL_STATUSES: [&str; 4] = ["pending", "accepted", "rejected", "counter"];
+
+impl ScoreSubmission {
+    /// `match_result` contesté ou `game_result` disputé.
+    pub fn is_contest(&self) -> bool {
+        matches!((self.table, self.status.as_str()), ("match_result", "contested") | ("game_result", "disputed"))
+    }
 }
 
 impl LegacySnapshot {
