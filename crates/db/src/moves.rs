@@ -16,7 +16,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
-use crate::nintendo::teams_without_link;
+use crate::nintendo::enqueue_teams_without_link;
 use crate::teams::{assert_captain, season_roster_phase};
 use crate::{Db, Error, Result, RosterMoveKind, RosterMoveStatus, Ts, ts};
 
@@ -271,8 +271,8 @@ pub async fn request_leave(db: &Db, season_team_id: Uuid, user_id: Uuid, by_user
 pub struct MoveDecision {
     pub from: Option<Uuid>,
     pub to: Option<Uuid>,
-    /// Équipe quittée par son dernier joueur lié au compte Nintendo (départ ou transfert approuvé) : l'import n'a
-    /// plus de source pour elle. L'alerte capitaine + staff est à la charge de l'appelant.
+    /// Équipe quittée par son dernier joueur lié au compte Nintendo (départ ou transfert approuvé) alors que
+    /// l'organisation impose l'import : l'alerte capitaine + staff (`team.no_nintendo_link`) est enfilée dans la décision.
     pub unlinked_team: Option<Uuid>,
 }
 
@@ -345,8 +345,8 @@ pub async fn decide_move(db: &Db, move_id: Uuid, staff_user_id: Uuid, approve: b
             .fetch_one(&mut *tx)
             .await?
             == Some(true);
-        if was_linked && !teams_without_link(&mut *tx, &[from]).await?.is_empty() {
-            unlinked_team = Some(from);
+        if was_linked {
+            unlinked_team = enqueue_teams_without_link(&mut tx, &[from]).await?.first().copied();
         }
     }
     tx.commit().await?;

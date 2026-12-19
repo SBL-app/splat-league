@@ -252,9 +252,10 @@ async fn depart_du_dernier_joueur_lie(db: PgPool) {
     let staff = s.user("staff").await;
     let now = at(NOW);
     let key = [7u8; 32];
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
     splat_db::nintendo::link_nintendo(&s.db, &key, p[1], "t1").await.unwrap();
     splat_db::nintendo::link_nintendo(&s.db, &key, p[2], "t2").await.unwrap();
-    // Un joueur lié part, un autre reste : rien à signaler.
+    // Import obligatoire. Un joueur lié part, un autre reste : rien à signaler.
     let id = request_leave(&s.db, team, p[1], p[1], now).await.unwrap();
     assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().unlinked_team, None);
     // Un joueur non lié part : rien non plus.
@@ -263,4 +264,6 @@ async fn depart_du_dernier_joueur_lie(db: PgPool) {
     // Le dernier joueur lié part : l'équipe est signalée.
     let id = request_leave(&s.db, team, p[2], p[2], now).await.unwrap();
     assert_eq!(decide_move(&s.db, id, staff, true, now).await.unwrap().unlinked_team, Some(team));
+    let alerts: Vec<_> = s.events().await.into_iter().filter(|(k, _)| k == "team.no_nintendo_link").collect();
+    assert_eq!(alerts, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": team }))]);
 }

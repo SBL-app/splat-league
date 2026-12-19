@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'disputed' where id = $1 and status <> 'disputed' returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7b1b2a20b471e733a248eeed95d1eca4e57897bb4f46fef357333038602e3f73"
+}

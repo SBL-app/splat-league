@@ -212,56 +212,78 @@ fn fisher_yates(mut v: Vec<Uuid>) -> Vec<Uuid> {
     v
 }
 
-/// Ordre de la ronde 1 : division et rang final de la saison précédente de la ligue (la dernière terminée).
-async fn seed_order(conn: &mut PgConnection, s: &SeasonCfg, parts: &[(Uuid, Uuid)], shuffle: Shuffle) -> Result<Vec<Uuid>> {
+/// Division et classement final d'une équipe la saison précédente (#6 US 23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousPlacement {
+    pub division_name: String,
+    /// Rang de la division (1 = D1).
+    pub division_rank: i32,
+    /// Classement final dans la division (1 = premier).
+    pub rank: i32,
+}
+
+/// Placement de chaque équipe durable (`teams.id`) dans la saison précédente de la ligue : la dernière terminée
+/// avant `first_monday`. Vide s'il n'y en a pas.
+pub(crate) async fn previous_placements(
+    conn: &mut PgConnection,
+    league_id: Uuid,
+    first_monday: SqlDate,
+) -> Result<HashMap<Uuid, PreviousPlacement>> {
     let prev = sqlx::query_scalar!(
         "select id from seasons where league_id = $1 and status = 'finished' and first_monday < $2
          order by first_monday desc limit 1",
-        s.league_id,
-        s.first_monday as _
+        league_id,
+        first_monday as _
     )
     .fetch_optional(&mut *conn)
     .await?;
-    // équipe durable -> (rang de division, rang final)
-    let mut previous: HashMap<Uuid, (i32, Option<i32>)> = HashMap::new();
-    if let Some(prev) = prev {
-        let divs = sqlx::query!("select id, rank from divisions where season_id = $1 and kind = 'division'", prev)
-            .fetch_all(&mut *conn)
-            .await?;
-        for d in divs {
-            let members =
-                sqlx::query!("select id, team_id from season_teams where division_id = $1", d.id).fetch_all(&mut *conn).await?;
-            let ms: Vec<_> = division_matches(&mut *conn, d.id)
-                .await?
-                .into_iter()
-                .filter(|m| matches!(m.kind, MatchKind::Regular | MatchKind::Tiebreak) && m.is_concluded())
-                .collect();
-            let sc = scores(&mut *conn, &ms).await?;
-            let played: Vec<_> = ms
-                .iter()
-                .map(|m| PlayedMatch {
-                    kind: m.kind.to_core(),
-                    team_a: m.team_a_id,
-                    team_b: m.team_b_id,
-                    score_a: sc[&m.id].a,
-                    score_b: sc[&m.id].b,
-                })
-                .collect();
-            let ids: Vec<Uuid> = members.iter().map(|m| m.id).collect();
-            let rows = compute_standings(&ids, &played).map_err(|e| Error::Import(e.to_string()))?;
-            for r in rows {
-                if let Some(m) = members.iter().find(|m| m.id == r.team_id) {
-                    previous.insert(m.team_id, (d.rank, Some(r.rank as i32)));
-                }
+    let mut previous = HashMap::new();
+    let Some(prev) = prev else { return Ok(previous) };
+    let divs = sqlx::query!("select id, rank, name from divisions where season_id = $1 and kind = 'division'", prev)
+        .fetch_all(&mut *conn)
+        .await?;
+    for d in divs {
+        let members =
+            sqlx::query!("select id, team_id from season_teams where division_id = $1", d.id).fetch_all(&mut *conn).await?;
+        let ms: Vec<_> = division_matches(&mut *conn, d.id)
+            .await?
+            .into_iter()
+            .filter(|m| matches!(m.kind, MatchKind::Regular | MatchKind::Tiebreak) && m.is_concluded())
+            .collect();
+        let sc = scores(&mut *conn, &ms).await?;
+        let played: Vec<_> = ms
+            .iter()
+            .map(|m| PlayedMatch {
+                kind: m.kind.to_core(),
+                team_a: m.team_a_id,
+                team_b: m.team_b_id,
+                score_a: sc[&m.id].a,
+                score_b: sc[&m.id].b,
+            })
+            .collect();
+        let ids: Vec<Uuid> = members.iter().map(|m| m.id).collect();
+        let rows = compute_standings(&ids, &played).map_err(|e| Error::Import(e.to_string()))?;
+        for r in rows {
+            if let Some(m) = members.iter().find(|m| m.id == r.team_id) {
+                previous.insert(
+                    m.team_id,
+                    PreviousPlacement { division_name: d.name.clone(), division_rank: d.rank, rank: r.rank as i32 },
+                );
             }
         }
     }
+    Ok(previous)
+}
+
+/// Ordre de la ronde 1 : division et rang final de la saison précédente de la ligue (la dernière terminée).
+async fn seed_order(conn: &mut PgConnection, s: &SeasonCfg, parts: &[(Uuid, Uuid)], shuffle: Shuffle) -> Result<Vec<Uuid>> {
+    let previous = previous_placements(conn, s.league_id, s.first_monday).await?;
     let seeds: Vec<_> = parts
         .iter()
         .map(|(st, team)| PreseasonSeed {
             team_id: *st,
-            previous_division_rank: previous.get(team).map(|p| p.0),
-            previous_rank: previous.get(team).and_then(|p| p.1),
+            previous_division_rank: previous.get(team).map(|p| p.division_rank),
+            previous_rank: previous.get(team).map(|p| p.rank),
         })
         .collect();
     seed_preseason(&seeds, shuffle).map_err(|e| Error::InvalidSetting(e.to_string()))
