@@ -9,7 +9,7 @@
     <tr>
       <td>{% call data::status_badge("danger") %}Litige{% endcall %} {{ d.teams }}</td>
       <td>{{ d.division }}</td><td>{{ d.score }}</td><td>{{ d.reason }}</td><td>{{ d.by }}</td>
-      <td><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a></td>
+      <td><span class="queue-actions"><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}/parties">Parties importées</a></span></td>
     </tr>
     {% endfor %}
   </tbody>

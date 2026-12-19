@@ -4,7 +4,7 @@
 {% block title %}{{ head.team_a }} contre {{ head.team_b }} – À traiter{% endblock %}
 {% block content %}
 {% call ui::page_header(title, head.division_name, crumbs) %}{% endcall %}
-<p>{% call data::match_status_badge(status) %}{% endcall %} Score actuel : {{ current_score }} · <a href="/matchs/{{ match_id }}">Page publique du match</a></p>
+<p>{% call data::match_status_badge(status) %}{% endcall %} Score actuel : {{ current_score }} · <a href="/matchs/{{ match_id }}">Page publique du match</a> · <a href="/admin/a-traiter/{{ match_id }}/parties">Choisir les parties importées</a></p>
 {% if let Some(r) = dispute_reason %}<p><strong>Motif du litige :</strong> {{ r }}</p>{% endif %}
 {% call ui::form_error(error.clone().unwrap_or_default()) %}{% endcall %}
 

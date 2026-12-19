@@ -3,6 +3,7 @@
 //! Chaque route passe par `require_role(Staff)` ; l'élément traité doit appartenir à l'organisation courante (404 sinon).
 //! Section « Mouvements » (#76) : `admin/queue_moves.html`. La section « Reports » (#79) s'ajoute dans `queue_page` :
 //! un partiel `admin/queue_*.html` et un appel de service.
+//! Sélection manuelle des parties importées (#192) : `/admin/a-traiter/{match_id}/parties`.
 
 use std::collections::HashMap;
 
@@ -540,4 +541,118 @@ fn svc(r: splat_db::Result<()>) -> Result<Option<String>, AppError> {
         Err(Error::MatchNotFound) => Err(not_found()),
         Err(e) => Ok(Some(e.to_string())),
     }
+}
+
+// ---------- /admin/a-traiter/{match_id}/parties ----------
+
+struct BattleRow {
+    id: String,
+    when: String,
+    mode: Mode,
+    stage: String,
+    /// Joueurs de chaque équipe détectée, et si elle a gagné la partie.
+    teams: [(String, bool); 2],
+    game_number: Option<i32>,
+    checked: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/queue_battles.html")]
+struct BattlesPage {
+    user: Option<Viewer>,
+    crumbs: Vec<BreadcrumbItem>,
+    match_id: Uuid,
+    match_label: String,
+    battles: Vec<BattleRow>,
+    error: String,
+}
+
+/// `selected` : parties cochées à réafficher ; `None` : celles déjà associées à une manche.
+async fn battles_page(
+    state: &AppState,
+    user: crate::auth::User,
+    (id, head): (Uuid, MatchHead),
+    selected: Option<&[String]>,
+    error: String,
+) -> Result<BattlesPage, AppError> {
+    let org = current_organization(state).await?;
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let battles = splat_db::import::imported_battles_of(&state.db, id)
+        .await?
+        .into_iter()
+        .map(|b| {
+            let team = |i: usize| {
+                let names: Vec<&str> = b.battle.teams[i].iter().map(|p| p.name.as_str()).collect();
+                (names.join(", "), usize::from(b.battle.winner) == i)
+            };
+            BattleRow {
+                checked: selected.map_or(b.game_number.is_some(), |s| s.contains(&b.battle_id)),
+                when: fmt_datetime(&b.played_at, &tz),
+                mode: b.battle.mode,
+                stage: splat_core::splatoon::stage_name(&b.battle.stage).unwrap_or(&b.battle.stage).to_string(),
+                teams: [team(0), team(1)],
+                game_number: b.game_number,
+                id: b.battle_id,
+            }
+        })
+        .collect();
+    let title = format!("{} contre {}", head.team_a, head.team_b);
+    Ok(BattlesPage {
+        user: Some(viewer_of(state, user).await?),
+        crumbs: vec![
+            BreadcrumbItem::link("Admin", "/admin"),
+            BreadcrumbItem::link("À traiter", BASE),
+            BreadcrumbItem::link(title.clone(), format!("{BASE}/{id}")),
+            BreadcrumbItem::current("Parties importées"),
+        ],
+        match_id: id,
+        match_label: title,
+        battles,
+        error,
+    })
+}
+
+pub async fn battles_get(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let m = load(&state, &raw).await?;
+    Ok(render(&battles_page(&state, user, m, None, String::new()).await?).into_response())
+}
+
+/// Sélection staff (secours de l'import) : seules les parties conservées pour ce match sont acceptées
+/// (`select_battles_by_staff` refuse toute autre). Match décidé → file ; sélection incomplète ou refusée → page en 422.
+pub async fn battles_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(raw): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &uri, Role::Staff).await?;
+    let (id, head) = load(&state, &raw).await?;
+    let ids: Vec<String> = form.into_iter().filter(|(k, _)| k == "battle").map(|(_, v)| v).collect();
+    let error = if ids.is_empty() {
+        "Choisis au moins une partie.".to_string()
+    } else {
+        match splat_db::import::select_battles_by_staff(&state.db, id, &ids).await {
+            Ok(splat_db::import::ImportOutcome::Decided(_)) => {
+                if head.kind == MatchKind::Playoff {
+                    splat_db::playoffs::advance_playoffs(&state.db, head.division_id).await?;
+                }
+                return Ok(Redirect::to(BASE).into_response());
+            }
+            Ok(splat_db::import::ImportOutcome::Pending) => {
+                "Sélection enregistrée, mais aucune équipe n'atteint 4 victoires : le match n'est pas décidé.".to_string()
+            }
+            Err(Error::MatchNotFound) => return Err(not_found()),
+            Err(Error::Import(e)) => format!("Sélection refusée : {e}."),
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let t = battles_page(&state, user, (id, head), Some(&ids), error).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, render(&t)).into_response())
 }

@@ -341,6 +341,8 @@ async fn cloisonnement_par_organisation(db: PgPool) {
         (format!("/admin/a-traiter/{}/score", foreign.disputed), &format!("{GAMES_4_0}&resolution=ok")),
         (format!("/admin/a-traiter/{}/forfait", foreign.disputed), "loser=A&resolution=ok"),
         (format!("/admin/a-traiter/{}/forfait", foreign.decision), "loser=A"),
+        (format!("/admin/a-traiter/{}/parties", foreign.decision), ""),
+        (format!("/admin/a-traiter/{}/parties", foreign.decision), "battle=x"),
     ] {
         let (st, _) = if form.is_empty() { c.get(&uri, &c.staff).await } else { c.post(&uri, &c.staff, form).await };
         assert_eq!(st, StatusCode::NOT_FOUND, "{uri}");
@@ -463,4 +465,88 @@ async fn report_en_rattrapage_decide_par_le_staff(db: PgPool) {
         c.post(&format!("/admin/a-traiter/{}/reporter", uuid::Uuid::new_v4()), &c.staff, "").await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+impl Ctx {
+    /// Partie importée conservée pour `m`, jouée à 20:0`minute`, gagnée par la première équipe.
+    async fn imported_battle(&self, m: Uuid, id: &str, minute: i64) {
+        let players = |p: &str| {
+            (1..=4)
+                .map(|i| splat_core::import::ImportedPlayer { npln_id: format!("n-{p}{i}"), name: format!("{p}{i}#0") })
+                .collect()
+        };
+        let played_at: jiff::Timestamp =
+            "2027-01-06T20:00:00Z".parse::<jiff::Timestamp>().unwrap() + jiff::SignedDuration::from_mins(minute);
+        let battle = splat_core::import::ImportedBattle {
+            id: id.into(),
+            played_at,
+            mode: splat_core::Mode::SZ,
+            stage: "scorch-gorge".into(),
+            teams: [players("a"), players("b")],
+            winner: 0,
+        };
+        sqlx::query(
+            "insert into imported_battles (organization_id, match_id, battle_id, played_at, battle, raw)
+             select organization_id, id, $2, $3::timestamptz, $4, '{}' from matches where id = $1",
+        )
+        .bind(m)
+        .bind(id)
+        .bind(played_at.to_string())
+        .bind(serde_json::to_value(&battle).unwrap())
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn selection_manuelle_des_parties_importees(db: PgPool) {
+    let c = setup(db).await;
+    let s = c.seed(c.org, "").await;
+    sqlx::query("insert into week_games (organization_id, week_id, number, mode) select organization_id, week_id, n, 'SZ' from matches, generate_series(1, 7) n where id = $1")
+        .bind(s.decision)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    for (i, minute) in [0, 10, 20, 30].into_iter().enumerate() {
+        c.imported_battle(s.decision, &format!("bt-{i}"), minute).await;
+    }
+    c.imported_battle(s.disputed, "bt-autre", 40).await;
+    let uri = format!("/admin/a-traiter/{}/parties", s.decision);
+    let four = "battle=bt-0&battle=bt-1&battle=bt-2&battle=bt-3";
+
+    // Accès refusé à un non-staff, anonyme redirigé ; aucun effet.
+    assert_eq!(c.get(&uri, &c.member).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.get(&uri, "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&uri, &c.member, four).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&uri, "", four).await.0, StatusCode::SEE_OTHER);
+
+    // Liens depuis la file, la page staff du match et la page publique (staff seulement).
+    assert!(c.get("/admin/a-traiter", &c.staff).await.1.contains(&uri));
+    assert!(c.get(&format!("/admin/a-traiter/{}", s.decision), &c.staff).await.1.contains(&uri));
+    assert!(c.get(&format!("/matchs/{}", s.decision), &c.staff).await.1.contains(&uri));
+    assert!(!c.get(&format!("/matchs/{}", s.decision), &c.member).await.1.contains(&uri));
+
+    let (st, html) = c.get(&uri, &c.staff).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("bt-3") && html.contains("Canyon aux colonnes") && html.contains("a1#0, a2#0"), "{html}");
+    assert!(!html.contains("bt-autre"), "partie d'un autre match listée");
+
+    // Partie d'un autre match refusée (pas d'IDOR), sélection vide refusée.
+    let (st, html) = c.post(&uri, &c.staff, &format!("{four}&battle=bt-autre")).await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("Sélection refusée"), "{html}");
+    assert_eq!(c.post(&uri, &c.staff, "").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(c.status(s.decision).await, "staff_decision");
+    let foreign = format!("/admin/a-traiter/{}/parties", Uuid::new_v4());
+    assert_eq!(c.post(&foreign, &c.staff, four).await.0, StatusCode::NOT_FOUND);
+
+    // Sélection valide : 4 manches écrites ; joueurs hors roster → litige « joueur non inscrit ».
+    assert_eq!(c.post(&uri, &c.staff, four).await, (StatusCode::SEE_OTHER, "/admin/a-traiter".into()));
+    let games: i64 = sqlx::query_scalar("select count(*) from games where match_id = $1 and winner = 'A'")
+        .bind(s.decision)
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+    assert_eq!(games, 4);
+    assert_eq!(c.status(s.decision).await, "disputed");
 }

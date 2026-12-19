@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% import "components/mode_icon.html" as mi %}
+{% block title %}Parties importées – {{ match_label }} – À traiter{% endblock %}
+{% block content %}
+{% call ui::page_header("Parties importées", match_label, crumbs) %}{% endcall %}
+<p>Coche les parties qui forment le match : elles deviennent les manches, dans l'ordre chronologique (la manche 0 seulement si son mode correspond). Le match est validé dès qu'une équipe atteint 4 victoires, ou passe en litige si un joueur non inscrit est détecté.</p>
+{% call ui::form_error(error.as_str()) %}{% endcall %}
+{% if battles.is_empty() %}
+{% call ui::empty_state() %}Aucune partie importée pour ce match.{% endcall %}
+{% else %}
+<form method="post" action="/admin/a-traiter/{{ match_id }}/parties">
+  {% call data::table("Parties importées candidates") %}
+  <thead><tr><th scope="col">Choisir</th><th scope="col">Heure</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Équipes détectées</th><th scope="col">Manche actuelle</th></tr></thead>
+  <tbody>
+    {% for b in battles %}
+    <tr>
+      <td><input type="checkbox" id="battle-{{ loop.index }}" name="battle" value="{{ b.id }}"{% if b.checked %} checked{% endif %} aria-label="Choisir la partie de {{ b.when }}"></td>
+      <td><label for="battle-{{ loop.index }}">{{ b.when }}</label></td>
+      <td>{% call mi::mode_icon(b.mode, size=16, with_label=true) %}{% endcall %}</td>
+      <td>{{ b.stage }}</td>
+      <td>{% for (players, won) in b.teams %}<div>{% if *won %}<strong>{{ players }} (victoire)</strong>{% else %}{{ players }}{% endif %}</div>{% endfor %}</td>
+      <td>{% if let Some(n) = b.game_number %}{{ n }}{% else %}–{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% call ui::button("primary") %}Enregistrer la sélection{% endcall %}
+</form>
+{% endif %}
+<p><a href="/admin/a-traiter/{{ match_id }}">Retour au match</a></p>
+{% endblock %}
