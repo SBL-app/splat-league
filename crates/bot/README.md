@@ -190,7 +190,7 @@ supplémentaire.
 
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
 
-**Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status)`,
+**Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status, imposed, postponable)`,
 seule source de la rangée de boutons (5 au plus). Après tout changement d'état du match, appeler
 `match_thread::refresh_first_message(db, gw, match_id)` : il réécrit les boutons d'après l'état courant sans toucher au
 texte (`edit_message` avec un contenu vide).
@@ -244,6 +244,7 @@ l'événement a déjà le sien (`bot_events.discord_message_id`, migration `0015
 l'enregistrement peut doubler un message (au moins une fois). `postponement.pending_staff` et `match.staff_decision`
 restent au salon staff (#91).
 
-Limites connues : le bouton reste affiché en semaine de rattrapage (le clic répond « Le match est déjà en semaine de
-rattrapage. ») ; un report validé avant cette version et un match sans fil au moment de la décision n'ont pas d'avis
+Le bouton est masqué en semaine de rattrapage et pour les playoffs et la pré-saison (`MatchThread::postponable`).
+
+Limite connue : un report validé avant cette version et un match sans fil au moment de la décision n'ont pas d'avis
 dans le fil. Aucune permission supplémentaire.

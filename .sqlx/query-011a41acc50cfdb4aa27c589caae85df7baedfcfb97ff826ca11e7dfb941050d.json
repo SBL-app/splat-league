@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_thread_id as thread_id, m.status as \"status: _\"\n           from matches m\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.week_id = $1\n           order by m.scheduled_at nulls last, ta.name, m.id",
+  "query": "select m.id as match_id, ta.name as team_a, tb.name as team_b, m.scheduled_at as \"scheduled_at: Ts\",\n                  m.discord_thread_id as thread_id, m.status as \"status: _\",\n                  (w.kind <> 'catchup' and m.kind not in ('playoff', 'preseason')) as \"postponable!\"\n           from matches m join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.week_id = $1\n           order by m.scheduled_at nulls last, ta.name, m.id",
   "describe": {
     "columns": [
       {
@@ -85,6 +85,12 @@
             "name": "status"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "postponable!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -98,8 +104,9 @@
       false,
       true,
       true,
-      false
+      false,
+      null
     ]
   },
-  "hash": "79f69ae2b26c480cfcd4afd465c75c742f47ab150861ceb14dc752f577d1a2ff"
+  "hash": "011a41acc50cfdb4aa27c589caae85df7baedfcfb97ff826ca11e7dfb941050d"
 }

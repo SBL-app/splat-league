@@ -253,9 +253,9 @@ async fn demande_accord_puis_validation_staff(db: PgPool) {
     assert_eq!(w.last_post(), format!("Report validé : match en semaine de rattrapage {CATCHUP}."));
     let edits = w.gw.edits();
     assert!(edits.iter().any(|e| e.id == "1000" && e.content.ends_with("Validé.")));
-    // Match de nouveau à planifier, en rattrapage : boutons du premier message remis d'après l'état.
+    // Match de nouveau à planifier, en rattrapage : « Proposer un créneau » revient, « Demander un report » disparaît.
     let first = edits.iter().find(|e| e.id == FIRST).unwrap();
-    assert_eq!(first.buttons, [Action::ProposeSlot(w.m).custom_id(), Action::RequestPostponement(w.m).custom_id()]);
+    assert_eq!(first.buttons, [Action::ProposeSlot(w.m).custom_id()]);
     assert_eq!(w.gw.posts().len(), 3);
 
     w.replay_posts_nothing().await;
@@ -369,6 +369,18 @@ async fn aucun_report_en_playoffs(db: PgPool) {
     assert_eq!(w.click("11", Action::RequestPostponement(w.m)).await, NO_POSTPONE_KIND);
     assert_eq!(w.click("12", Action::RequestPostponement(w.m)).await, "Pas capitaine de l'équipe.");
     assert!(w.process_events().await == 0 && w.gw.posts().is_empty());
+    // Ni en playoffs ni en pré-saison, le premier message ne porte le bouton.
+    for kind in ["playoff", "preseason"] {
+        let round = (kind == "playoff").then_some(1);
+        sqlx::query("update matches set kind = $1::match_kind, playoff_round = $2, playoff_position = $2 - 1")
+            .bind(kind)
+            .bind(round)
+            .execute(&w.db)
+            .await
+            .unwrap();
+        splat_bot::match_thread::refresh_first_message(&w.db, &w.gw, w.m).await.unwrap();
+        assert_eq!(w.gw.edits().pop().unwrap().buttons, [Action::ProposeSlot(w.m).custom_id()], "{kind}");
+    }
 }
 
 /// Match terminé entre l'accord et la décision : la validation devient sans objet, et le fil le dit.
