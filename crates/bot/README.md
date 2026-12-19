@@ -160,6 +160,36 @@ Permission Discord ajoutée : **Épingler des messages** (`PIN_MESSAGES`, `1 << 
 suffisait). Modifier ses propres messages et répondre aux interactions n'en demandent aucune.
 Total : `permissions=2252143411072016`.
 
+## Score dans le fil de match, cartes imposées (#88)
+
+Le premier message du fil porte **Saisir le score** pour un match `scheduled` ou `in_progress` d'une semaine en cartes
+imposées. Un capitaine reçoit un message éphémère qui déroule les manches (« Manche 2 — Mode, Carte : qui a gagné ? »
+[Équipe A] [Équipe B] [Annuler]), chaque clic remplaçant le message (`Reply::Update`) ; les manches saisies voyagent dans
+le `custom_id` (`v1:score:game:<match>:ABA`, aucune mémoire du processus). À 4 manches gagnées : récapitulatif et
+**Soumettre** → `submit_score`. Refus du service (`NotCaptain`, score invalide…) : réponse éphémère. Code :
+`crates/bot/src/scores.rs`.
+
+| Événement | Émis par | Effet |
+|---|---|---|
+| `match.score_submitted` `{match_id}` | `mark_awaiting_validation` (saisie du bot ou du site, fin du pick/ban) | « Score proposé » dans le fil : score, manches, équipe qui a saisi, échéance de validation automatique, boutons **Valider** et **Contester** ; le premier message perd « Saisir le score » |
+
+Le message est toujours posté par le gestionnaire, quelle que soit l'origine (une panne Discord au clic ne le perd pas) ;
+rejeu : rien si `matches.score_announced_for` (migration `0014`, avec `discord_score_message_id`) vaut déjà l'échéance de
+validation. Le premier message est rafraîchi à chaque fois, même sans nouveau message. **Valider**
+(`confirm_score`) remplace le message par le score suivi de « Score validé. », sans boutons ; **Contester** ouvre une modale
+(motif, capitaine adverse seulement) → `contest_score`, puis « Score contesté, le staff a été prévenu. » (la notification staff vient de
+`dispute.opened`, #91). L'équipe qui a saisi reçoit « Pas capitaine de l'équipe adverse. ».
+
+`match.result_final` (validation automatique ou sur le site, décision du staff, forfait) nettoie aussi le fil : le premier
+message perd ses boutons et le message du score devient « score + Score validé. » (forfait : boutons retirés seulement), au
+mieux, avant l'annonce de `#résultats`. `scores::register` remplace pour cela le gestionnaire de `announcements::register`
+(appelé avant lui dans `event_registry`), qu'il appelle ensuite.
+
+Limites connues : les boutons d'équipe s'appellent « Équipe A » et « Équipe B » (les noms sont dans le texte : `Button.label`
+est un `&'static str`) ; un score contesté sur le site garde ses boutons dans le fil jusqu'à la décision du staff (le clic répond
+« Transition de statut interdite : le match n'attend pas de validation ») ; un crash entre l'envoi et l'enregistrement peut doubler le message. Aucune permission
+supplémentaire.
+
 ## Socle du fil de match : boutons, modales, événements (#87, pour #88 et #89)
 
 **Ajouter un bouton au premier message** : une branche dans `match_thread::first_message_buttons(match_id, status)`,

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set discord_score_message_id = $2, score_announced_for = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed2007585633d5c28cf7a39c7d3570255dc3f73e9ad6c0a1e7e911f9edd0f182"
+}
