@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select d.id from divisions d join seasons s on s.id = d.season_id\n         where s.status = 'running' and exists (select 1 from weeks w where w.division_id = d.id and w.kind = 'playoff')\n         order by d.id",
+  "query": "select d.id from divisions d join matches m on m.division_id = d.id\n         where m.id = $1 and m.kind = 'playoff' for no key update of d",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,13 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "7e6aff58283651a8a45cc1f1321333945f351cb6069e46afad8a4181964da9ac"
+  "hash": "713ef52dfa21955f66594a60f7b328c7eb0434ac2d092b5b5c1b370587f8c79f"
 }

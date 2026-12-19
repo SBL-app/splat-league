@@ -248,6 +248,20 @@ async fn current_winner(conn: &mut PgConnection, match_id: Uuid, m: &Head) -> Re
     Ok(compute_score(&games).ok().map(|s| s.winner))
 }
 
+/// Playoffs : verrouille la division du match (rien pour un autre type de match), avant le match, dans l'ordre
+/// d'`advance_playoffs` (division seule). Le comptage de [`guard_next_playoff_round`] voit alors le tour suivant
+/// créé par un avancement concurrent. `no key update` : n'attend pas les insertions qui référencent la division.
+async fn lock_playoff_division(conn: &mut PgConnection, match_id: Uuid) -> Result<()> {
+    sqlx::query_scalar!(
+        "select d.id from divisions d join matches m on m.division_id = d.id
+         where m.id = $1 and m.kind = 'playoff' for no key update of d",
+        match_id
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(())
+}
+
 /// Playoffs : une fois le tour suivant créé, on ne change plus le vainqueur du tour courant (tableau incohérent).
 async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &Head, new_winner: Side) -> Result<()> {
     let (MatchKind::Playoff, Some(round)) = (m.kind, m.playoff_round) else { return Ok(()) };
@@ -277,6 +291,7 @@ pub(crate) async fn guard_staff_selection(
     new: Option<(i32, i32)>,
     unregistered: bool,
 ) -> Result<bool> {
+    lock_playoff_division(conn, match_id).await?;
     let m = lock_match(conn, match_id).await?;
     let Some((a, b)) = new else { return Ok(false) };
     let kept =
@@ -314,6 +329,7 @@ pub async fn staff_set_result(
     _now: Timestamp,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
+    lock_playoff_division(&mut tx, match_id).await?;
     let m = lock_match(&mut tx, match_id).await?;
     if m.status == MatchStatus::Unscheduled {
         return Err(Error::InvalidTransition("match non planifié".into()));
