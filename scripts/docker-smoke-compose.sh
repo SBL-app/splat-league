@@ -49,19 +49,16 @@ echo "==> Profils"
 services() { compose config --services | sort | tr '\n' ' '; }
 [ "$(services)" = "backup postgres web " ] || { echo "Sans profil : $(services)" >&2; exit 1; }
 live=$(COMPOSE_PROFILES=live compose config --services | sort | tr '\n' ' ')
-[ "$live" = "backup bot caddy docker-socket-proxy postgres uptime-kuma web " ] || { echo "Profil live : $live" >&2; exit 1; }
+[ "$live" = "backup bot caddy postgres uptime-kuma web " ] || { echo "Profil live : $live" >&2; exit 1; }
 
 echo "==> Structure"
 compose --profile live --profile tools config --format json | jq -e '
   (.services.postgres.networks | keys) == ["data"]
   and .networks.data.internal == true
-  and .networks.docker_proxy.internal == true
-  and (.services["docker-socket-proxy"].networks | keys) == ["docker_proxy"]
-  and ([.services[] | .volumes[]? | select(.source == "/var/run/docker.sock")] | length) == 1
-  and ([.services["docker-socket-proxy"].volumes[] | select(.source == "/var/run/docker.sock")] | length) == 1
+  and ([.services[] | .volumes[]? | select(.source == "/var/run/docker.sock")] | length) == 0
   and ([.services[] | select(.build or .container_name)] | length) == 0
   and ([.services[] | select(.ports) | .ports[] | "\(.host_ip // "")"] | sort) == ["", "", "", "127.0.0.1"]
-' >/dev/null || { echo "Structure inattendue (réseaux, socket Docker, build, container_name ou ports)" >&2; exit 1; }
+' >/dev/null || { echo "Structure inattendue (réseau de postgres, socket Docker, build, container_name ou ports)" >&2; exit 1; }
 
 echo "==> Build des images migrate et web"
 docker build --target migrate -t "$prefix-migrate:$commit" .

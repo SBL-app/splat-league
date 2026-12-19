@@ -24,7 +24,6 @@ de résolution activée. Une panne est ainsi signalée en 3 min environ.
 | PostgreSQL | PostgreSQL | `postgres:5432` sur le réseau `data` (chaîne de connexion saisie dans Uptime Kuma) | 120 s | 2 |
 | Bot | Push | heartbeat du bot (`UPTIME_KUMA_PUSH_URL`) ; période de grâce 120 s | 60 s | 1 |
 | Sauvegarde | Push | `BACKUP_UPTIME_KUMA_PUSH_URL` (`docs/production/sauvegarde.md`) | 93 600 s (26 h) | 1 |
-| Conteneurs | Docker Container | `league-web-1`, `league-bot-1`, `league-postgres-1`, `league-caddy-1`, `league-backup-1` (hôte Docker : `tcp://docker-socket-proxy:2375`) | 60 s | 3 |
 
 Pourquoi chacune :
 
@@ -36,7 +35,6 @@ Pourquoi chacune :
 - **Bot** : le bot n'expose aucun port. Il pousse un heartbeat **seulement si la passerelle Discord est
   prête** : un processus vivant mais déconnecté (conteneur vert) est détecté.
 - **Sauvegarde** : un dump par nuit ; 26 h laissent une marge au-delà de l'horaire `BACKUP_CRON`.
-- **Conteneurs** : `restart: unless-stopped` masque un redémarrage en boucle entre deux sondes HTTP.
 
 ### `GET /healthz`
 
@@ -66,27 +64,30 @@ rend le conteneur `unhealthy`, ce qui est voulu.
 `BACKUP_UPTIME_KUMA_PUSH_URL` peut suivre le même chemin (`http://uptime-kuma:3001/api/push/<jeton>`) :
 `backup` est aussi sur `data`.
 
-## Accès à Docker : proxy filtrant
+## Pas de sonde « Docker Container »
 
-Les sondes « Docker Container » lisent l'API Docker. Dans Uptime Kuma, l'hôte Docker se déclare
-(*Paramètres → Hôtes Docker*) en type **TCP / HTTP**, URL **`tcp://docker-socket-proxy:2375`**.
+L'ancienne plateforme surveillait aussi les conteneurs par l'API Docker. Ce n'est **pas repris**
+(décision du propriétaire) : aucun service ne monte `/var/run/docker.sock`, et
+`scripts/docker-smoke-compose.sh` échoue si l'un d'eux le fait.
 
-Pourquoi pas le montage direct de `/var/run/docker.sock` dans `uptime-kuma` : le `:ro` empêche seulement de
-remplacer le fichier, pas d'écrire sur l'API. Qui parle au socket peut créer et démarrer un conteneur
-privilégié, donc devenir root sur l'hôte. Or `uptime-kuma` est exposé sur Internet par Caddy : une faille de
-l'application ou un compte administrateur compromis donnerait l'hôte entier.
+Raison : `GET /containers/<id>/json`, la seule route dont la sonde a besoin, renvoie `Config.Env`, donc les
+secrets de tous les conteneurs (mot de passe de la base, jeton Discord, secret de session…). Les donner à
+`uptime-kuma`, exposé sur Internet par Caddy, revient à les exposer à la moindre faille de l'application ou
+de son compte administrateur. Un montage en lecture seule (`:ro`) n'y change rien, ni un proxy filtrant
+qui n'autorise que les conteneurs : il laisse passer cette route.
 
-À la place, `docker-compose.prod.yml` ajoute le service `docker-socket-proxy` (`tecnativa/docker-socket-proxy`,
-version épinglée, profil `live`) :
+Couverture sans elle :
 
-- seul service qui monte le socket (`:ro`) ;
-- n'autorise que la lecture des conteneurs (`CONTAINERS=1`, `POST=0`, tout le reste coupé, y compris
-  `EVENTS`, `PING` et `VERSION`, actifs par défaut dans l'image) : Uptime Kuma n'utilise que
-  `GET /containers/json` (test de l'hôte) et `GET /containers/<nom>/json` (sonde) ;
-- sur le réseau `docker_proxy` (`internal: true`), partagé uniquement avec `uptime-kuma`, sans port publié.
+| Service | Couvert par |
+|---|---|
+| `web` | « Santé applicative » (`/healthz`) et « Site » |
+| `bot` | heartbeat (« Bot ») |
+| `postgres` | « PostgreSQL » et `database` de `/healthz` |
+| `caddy` | « Site » (HTTPS et certificat) |
+| `backup` | push de sauvegarde |
 
-Le contrôle `scripts/docker-smoke-compose.sh` échoue si un autre service monte le socket ou si le proxy
-sort de son réseau.
+Seule perte : la détection d'un redémarrage en boucle entre deux sondes (`restart: unless-stopped`).
+Elle se voit à la main avec `docker compose ps` (colonne `STATUS`) ou dans les journaux.
 
 ## Page de statut publique
 
@@ -112,7 +113,7 @@ retour en arrière. Ensuite :
 | PostgreSQL | repointée sur `postgres:5432` (réseau `data`) |
 | Bot (push) | conservée : même sonde, son URL reportée dans `UPTIME_KUMA_PUSH_URL` du nouveau bot |
 | Certificat TLS | couvert par « Site » (Caddy) |
-| Conteneurs Docker | liste remplacée par les conteneurs du projet `league` |
+| Conteneurs Docker | **en pause** ; non remplacée (voir « Pas de sonde « Docker Container » ») |
 
 Mise en pause, pas suppression : l'historique reste consultable.
 
@@ -122,7 +123,7 @@ Une supervision non testée est une hypothèse. À rejouer après toute modifica
 
 ```sh
 docker compose -f docker-compose.prod.yml stop web
-# ~3 min : alertes « Santé applicative », « Site » et « Conteneurs » dans le salon technique
+# ~3 min : alertes « Santé applicative » et « Site » dans le salon technique
 docker compose -f docker-compose.prod.yml start web
 # notification de résolution sous ~1 min
 ```
