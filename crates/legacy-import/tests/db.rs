@@ -14,7 +14,7 @@ async fn lecture_de_l_instantane(pool: PgPool) {
     let s = read_snapshot(&mut conn).await.unwrap();
     assert_eq!((s.seasons.len(), s.divisions.len(), s.teams.len(), s.games.len()), (3, 5, 10, 15));
     assert_eq!((s.users.len(), s.members.len(), s.registrations.len(), s.statuses.len()), (12, 14, 3, 4));
-    assert_eq!(s.team_stat_ties, [0, 1, 0]);
+    assert_eq!(s.team_stats.iter().map(|t| t.ties).collect::<Vec<_>>(), [0, 1, 0]);
     assert_eq!(s.seasons[2].start_date, None);
     assert_eq!(s.seasons[1].start_date, Some("2024-06-04".parse().unwrap()));
     let g4 = &s.games[3];

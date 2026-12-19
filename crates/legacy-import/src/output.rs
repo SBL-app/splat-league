@@ -36,10 +36,6 @@ pub fn summarize(s: &LegacySnapshot, a: &Analysis, problems: Option<&[Problem]>)
         *by_code.entry(r.clone()).or_default() += 1;
     }
     let has_discord = |id: i64| s.users.iter().any(|u| u.id == id && u.discord_id.is_some());
-    let winner_mismatch = |g: &crate::legacy::Game| {
-        let derived = g.score1.zip(g.score2).and_then(|(a, b)| (a != b).then_some(if a > b { 1 } else { 2 }));
-        g.winner.is_some_and(|w| derived != Some(w))
-    };
     Summary {
         lignes_lues: s.rows_read.clone(),
         tables_absentes: s.absent_tables.clone(),
@@ -48,8 +44,8 @@ pub fn summarize(s: &LegacySnapshot, a: &Analysis, problems: Option<&[Problem]>)
         equipes_absorbees: a.absorbed_teams,
         utilisateurs_sans_discord_id: s.users.iter().filter(|u| u.discord_id.is_none()).count(),
         team_member_ecartes: s.members.iter().filter(|m| !has_discord(m.user_id)).count(),
-        winner_incoherents: s.games.iter().filter(|g| winner_mismatch(g)).count(),
-        team_stat_ties_positifs: s.team_stat_ties.iter().filter(|t| **t > 0).count(),
+        winner_incoherents: s.games.iter().filter(|g| g.winner_mismatch()).count(),
+        team_stat_ties_positifs: s.team_stats.iter().filter(|t| t.ties > 0).count(),
         problemes_decisions: problems.map(|p| {
             let mut m = BTreeMap::new();
             for x in p {
