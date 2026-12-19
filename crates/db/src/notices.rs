@@ -172,6 +172,25 @@ pub async fn team_target(db: &Db, season_team_id: Uuid) -> Result<TeamTarget> {
     Ok(TeamTarget { thread_id, captains })
 }
 
+/// Équipe de saison à nommer dans une notification.
+#[derive(Debug, Clone)]
+pub struct TeamNotice {
+    pub organization_id: Uuid,
+    pub division_id: Option<Uuid>,
+    pub name: String,
+}
+
+pub async fn team_notice(db: &Db, season_team_id: Uuid) -> Result<Option<TeamNotice>> {
+    Ok(sqlx::query_as!(
+        TeamNotice,
+        "select st.organization_id, st.division_id, t.name from season_teams st join teams t on t.id = st.team_id
+         where st.id = $1",
+        season_team_id
+    )
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Semaine dont le classement du lundi reste à poster.
 #[derive(Debug, Clone)]
 pub struct StandingsDue {

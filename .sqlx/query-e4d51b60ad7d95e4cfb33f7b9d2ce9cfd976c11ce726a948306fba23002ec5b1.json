@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id, st.organization_id from season_teams st join organizations o on o.id = st.organization_id\n         where st.id = any($1) and o.import_required order by st.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "organization_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e4d51b60ad7d95e4cfb33f7b9d2ce9cfd976c11ce726a948306fba23002ec5b1"
+}
