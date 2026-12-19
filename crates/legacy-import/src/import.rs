@@ -87,7 +87,7 @@ fn monday_on_or_before(date: Date) -> Date {
 }
 
 /// Horodatage sans fuseau de l'ancienne base, lu comme une heure locale de l'organisation.
-fn local(dt: Option<DateTime>) -> anyhow::Result<Option<Ts>> {
+pub(crate) fn local(dt: Option<DateTime>) -> anyhow::Result<Option<Ts>> {
     dt.map(|d| Ok(ts(d.in_tz(TIMEZONE)?.timestamp()))).transpose()
 }
 
@@ -158,24 +158,35 @@ pub async fn import(target: &PgPool, s: &LegacySnapshot, d: &Decisions, p: &Para
         return Err(Failure::Precondition { code: "DECISIONS_INCOMPLETE", problems });
     }
 
-    let mapping = write(&mut tx, s, d, p, c.existing, &analysis.normalized).await?;
-    // #52 : rosters, reports, litiges et propositions de créneau s'écrivent ici, dans `tx`, avant les contrôles.
-    let counts = counts(&mut tx, s, d, &analysis.normalized, &mapping).await?;
+    let w = write(&mut tx, s, d, p, c.existing, &analysis.normalized).await?;
+    // #52 : rosters, reports, litiges et propositions de créneau, dans `tx`, avant les contrôles.
+    crate::history::write(&mut tx, s, d, &analysis.normalized, &w).await?;
+    let counts = counts(&mut tx, s, d, &analysis.normalized, &w).await?;
     if !counts.ok {
         return Err(Failure::Counts(counts));
     }
     tx.commit().await?;
-    Ok(Imported { counts, mapping })
+    Ok(Imported { counts, mapping: w.mapping })
 }
 
 /// Équipes canoniques exclues par décision (`team:<id>` → `exclude`).
-fn excluded_teams(d: &Decisions, n: &Normalized) -> BTreeSet<i64> {
+pub(crate) fn excluded_teams(d: &Decisions, n: &Normalized) -> BTreeSet<i64> {
     d.decisions
         .iter()
         .filter(|(_, x)| x.action.as_deref() == Some("exclude"))
         .filter_map(|(k, _)| k.strip_prefix("team:")?.parse::<i64>().ok())
         .filter_map(|id| n.team_of.get(&id).copied())
         .collect()
+}
+
+/// Ce que #52 relit de l'écriture de #51.
+pub(crate) struct Written {
+    pub mapping: Mapping,
+    pub org: Uuid,
+    /// (saison, équipe canonique) -> inscription.
+    pub season_teams: HashMap<(i64, i64), Uuid>,
+    /// Ancien `game.id` -> (match, statut, saison) ; absent : match exclu.
+    pub matches: HashMap<i64, (Uuid, &'static str, i64)>,
 }
 
 async fn write(
@@ -185,7 +196,7 @@ async fn write(
     p: &Params,
     existing_org: Option<Uuid>,
     n: &Normalized,
-) -> anyhow::Result<Mapping> {
+) -> anyhow::Result<Written> {
     let mut mapping = vec![];
 
     let org = match existing_org {
@@ -362,6 +373,7 @@ async fn write(
     }
 
     let games: HashMap<i64, &Game> = s.games.iter().map(|g| (g.id, g)).collect();
+    let mut matches = HashMap::new();
     for g in &n.games {
         let old = games[&g.id];
         let (dv, week, se) =
@@ -391,6 +403,7 @@ async fn write(
         .execute(&mut *tx)
         .await?;
         mapping.push(("match", g.id, id));
+        matches.insert(g.id, (id, status, se));
     }
 
     for &(entity, legacy_id, new_id) in mapping.iter().filter(|m| m.0 != "match") {
@@ -404,17 +417,12 @@ async fn write(
         .execute(&mut *tx)
         .await?;
     }
-    Ok(mapping)
+    Ok(Written { mapping, org, season_teams, matches })
 }
 
 /// Contrôles de comptage (#51) : chaque ancienne ligne est importée ou comptée à part, une seule fois.
-async fn counts(
-    tx: &mut PgConnection,
-    s: &LegacySnapshot,
-    d: &Decisions,
-    n: &Normalized,
-    mapping: &Mapping,
-) -> anyhow::Result<Counts> {
+async fn counts(tx: &mut PgConnection, s: &LegacySnapshot, d: &Decisions, n: &Normalized, w: &Written) -> anyhow::Result<Counts> {
+    let mapping = &w.mapping;
     let db = sqlx::query!(
         r#"select (select count(*) from organizations) as "organizations!", (select count(*) from leagues) as "leagues!",
                   (select count(*) from users) as "users!", (select count(*) from seasons) as "seasons!",
@@ -453,7 +461,7 @@ async fn counts(
     let mapped = |e: &str| len(mapping.iter().filter(|m| m.0 == e).count());
 
     let check = |controle, attendu, obtenu| Check { controle, attendu, obtenu };
-    let controles = vec![
+    let mut controles = vec![
         check("users = importés + sans discord_id", len(s.users.len()), db.users + without_discord),
         check("season = seasons", len(s.seasons.len()), db.seasons),
         check(
@@ -478,7 +486,7 @@ async fn counts(
         check("legacy_ids team = correspondance", mapped("team"), db.li_team),
         check("legacy_ids user = correspondance", mapped("user"), db.li_user),
     ];
-    let lignes = BTreeMap::from([
+    let mut lignes = BTreeMap::from([
         ("organizations", db.organizations),
         ("leagues", db.leagues),
         ("users", db.users),
@@ -494,6 +502,7 @@ async fn counts(
         ("matchs_exclus", excluded_games),
         ("utilisateurs_sans_discord_id", without_discord),
     ]);
+    crate::history::counts(tx, s, d, n, w, &mut controles, &mut lignes).await?;
     let ok = controles.iter().all(|c| c.attendu == c.obtenu);
     Ok(Counts { lignes, controles, ok })
 }

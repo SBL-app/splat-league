@@ -12,11 +12,44 @@ use splat_legacy_import::legacy::read::read_snapshot;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-/// Ajouts au jeu de `legacy-schema.sql` : replis du pseudo, date de match, date d'inscription.
+/// Ajouts au jeu de `legacy-schema.sql` : replis du pseudo, date de match, date d'inscription ; pour #52, un capitaine
+/// hors `team_member`, des membres d'une équipe exclue et d'une équipe sans match, reports, contestations, propositions.
 const EXTRA: &str = "
     INSERT INTO users (id, discord_id, discord_username, username) VALUES (4, '444', NULL, 'compte_quatre'), (5, '555', NULL, NULL);
     UPDATE game SET date = '2024-01-03 20:30' WHERE id = 1;
     UPDATE registration SET created_at = '2023-12-20 12:00' WHERE team_id = 1;
+    UPDATE team SET captain_user_id = 2 WHERE id = 4;
+    INSERT INTO team (id, name) VALUES (11, 'Kappa');
+    INSERT INTO team_member (team_id, user_id, role, joined_at) VALUES (7, 10, 'member', '2024-01-01 10:00'), (11, 11, 'captain', '2024-01-01 10:00');
+    CREATE TABLE match_report (
+        id serial PRIMARY KEY, game_id int NOT NULL, team_id int NOT NULL, requested_by_id int NOT NULL, reason text,
+        is_admin_forced boolean NOT NULL DEFAULT false, created_at timestamp NOT NULL
+    );
+    INSERT INTO match_report (game_id, team_id, requested_by_id, reason, created_at) VALUES
+        (1, 2, 1, 'motif', '2024-01-02 18:00'), (11, 10, 1, NULL, '2024-01-02 18:00');
+    CREATE TABLE match_result (
+        id serial PRIMARY KEY, game_id int NOT NULL, submitted_by_id int NOT NULL, team_id int NOT NULL, score1 int NOT NULL,
+        score2 int NOT NULL, status varchar(20) NOT NULL DEFAULT 'pending', contest_reason text, validated_at timestamp,
+        created_at timestamp NOT NULL, reminder_sent_at timestamp
+    );
+    INSERT INTO match_result (game_id, submitted_by_id, team_id, score1, score2, status, contest_reason, created_at) VALUES
+        (1, 1, 1, 4, 2, 'contested', 'Score inversé', '2024-01-04 09:00'),
+        (13, 3, 3, 0, 0, 'contested', '  ', '2024-01-04 09:00'),
+        (2, 1, 1, 3, 4, 'validated', NULL, '2024-01-04 09:00'),
+        (11, 1, 10, 4, 0, 'contested', NULL, '2024-01-04 09:00');
+    CREATE TABLE game_result (
+        id serial PRIMARY KEY, game_id int NOT NULL, submitted_by_team_id int NOT NULL, submitted_by_id int NOT NULL,
+        score1 int NOT NULL, score2 int NOT NULL, status varchar(30) NOT NULL, responded_by_id int, responded_at timestamp,
+        created_at timestamp NOT NULL
+    );
+    INSERT INTO game_result (game_id, submitted_by_team_id, submitted_by_id, score1, score2, status, created_at) VALUES
+        (4, 5, 2, 4, 0, 'disputed', '2024-01-05 09:00'), (5, 3, 2, 3, 2, 'confirmed', '2024-01-05 09:00');
+    INSERT INTO match_proposal (game_id, proposer_id, receiver_id, proposed_date, status, created_at) VALUES
+        (2, 1, 2, '2024-01-10 21:00', 'accepted', '2024-01-08 12:00'),
+        (2, 2, 1, '2024-01-11 21:00', 'rejected', '2024-01-08 12:00'),
+        (2, 2, 1, '2024-01-12 21:00', 'counter', '2024-01-08 12:00'),
+        (2, 3, 1, '2024-01-13 21:00', 'pending', '2024-01-08 12:00'),
+        (11, 1, 2, '2024-01-14 21:00', 'pending', '2024-01-08 12:00');
 ";
 
 /// Connexion détachée du pool (elle garde son `search_path`), sur le schéma `legacy`.
@@ -61,6 +94,7 @@ fn actions() -> Vec<(&'static str, Value)> {
         ("team-case:8", json!({ "action": "keep_separate", "rename": { "9": "Zeta Zone II" } })),
         ("team-near:4-5", json!({ "action": "keep_separate" })),
         ("team:7", json!({ "action": "exclude" })),
+        ("team:11", json!({ "action": "import" })),
     ]
 }
 
@@ -95,8 +129,22 @@ async fn count(pool: &PgPool, table: &str) -> i64 {
     sqlx::query(sqlx::AssertSqlSafe(format!("select count(*) from {table}"))).fetch_one(pool).await.unwrap().get(0)
 }
 
-const TABLES: [&str; 10] =
-    ["organizations", "leagues", "users", "seasons", "divisions", "teams", "season_teams", "weeks", "matches", "legacy_ids"];
+const TABLES: [&str; 14] = [
+    "organizations",
+    "leagues",
+    "users",
+    "seasons",
+    "divisions",
+    "teams",
+    "season_teams",
+    "weeks",
+    "matches",
+    "legacy_ids",
+    "roster_entries",
+    "postponements",
+    "disputes",
+    "slot_proposals",
+];
 
 async fn all_empty(pool: &PgPool) {
     for t in TABLES {
@@ -137,6 +185,16 @@ async fn export(pool: &PgPool) -> Vec<String> {
                                    (select s.name || '/' || d.name from divisions d join seasons s on s.id = d.season_id
                                     where d.id = l.new_id)))
          from legacy_ids l",
+        "select concat_ws('|', s.name, t.name, u.discord_id, r.is_captain, r.joined_at, r.left_at)
+         from roster_entries r join seasons s on s.id = r.season_id join season_teams st on st.id = r.season_team_id
+         join teams t on t.id = st.team_id join users u on u.id = r.user_id",
+        "select concat_ws('|', m.scheduled_at, t.name, p.automatic, p.status, p.created_at)
+         from postponements p join matches m on m.id = p.match_id join season_teams st on st.id = p.season_team_id
+         join teams t on t.id = st.team_id",
+        "select concat_ws('|', m.scheduled_at, u.discord_id, d.reason, d.status, d.resolution, d.created_at)
+         from disputes d join matches m on m.id = d.match_id left join users u on u.id = d.opened_by",
+        "select concat_ws('|', u.discord_id, p.starts_at, p.status, p.created_at)
+         from slot_proposals p join users u on u.id = p.proposed_by",
     ];
     let mut out = vec![];
     for q in queries {
@@ -161,7 +219,7 @@ async fn import_nominal(pool: PgPool) {
         ("users", 13),  // 14 anciens, dont 1 sans discord_id
         ("seasons", 3), // y compris la saison vide
         ("divisions", 5),
-        ("teams", 8),    // 10 anciennes : 1 absorbée, 1 exclue
+        ("teams", 9),    // 11 anciennes : 1 absorbée, 1 exclue
         ("matches", 14), // 15 anciens, 1 exclu
         ("equipes_absorbees", 1),
         ("equipes_exclues", 1),
@@ -208,7 +266,7 @@ async fn import_nominal(pool: PgPool) {
     let teams = rows("select name from teams order by name").await;
     assert_eq!(
         teams,
-        ["Beta Crew", "Delta", "Gamma Ink", "Gamma Ink Team", "Omega", "Zeta Zone", "Zeta Zone II", "alpha squids"]
+        ["Beta Crew", "Delta", "Gamma Ink", "Gamma Ink Team", "Kappa", "Omega", "Zeta Zone", "Zeta Zone II", "alpha squids"]
     );
     // Inscriptions : division des matchs ou décidée, NULL sans match ; date d'inscription d'origine (heure de Paris).
     let st = rows(
@@ -366,10 +424,12 @@ async fn decision_manquante(pool: PgPool) {
 async fn controle_de_comptage_en_echec_rien_n_est_ecrit(pool: PgPool) {
     let s = legacy(&pool).await;
     let d = decisions(&s, &actions());
-    // Un déclencheur fait disparaître en silence les matchs non joués : le contrôle `game` doit le voir.
+    // Un déclencheur fait disparaître en silence un match non joué (le 6, en division de rang 2, sans contestation
+    // rattachée) : le contrôle `game` doit le voir.
     sqlx::raw_sql(
         "CREATE FUNCTION perdre() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN IF NEW.status = 'unscheduled' THEN RETURN NULL; END IF; RETURN NEW; END $$;
+         BEGIN IF NEW.status = 'unscheduled' AND (SELECT rank FROM divisions WHERE id = NEW.division_id) = 2 THEN
+             RETURN NULL; END IF; RETURN NEW; END $$;
          CREATE TRIGGER perdre BEFORE INSERT ON matches FOR EACH ROW EXECUTE FUNCTION perdre();",
     )
     .execute(&pool)
@@ -380,6 +440,149 @@ async fn controle_de_comptage_en_echec_rien_n_est_ecrit(pool: PgPool) {
             assert!(!c.ok);
             let failed: Vec<_> = c.controles.iter().filter(|x| x.attendu != x.obtenu).map(|x| x.controle).collect();
             assert!(failed.contains(&"game = matches + exclus") && failed.contains(&"matches unscheduled"), "{failed:?}");
+        }
+        _ => panic!("échec de comptage attendu"),
+    }
+    all_empty(&pool).await;
+}
+
+/// #52 : rosters copiés dans chaque saison jouée, fusion par la casse, `keep_in`, membres écartés et comptés.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn rosters_copies_par_saison(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+    let imported = run(&pool, &s, &d).await.unwrap();
+    assert!(imported.counts.ok, "{:?}", imported.counts);
+
+    let roster = text_rows(
+        &pool,
+        "select concat_ws('|', t.name, s.name, u.discord_id, r.is_captain, r.joined_at, r.left_at is null)
+         from roster_entries r join seasons s on s.id = r.season_id join season_teams st on st.id = r.season_team_id
+         join teams t on t.id = st.team_id join users u on u.id = r.user_id
+         where t.name in ('alpha squids', 'Delta')",
+    )
+    .await;
+    // Équipe 1 ← 2 (casse) : l'utilisateur 1, membre des deux, une seule fois par saison, capitaine, arrivée la plus
+    // ancienne (heure de Paris) ; l'utilisateur 3 (sans discord_id) absent. Delta : l'utilisateur 1 retiré par
+    // `keep_in`, il ne reste que son capitaine.
+    assert_eq!(
+        roster,
+        [
+            "Delta|Saison A|222|t|2024-02-01 09:00:00+00|t",
+            "Delta|Saison B|222|t|2024-02-01 09:00:00+00|t",
+            "alpha squids|Saison A|111|t|2024-03-01 09:00:00+00|t",
+            "alpha squids|Saison B|111|t|2024-03-01 09:00:00+00|t",
+        ]
+    );
+    // Roster de 9 copié tel quel dans les deux saisons ; le capitaine hors `team_member` (équipe 4) n'est pas inscrit,
+    // l'équipe sans match (Kappa) n'a pas de roster.
+    let per_team = text_rows(
+        &pool,
+        "select t.name || ':' || count(*) from roster_entries r join season_teams st on st.id = r.season_team_id
+         join teams t on t.id = st.team_id group by t.name",
+    )
+    .await;
+    assert_eq!(per_team, ["Beta Crew:18", "Delta:2", "alpha squids:2"]);
+
+    let l = &imported.counts.lignes;
+    let expected = [
+        ("roster_entries", 22),
+        ("roster_retirees_par_keep_in", 2),
+        ("capitaines_hors_team_member", 1),
+        ("team_member_sans_discord_id", 1),
+        ("team_member_equipe_exclue", 1),
+        ("team_member_sans_saison_jouee", 1),
+        ("team_member_retires_par_keep_in", 1),
+    ];
+    for (k, v) in expected {
+        assert_eq!(l[k], v, "{k}");
+    }
+}
+
+/// #52 : reports, contestations et propositions de créneau des matchs importés ; le reste est compté.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn reports_litiges_et_creneaux(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+    let imported = run(&pool, &s, &d).await.unwrap();
+    assert!(imported.counts.ok, "{:?}", imported.counts);
+    let game = |id: i64| imported.mapping.iter().find(|m| m.0 == "match" && m.1 == id).unwrap().2.to_string();
+    let rows = |sql: &'static str| text_rows(&pool, sql);
+
+    // Report de l'équipe absorbée 2 : rattaché à l'inscription de l'équipe canonique ; celui du match exclu, compté.
+    let p = rows(
+        "select concat_ws('|', p.match_id, t.name, p.automatic, p.status, p.created_at)
+         from postponements p join season_teams st on st.id = p.season_team_id join teams t on t.id = st.team_id",
+    )
+    .await;
+    assert_eq!(p, [format!("{}|alpha squids|f|approved|2024-01-02 17:00:00+00", game(1))]);
+
+    let disputes = rows(
+        "select concat_ws('|', d.match_id, coalesce(u.discord_id, '-'), d.reason, d.status, coalesce(d.resolution, '-'),
+                          d.resolved_by is null)
+         from disputes d left join users u on u.id = d.opened_by",
+    )
+    .await;
+    let mut expected = vec![
+        format!("{}|111|Score inversé|resolved|Reprise de l'ancienne plateforme|t", game(1)),
+        format!("{}|-|Contestation reprise de l'ancienne plateforme|open|-|t", game(13)),
+        format!("{}|222|Contestation reprise de l'ancienne plateforme|resolved|Reprise de l'ancienne plateforme|t", game(4)),
+    ];
+    expected.sort();
+    assert_eq!(disputes, expected);
+
+    let slots = rows(
+        "select concat_ws('|', u.discord_id, p.starts_at, p.status) from slot_proposals p join users u on u.id = p.proposed_by",
+    )
+    .await;
+    assert_eq!(
+        slots,
+        [
+            "111|2024-01-03 19:30:00+00|open",
+            "111|2024-01-10 20:00:00+00|accepted",
+            "222|2024-01-11 20:00:00+00|withdrawn",
+            "222|2024-01-12 20:00:00+00|withdrawn",
+        ]
+    );
+
+    let l = &imported.counts.lignes;
+    let expected = [
+        ("postponements", 1),
+        ("disputes", 3),
+        ("slot_proposals", 4),
+        ("reports_exclus_avec_leur_match", 1),
+        ("contestations_exclues_avec_leur_match", 1),
+        ("propositions_exclues_avec_leur_match", 1),
+        ("propositions_proposeur_sans_discord_id", 1),
+        ("non_repris_player", 3),
+        ("non_repris_transfer", 2),
+        ("non_repris_push_subscription", 0),
+        ("non_repris_team_stat", 3),
+        ("non_repris_resultats_non_contestes", 2),
+    ];
+    for (k, v) in expected {
+        assert_eq!(l[k], v, "{k}");
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn controle_de_comptage_des_rosters_en_echec_rien_n_est_ecrit(pool: PgPool) {
+    let s = legacy(&pool).await;
+    let d = decisions(&s, &actions());
+    // Les capitaines disparaissent en silence des rosters : les contrôles de #52 doivent le voir, et rien de #51 ne reste.
+    sqlx::raw_sql(
+        "CREATE FUNCTION perdre() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.is_captain THEN RETURN NULL; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER perdre BEFORE INSERT ON roster_entries FOR EACH ROW EXECUTE FUNCTION perdre();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    match run(&pool, &s, &d).await {
+        Err(Failure::Counts(c)) => {
+            let failed: Vec<_> = c.controles.iter().filter(|x| x.attendu != x.obtenu).map(|x| x.controle).collect();
+            assert_eq!(failed.len(), 2, "{failed:?}");
+            assert!(failed.iter().all(|f| f.starts_with("team_member") || f.starts_with("roster_entries")), "{failed:?}");
         }
         _ => panic!("échec de comptage attendu"),
     }

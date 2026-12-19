@@ -77,6 +77,34 @@ pub struct TeamMember {
     pub joined_at: Option<String>,
 }
 
+/// Un report (`match_report`) : motif et demandeur non repris.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub game_id: i64,
+    pub team_id: i64,
+    pub created_at: Option<DateTime>,
+}
+
+/// Une contestation : `match_result` au statut `contested` ou `game_result` au statut `disputed`.
+#[derive(Debug, Clone)]
+pub struct Contest {
+    pub game_id: i64,
+    pub submitted_by_id: Option<i64>,
+    /// `contest_reason` (`match_result` seulement).
+    pub reason: Option<String>,
+    pub created_at: Option<DateTime>,
+}
+
+/// Une proposition de créneau (`match_proposal`).
+#[derive(Debug, Clone)]
+pub struct Proposal {
+    pub game_id: i64,
+    pub proposer_id: Option<i64>,
+    pub proposed_date: Option<DateTime>,
+    pub status: String,
+    pub created_at: Option<DateTime>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LegacySnapshot {
     pub seasons: Vec<Season>,
@@ -89,6 +117,10 @@ pub struct LegacySnapshot {
     pub team_stat_ties: Vec<i64>,
     pub registrations: Vec<Registration>,
     pub members: Vec<TeamMember>,
+    pub reports: Vec<Report>,
+    /// Seulement les lignes contestées ; `rows_read` compte toutes les lignes des deux tables.
+    pub contests: Vec<Contest>,
+    pub proposals: Vec<Proposal>,
     /// Lignes lues par table (0 pour une table facultative absente).
     pub rows_read: BTreeMap<String, i64>,
     pub absent_tables: Vec<String>,

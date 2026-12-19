@@ -14,7 +14,10 @@ CREATE TABLE users (id serial PRIMARY KEY, discord_id varchar(255) UNIQUE, disco
 CREATE TABLE team_stat (id serial PRIMARY KEY, team_id int, division_id int, wins int, losses int, ties int);
 CREATE TABLE registration (id serial PRIMARY KEY, season_id int NOT NULL, team_id int NOT NULL, status varchar(20), created_at timestamp);
 CREATE TABLE team_member (id serial PRIMARY KEY, team_id int NOT NULL, user_id int NOT NULL, role varchar(20) NOT NULL, joined_at timestamp NOT NULL);
-CREATE TABLE match_proposal (id serial PRIMARY KEY, game_id int);
+CREATE TABLE match_proposal (
+    id serial PRIMARY KEY, game_id int NOT NULL, proposer_id int NOT NULL, receiver_id int NOT NULL, proposed_date timestamp NOT NULL,
+    status varchar(20) NOT NULL, counter_to_id int, created_at timestamp NOT NULL
+);
 CREATE TABLE transfer (id serial PRIMARY KEY, player_id int);
 CREATE TABLE player (id serial PRIMARY KEY, name varchar(255));
 
@@ -51,6 +54,7 @@ INSERT INTO team_member (team_id, user_id, role, joined_at) VALUES
     (1, 1, 'captain', '2024-05-01 10:00'), (2, 1, 'member', '2024-03-01 10:00'), (1, 3, 'member', '2024-01-01 10:00'),
     (6, 1, 'member', '2024-02-01 10:00'), (6, 2, 'captain', '2024-02-01 10:00');
 INSERT INTO team_member SELECT 100 + n, 3, n, 'member', '2024-01-01 10:00' FROM generate_series(10, 18) AS n;
-INSERT INTO match_proposal (game_id) VALUES (1);
+INSERT INTO match_proposal (game_id, proposer_id, receiver_id, proposed_date, status, created_at) VALUES
+    (1, 1, 2, '2024-01-03 20:30', 'pending', '2024-01-02 12:00');
 INSERT INTO transfer (player_id) VALUES (1), (2);
 INSERT INTO player (name) VALUES ('a'), ('b'), ('c');

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select (select count(*) from roster_entries) as \"roster_entries!\",\n                  (select count(*) from postponements) as \"postponements!\",\n                  (select count(*) from disputes) as \"disputes!\",\n                  (select count(*) from slot_proposals) as \"slot_proposals!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "roster_entries!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "postponements!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "disputes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "slot_proposals!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c3960739cb9943f1f58f50afb581c1decd088a1fb2d958f863683d2129d7e4f7"
+}
