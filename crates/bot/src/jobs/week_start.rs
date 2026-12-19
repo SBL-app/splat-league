@@ -13,7 +13,7 @@ use splat_db::week_start::{
     WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread_members, set_first_message,
     set_match_thread, week_matches, weeks_to_announce,
 };
-use splat_db::{Db, SlotStatus, Ts, WeekKind};
+use splat_db::{Db, MapMode, SlotStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use super::JobCtx;
@@ -110,7 +110,7 @@ async fn announce_week<G: ThreadGateway>(
                 set_match_thread(db, m.match_id, &t).await?;
                 add_members(db, gw, m.match_id, &t).await?;
                 let first = Message {
-                    buttons: first_message_buttons(m.match_id, m.status),
+                    buttons: first_message_buttons(m.match_id, m.status, w.map_mode == MapMode::Imposed),
                     ..Message::new(first_message(w, &dates, config.as_ref(), link(site_url, m.match_id)))
                 };
                 let id = gw.post_message(&t, &first).await?;

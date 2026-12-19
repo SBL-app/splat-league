@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::{Db, MatchStatus, Result, Ts, WeekKind};
+use crate::{Db, MapMode, MatchStatus, Result, Ts, WeekKind};
 
 /// Semaine en cours d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
 /// avec un match sans fil (tour de playoffs créé après l'annonce). Une semaine finie n'est jamais rattrapée : un
@@ -19,6 +19,7 @@ pub struct WeekToAnnounce {
     pub announced: bool,
     /// Fuseau IANA de l'organisation, pour les dates des messages.
     pub timezone: String,
+    pub map_mode: MapMode,
 }
 
 /// De la plus ancienne à la plus récente.
@@ -27,7 +28,7 @@ pub async fn weeks_to_announce(db: &Db, now: jiff::Timestamp) -> Result<Vec<Week
         WeekToAnnounce,
         r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", w.starts_at as "starts_at: Ts",
                   w.ends_at as "ends_at: Ts", d.weekly_channel_id,
-                  (w.announced_at is not null) as "announced!", o.timezone
+                  (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _"
            from weeks w
            join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
@@ -151,6 +152,11 @@ pub struct MatchThread {
     pub week_ends_at: Ts,
     /// Fuseau IANA de l'organisation.
     pub timezone: String,
+    pub week_id: Uuid,
+    pub map_mode: MapMode,
+    /// Échéance de validation du dernier score annoncé dans le fil (#88), et son message.
+    pub score_announced_for: Option<Ts>,
+    pub score_message_id: Option<String>,
 }
 
 pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>> {
@@ -160,7 +166,9 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
                   m.discord_first_message_id as first_message_id, m.scheduled_at as "scheduled_at: Ts",
                   m.discord_schedule_message_id as schedule_message_id,
                   m.schedule_announced_for as "schedule_announced_for: Ts",
-                  w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts", o.timezone
+                  w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts", o.timezone,
+                  m.week_id, w.map_mode as "map_mode: _", m.score_announced_for as "score_announced_for: Ts",
+                  m.discord_score_message_id as score_message_id
            from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id
            where m.id = $1"#,
         match_id
@@ -173,6 +181,19 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
 pub async fn set_schedule_message(db: &Db, match_id: Uuid, message_id: &str, announced_for: Ts) -> Result<()> {
     sqlx::query!(
         "update matches set discord_schedule_message_id = $2, schedule_announced_for = $3 where id = $1",
+        match_id,
+        message_id,
+        announced_for as _
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Enregistre le message du score annoncé dans le fil et son échéance de validation.
+pub async fn set_score_announced(db: &Db, match_id: Uuid, message_id: &str, announced_for: Ts) -> Result<()> {
+    sqlx::query!(
+        "update matches set discord_score_message_id = $2, score_announced_for = $3 where id = $1",
         match_id,
         message_id,
         announced_for as _

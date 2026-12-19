@@ -12,7 +12,7 @@ use splat_db::Db;
 use uuid::Uuid;
 
 use crate::messages::{Message, SerenityMessenger, ThreadMessenger, action_rows};
-use crate::{FAILURE, slots};
+use crate::{FAILURE, scores, slots};
 
 pub const OBSOLETE: &str = "Ce bouton n'est plus valable.";
 
@@ -26,6 +26,17 @@ pub enum Action {
     SlotModal(Uuid),
     AcceptSlot(Uuid),
     WithdrawSlot(Uuid),
+    /// Bouton « Saisir le score » du premier message (uuid du match) : première manche, en éphémère.
+    ScoreStart(Uuid),
+    /// Manches saisies jusqu'ici (`A`/`B`, une lettre par manche) : manche suivante ou récapitulatif.
+    ScoreGame(Uuid, String),
+    ScoreSubmit(Uuid, String),
+    ScoreCancel(Uuid),
+    /// Boutons du message du score dans le fil (uuid du match).
+    ConfirmScore(Uuid),
+    /// Ouvre la modale du motif ; `ContestModal` la reçoit.
+    ContestScore(Uuid),
+    ContestModal(Uuid),
 }
 
 impl Action {
@@ -36,6 +47,13 @@ impl Action {
             Action::SlotModal(id) => ("slot:modal", *id, None),
             Action::AcceptSlot(id) => ("slot:accept", *id, None),
             Action::WithdrawSlot(id) => ("slot:withdraw", *id, None),
+            Action::ScoreStart(id) => ("score:start", *id, None),
+            Action::ScoreGame(id, games) => ("score:game", *id, Some(games)),
+            Action::ScoreSubmit(id, games) => ("score:submit", *id, Some(games)),
+            Action::ScoreCancel(id) => ("score:cancel", *id, None),
+            Action::ConfirmScore(id) => ("score:confirm", *id, None),
+            Action::ContestScore(id) => ("score:contest", *id, None),
+            Action::ContestModal(id) => ("score:motif", *id, None),
         }
     }
 
@@ -55,13 +73,20 @@ impl Action {
             ("slot", "modal", None) => Action::SlotModal(id),
             ("slot", "accept", None) => Action::AcceptSlot(id),
             ("slot", "withdraw", None) => Action::WithdrawSlot(id),
+            ("score", "start", None) => Action::ScoreStart(id),
+            ("score", "game", Some(g)) if scores::valid_games(g) => Action::ScoreGame(id, g.into()),
+            ("score", "submit", Some(g)) if scores::valid_games(g) => Action::ScoreSubmit(id, g.into()),
+            ("score", "cancel", None) => Action::ScoreCancel(id),
+            ("score", "confirm", None) => Action::ConfirmScore(id),
+            ("score", "contest", None) => Action::ContestScore(id),
+            ("score", "motif", None) => Action::ContestModal(id),
             _ => return None,
         })
     }
 
     /// Une modale doit être la première réponse : pas d'accusé de réception avant le gestionnaire.
     fn opens_modal(&self) -> bool {
-        matches!(self, Action::ProposeSlot(_))
+        matches!(self, Action::ProposeSlot(_) | Action::ContestScore(_))
     }
 }
 
@@ -106,11 +131,18 @@ pub struct ModalField {
 /// Gestionnaire d'une interaction ; les messages du fil passent par `gw`.
 pub async fn handle<G: ThreadMessenger>(db: &Db, gw: &G, input: &Input) -> anyhow::Result<Reply> {
     let user = splat_db::standings::upsert_discord_user(db, &input.discord_id, &input.discord_username).await?;
-    match input.action {
+    match input.action.clone() {
         Action::ProposeSlot(m) => slots::propose_button(db, user, m).await,
         Action::SlotModal(m) => slots::propose_submit(db, gw, user, m, &input.fields, input.now).await,
         Action::AcceptSlot(s) => slots::accept(db, user, s, input.now).await,
         Action::WithdrawSlot(s) => slots::withdraw(db, gw, user, s).await,
+        Action::ScoreStart(m) => scores::start(db, user, m).await,
+        Action::ScoreGame(m, games) => scores::step(db, m, &games).await,
+        Action::ScoreSubmit(m, games) => scores::submit(db, user, m, &games, input.now).await,
+        Action::ScoreCancel(_) => Ok(Reply::Update(Message::new(scores::CANCELLED))),
+        Action::ConfirmScore(m) => scores::confirm(db, user, m, input.now).await,
+        Action::ContestScore(m) => scores::contest_button(db, user, m).await,
+        Action::ContestModal(m) => scores::contest_submit(db, user, m, &input.fields, input.now).await,
     }
 }
 
@@ -248,6 +280,25 @@ mod tests {
         }
         // Suite inattendue pour une action qui n'en porte pas : refusée.
         assert_eq!(Action::parse(&format!("v1:slot:accept:{id}:ABAB")), None);
+        let score = [
+            Action::ScoreStart(id),
+            Action::ScoreGame(id, "A".into()),
+            Action::ScoreSubmit(id, "BAAAABB".into()),
+            Action::ScoreCancel(id),
+            Action::ConfirmScore(id),
+            Action::ContestScore(id),
+            Action::ContestModal(id),
+        ];
+        for a in score {
+            let s = a.custom_id();
+            assert!(s.len() <= 100, "{s}");
+            assert_eq!(Action::parse(&s), Some(a));
+        }
+        // Manches : `A`/`B` seulement, 1 à 7.
+        for bad in ["", "ABC", "AAAABBBB", "a"] {
+            assert_eq!(Action::parse(&format!("v1:score:game:{id}:{bad}")), None, "{bad}");
+        }
+        assert_eq!(Action::parse(&format!("v1:score:game:{id}")), None);
         assert_eq!(Action::AcceptSlot(id).custom_id(), format!("v1:slot:accept:{id}"));
         assert_eq!(Action::parse(&format!("v2:slot:accept:{id}")), None);
         assert_eq!(Action::parse(&format!("v1:slot:inconnu:{id}")), None);

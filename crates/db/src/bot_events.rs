@@ -21,6 +21,7 @@ pub const KINDS: &[&str] = &[
     "slot.proposed",
     "slot.accepted",
     "match.scheduled_by_staff",
+    "match.score_submitted",
 ];
 
 /// D'où vient une action de capitaine : le bot a déjà écrit dans le fil, le gestionnaire de l'événement ne le refait pas.
