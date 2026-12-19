@@ -24,7 +24,7 @@ de résolution activée. Une panne est ainsi signalée en 3 min environ.
 | PostgreSQL | PostgreSQL | `postgres:5432` sur le réseau `data` (chaîne de connexion saisie dans Uptime Kuma) | 120 s | 2 |
 | Bot | Push | heartbeat du bot (`UPTIME_KUMA_PUSH_URL`) ; période de grâce 120 s | 60 s | 1 |
 | Sauvegarde | Push | `BACKUP_UPTIME_KUMA_PUSH_URL` (`docs/production/sauvegarde.md`) | 93 600 s (26 h) | 1 |
-| Conteneurs | Docker Container | `league-web-1`, `league-bot-1`, `league-postgres-1`, `league-caddy-1`, `league-backup-1` (hôte Docker : socket `/var/run/docker.sock`) | 60 s | 3 |
+| Conteneurs | Docker Container | `league-web-1`, `league-bot-1`, `league-postgres-1`, `league-caddy-1`, `league-backup-1` (hôte Docker : `tcp://docker-socket-proxy:2375`) | 60 s | 3 |
 
 Pourquoi chacune :
 
@@ -66,12 +66,27 @@ rend le conteneur `unhealthy`, ce qui est voulu.
 `BACKUP_UPTIME_KUMA_PUSH_URL` peut suivre le même chemin (`http://uptime-kuma:3001/api/push/<jeton>`) :
 `backup` est aussi sur `data`.
 
-## Socket Docker
+## Accès à Docker : proxy filtrant
 
-Les sondes « Docker Container » lisent l'API Docker : `docker-compose.prod.yml` monte
-`/var/run/docker.sock` **en lecture seule** dans `uptime-kuma`. Le `:ro` empêche seulement de remplacer le
-fichier : l'API reste complète. Le compte administrateur d'Uptime Kuma équivaut donc à un accès root à
-l'hôte : mot de passe fort, interface jamais exposée sans authentification.
+Les sondes « Docker Container » lisent l'API Docker. Dans Uptime Kuma, l'hôte Docker se déclare
+(*Paramètres → Hôtes Docker*) en type **TCP / HTTP**, URL **`tcp://docker-socket-proxy:2375`**.
+
+Pourquoi pas le montage direct de `/var/run/docker.sock` dans `uptime-kuma` : le `:ro` empêche seulement de
+remplacer le fichier, pas d'écrire sur l'API. Qui parle au socket peut créer et démarrer un conteneur
+privilégié, donc devenir root sur l'hôte. Or `uptime-kuma` est exposé sur Internet par Caddy : une faille de
+l'application ou un compte administrateur compromis donnerait l'hôte entier.
+
+À la place, `docker-compose.prod.yml` ajoute le service `docker-socket-proxy` (`tecnativa/docker-socket-proxy`,
+version épinglée, profil `live`) :
+
+- seul service qui monte le socket (`:ro`) ;
+- n'autorise que la lecture des conteneurs (`CONTAINERS=1`, `POST=0`, tout le reste coupé, y compris
+  `EVENTS`, `PING` et `VERSION`, actifs par défaut dans l'image) : Uptime Kuma n'utilise que
+  `GET /containers/json` (test de l'hôte) et `GET /containers/<nom>/json` (sonde) ;
+- sur le réseau `docker_proxy` (`internal: true`), partagé uniquement avec `uptime-kuma`, sans port publié.
+
+Le contrôle `scripts/docker-smoke-compose.sh` échoue si un autre service monte le socket ou si le proxy
+sort de son réseau.
 
 ## Page de statut publique
 

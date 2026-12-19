@@ -157,13 +157,31 @@ services:
     restart: unless-stopped
     volumes:
       - uptime_kuma_data:/app/data
-      # Sondes « Docker Container » (docs/production/supervision.md). Lecture seule, mais l'API Docker
-      # reste puissante : quiconque contrôle uptime-kuma peut piloter Docker.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    # edge : Caddy et sondes externes ; data : sondes internes (web, postgres).
+    # edge : Caddy et sondes externes ; data : sondes internes (web, postgres) ;
+    # docker_proxy : sondes « Docker Container » par docker-socket-proxy, jamais le socket lui-même.
     networks:
       - edge
       - data
+      - docker_proxy
+
+  # API Docker filtrée pour les sondes « Docker Container » d'Uptime Kuma (docs/production/supervision.md).
+  # Le `:ro` du socket ne restreint pas l'API : seul ce proxy le monte, et n'autorise que la lecture des conteneurs.
+  docker-socket-proxy:
+    image: docker.io/tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    profiles: [live]
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 0
+      # Activées par défaut dans l'image : coupées, Uptime Kuma n'en a pas besoin.
+      EVENTS: 0
+      PING: 0
+      VERSION: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Aucun port publié : joignable seulement depuis uptime-kuma.
+    networks:
+      - docker_proxy
 
 networks:
   edge:
@@ -171,6 +189,9 @@ networks:
   data:
     internal: true
   egress:
+  # docker-socket-proxy et uptime-kuma seulement, sans accès Internet.
+  docker_proxy:
+    internal: true
 
 volumes:
   pgdata:
