@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set status = 'validated', validation_deadline = null where id = $1 and status <> 'validated'\n             returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "903251ca55dd70db090428af85182300e1e52b0442b4f6bcb4af6fc5d0a4f0c6"
+}

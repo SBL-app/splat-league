@@ -129,4 +129,28 @@ async fn liaison_nintendo(db: PgPool) {
     assert!(check_import_requirement(&s.db, st).await.unwrap());
     assert_eq!(unlink_nintendo(&s.db, users[0]).await.unwrap(), [st]);
     assert!(!check_import_requirement(&s.db, st).await.unwrap());
+    let expected = [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))];
+    assert_eq!(s.events().await, expected);
+    // Second déliage : rien à supprimer, pas de nouvelle alerte.
+    assert_eq!(unlink_nintendo(&s.db, users[0]).await.unwrap(), [st]);
+    assert_eq!(s.events().await.len(), 1);
+}
+
+#[sqlx::test]
+async fn equipe_sans_joueur_lie_enfilee_dans_la_transaction(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "running", "2027-01-04").await;
+    let (st, _) = s.team_with_players(season, "A", None, 2).await;
+    let (linked, b) = s.team_with_players(season, "B", None, 1).await;
+    link_nintendo(&s.db, &[9u8; 32], b[0], "t").await.unwrap();
+
+    let mut tx = s.db.begin().await.unwrap();
+    assert_eq!(enqueue_teams_without_link(&mut tx, &[st, linked]).await.unwrap(), [st]);
+    tx.rollback().await.unwrap();
+    assert!(s.events().await.is_empty());
+
+    let mut tx = s.db.begin().await.unwrap();
+    enqueue_teams_without_link(&mut tx, &[st, linked]).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
 }

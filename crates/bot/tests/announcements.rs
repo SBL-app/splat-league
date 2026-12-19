@@ -400,3 +400,58 @@ async fn egalite_sans_equipe_lisible_ne_poste_rien(db: PgPool) {
     assert!(drain(&w.db).await.sent().is_empty());
     assert_eq!(pending(&w.db).await, 0, "traité sans échec");
 }
+
+async fn enqueue(w: &World, kind: &str, payload: serde_json::Value) {
+    enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, kind, &payload).await.unwrap();
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn import_divergent_capitaines_dans_le_fil_puis_staff(db: PgPool) {
+    let w = world(db, "@everyone Pieuvres", "validated").await;
+    sqlx::query("update matches set discord_thread_id = '600' where id = $1").bind(w.m).execute(&w.db).await.unwrap();
+    enqueue(&w, "match.import_divergent", json!({ "match_id": w.m, "manual": { "a": 1, "b": 4 } })).await;
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["600", "900"]);
+    let (thread, staff) = (&sent[0].1, &sent[1].1);
+    assert!(
+        thread.content.starts_with("<@1001> <@1002> Score importé de SplatNet différent du score saisi (1 – 4)"),
+        "{}",
+        thread.content
+    );
+    assert!(thread.content.contains("4 – 1 **Les Calamars**") && !thread.content.contains("@everyone"), "{}", thread.content);
+    assert_eq!((thread.users.clone(), thread.roles.clone()), (vec!["1001".to_string(), "1002".to_string()], vec![]));
+    assert!(staff.content.starts_with("<@&800> Score importé") && staff.content.contains(&format!("/matchs/{}", w.m)));
+    assert_eq!(staff.roles, ["800"]);
+    assert_eq!(pending(&w.db).await, 0);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn import_divergent_sans_fil_en_message_prive(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "validated").await;
+    enqueue(&w, "match.import_divergent", json!({ "match_id": w.m, "manual": { "a": 1, "b": 4 } })).await;
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["dm:1001", "dm:1002", "900"]);
+    assert!(sent[0].1.content.starts_with("Score importé") && sent[0].1.users.is_empty());
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipe_sans_joueur_lie_capitaine_et_staff(db: PgPool) {
+    let w = world(db, "@here <#1> Pieuvres", "scheduled").await;
+    enqueue(&w, "team.no_nintendo_link", json!({ "season_team_id": w.team_a })).await;
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["dm:1001", "900"]);
+    let (dm, staff) = (&sent[0].1, &sent[1].1);
+    assert!(dm.content.starts_with("Plus aucun joueur de **") && dm.content.contains("Pieuvres** n'a lié"), "{}", dm.content);
+    assert!(!dm.content.contains("@here") && !dm.content.contains("<#"), "{}", dm.content);
+    assert!(dm.users.is_empty() && dm.roles.is_empty());
+    assert!(staff.content.starts_with("<@&800> Plus aucun joueur de") && !staff.content.contains("@here"), "{}", staff.content);
+
+    // Un joueur s'est lié depuis : plus rien à signaler.
+    sqlx::query("insert into nintendo_links (user_id, session_token) values ($1, 'x')")
+        .bind(w.cap_a)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    enqueue(&w, "team.no_nintendo_link", json!({ "season_team_id": w.team_a })).await;
+    assert!(drain(&w.db).await.sent().is_empty());
+}

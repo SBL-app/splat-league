@@ -12,6 +12,7 @@ use splat_core::{Mode, Side};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
 use crate::match_scores::games_of;
 use crate::{Db, Error, Result, Ts, ts};
 
@@ -312,22 +313,41 @@ async fn persist(
         ImportDecision::DisputeImports => Some("Imports divergents"),
         _ => None,
     };
+    // Garde d'idempotence : litige et notifications seulement au changement d'état (un match déjà en litige n'en
+    // ouvre pas un second, un match déjà validé ne renotifie pas). Événements dans la transaction de la décision.
     if let Some(reason) = reason {
-        let details = serde_json::json!({ "unregistered": assoc.unregistered });
-        sqlx::query!(
-            "insert into disputes (organization_id, match_id, reason, details) values ($1, $2, $3, $4)",
-            org,
-            match_id,
-            reason,
-            details
+        let opened = sqlx::query_scalar!(
+            "update matches set status = 'disputed' where id = $1 and status <> 'disputed' returning id",
+            match_id
         )
-        .execute(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        sqlx::query!("update matches set status = 'disputed' where id = $1", match_id).execute(&mut *conn).await?;
-    } else {
-        sqlx::query!("update matches set status = 'validated', validation_deadline = null where id = $1", match_id)
-            .execute(&mut *conn)
+        if opened.is_some() {
+            let details = serde_json::json!({ "unregistered": assoc.unregistered });
+            let dispute_id = sqlx::query_scalar!(
+                "insert into disputes (organization_id, match_id, reason, details) values ($1, $2, $3, $4) returning id",
+                org,
+                match_id,
+                reason,
+                details
+            )
+            .fetch_one(&mut *conn)
             .await?;
+            let payload = serde_json::json!({ "match_id": match_id, "dispute_id": dispute_id });
+            enqueue_bot_event(conn, org, "dispute.opened", &payload).await?;
+        }
+    } else {
+        let validated = sqlx::query_scalar!(
+            "update matches set status = 'validated', validation_deadline = null where id = $1 and status <> 'validated'
+             returning id",
+            match_id
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let (Some(_), ImportDecision::ValidateDivergent, Some(manual)) = (validated, decision, ctx.manual) {
+            let payload = serde_json::json!({ "match_id": match_id, "manual": { "a": manual.a, "b": manual.b } });
+            enqueue_bot_event(conn, org, "match.import_divergent", &payload).await?;
+        }
         purge_unassociated_battles(conn, match_id).await?;
     }
     Ok(ImportOutcome::Decided(decision))

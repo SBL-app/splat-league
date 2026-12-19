@@ -1,7 +1,9 @@
 //! Liaison du compte Nintendo (v2, SPEC §13).
 
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
+use crate::bot_events::enqueue_bot_event;
 use crate::crypto::encrypt_token;
 use crate::{Db, Result};
 
@@ -20,29 +22,52 @@ pub async fn link_nintendo(db: &Db, key: &[u8], user_id: Uuid, session_token: &s
 }
 
 /// Déliage : suppression immédiate du jeton. Renvoie les équipes de saisons en cours du joueur qui n'ont plus aucun
-/// joueur lié (alerte capitaine + staff, sans blocage).
+/// joueur lié (alerte capitaine + staff par [`enqueue_teams_without_link`], sans blocage). Un second déliage
+/// (rien à supprimer) n'alerte pas de nouveau.
 pub async fn unlink_nintendo(db: &Db, user_id: Uuid) -> Result<Vec<Uuid>> {
-    sqlx::query!("delete from nintendo_links where user_id = $1", user_id).execute(db).await?;
+    let mut tx = db.begin().await?;
+    let deleted = sqlx::query!("delete from nintendo_links where user_id = $1", user_id).execute(&mut *tx).await?;
     let mine = sqlx::query_scalar!(
         "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id
          where re.user_id = $1 and re.left_at is null and s.status = 'running'",
         user_id
     )
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
-    teams_without_link(db, &mine).await
+    let teams = if deleted.rows_affected() > 0 {
+        enqueue_teams_without_link(&mut tx, &mine).await?
+    } else {
+        teams_without_link(&mut *tx, &mine).await?
+    };
+    tx.commit().await?;
+    Ok(teams)
 }
 
 /// Parmi ces équipes de saison, celles dont aucun joueur actif du roster n'est lié (à appeler aussi après un départ).
-pub async fn teams_without_link(db: &Db, season_team_ids: &[Uuid]) -> Result<Vec<Uuid>> {
+pub async fn teams_without_link<'e>(ex: impl PgExecutor<'e>, season_team_ids: &[Uuid]) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select re.season_team_id from roster_entries re left join nintendo_links nl on nl.user_id = re.user_id
          where re.season_team_id = any($1) and re.left_at is null
          group by re.season_team_id having count(nl.user_id) = 0",
         season_team_ids
     )
-    .fetch_all(db)
+    .fetch_all(ex)
     .await?)
+}
+
+/// Enfile `team.no_nintendo_link` (capitaines + staff) pour chacune de ces équipes qui n'a plus aucun joueur lié, et
+/// les renvoie. À appeler dans la transaction de la décision qui a fait perdre son dernier joueur lié à l'équipe
+/// (déliage, départ d'un joueur lié), une seule fois par décision : c'est la garde d'idempotence.
+pub async fn enqueue_teams_without_link(conn: &mut PgConnection, season_team_ids: &[Uuid]) -> Result<Vec<Uuid>> {
+    let teams = teams_without_link(&mut *conn, season_team_ids).await?;
+    for &season_team_id in &teams {
+        let org = sqlx::query_scalar!("select organization_id from season_teams where id = $1", season_team_id)
+            .fetch_one(&mut *conn)
+            .await?;
+        let payload = serde_json::json!({ "season_team_id": season_team_id });
+        enqueue_bot_event(conn, org, "team.no_nintendo_link", &payload).await?;
+    }
+    Ok(teams)
 }
 
 /// Roster actif d'une équipe de saison, avec l'état de liaison de chaque joueur.
