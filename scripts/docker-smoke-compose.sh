@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test de docker-compose.prod.yml (#35) : syntaxe, profils, isolation réseau, et pile sans profil
-# (postgres + migrate + web) jusqu'à `web` healthy. Valeurs factices, aucun secret, aucune image poussée.
+# Test de docker-compose.prod.yml (#35) et de sa surcharge de recette (#95) : syntaxe, profils, isolation réseau, et
+# pile sans profil (postgres + migrate + web) jusqu'à `web` healthy. Valeurs factices, aucun secret, aucune image poussée.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -25,6 +25,13 @@ trap cleanup EXIT
 
 echo "==> Syntaxe (modèle .env.prod.example)"
 docker compose -f docker-compose.prod.yml --env-file .env.prod.example config -q
+
+echo "==> Surcharge de recette (#95) : projet distinct, ports sur la boucle locale, ni caddy ni bot sans le nommer"
+docker compose -f docker-compose.prod.yml -f docker-compose.recette.yml --env-file .env.recette.example config --format json | jq -e '
+  .name == "league-recette"
+  and ([.services[] | select(.ports) | .ports[] | .host_ip] | unique) == ["127.0.0.1"]
+  and (.services | has("caddy") or has("bot") | not)
+' >/dev/null || { echo "Surcharge de recette inattendue" >&2; exit 1; }
 
 cat > "$envfile" <<EOF
 IMAGE_PREFIX=$prefix

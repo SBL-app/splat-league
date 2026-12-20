@@ -1,0 +1,19 @@
+[package]
+name = "splat-recette"
+description = "Outil de recette (#95) : amorce une saison miniature, avance le temps, joue les joueurs fictifs. Jamais en production."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+splat-core.workspace = true
+splat-db.workspace = true
+anyhow.workspace = true
+jiff.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+jiff-sqlx.workspace = true

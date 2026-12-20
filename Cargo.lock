@@ -2314,6 +2314,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-recette"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "jiff-sqlx",
+ "splat-core",
+ "splat-db",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "splat-web"
 version = "0.1.0"
 dependencies = [

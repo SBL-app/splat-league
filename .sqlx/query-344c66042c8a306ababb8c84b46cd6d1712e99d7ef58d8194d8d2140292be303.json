@@ -1,0 +1,128 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.status as \"status: MatchStatus\", m.team_a_id as a, m.team_b_id as b, ta.name as nom_a,\n                  tb.name as nom_b, m.reported_by, w.map_mode as \"map_mode: MapMode\"\n           from matches m join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.id = $1 and m.organization_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: MatchStatus",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit",
+                "not_played"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "a",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_a_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "b",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_b_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "nom_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "nom_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "reported_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "reported_by"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "map_mode: MapMode",
+        "type_info": {
+          "Custom": {
+            "name": "map_mode",
+            "kind": {
+              "Enum": [
+                "imposed",
+                "pickban"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "map_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "344c66042c8a306ababb8c84b46cd6d1712e99d7ef58d8194d8d2140292be303"
+}
