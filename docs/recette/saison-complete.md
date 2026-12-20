@@ -26,11 +26,15 @@ Durée indicative : une demi-journée, plus l'installation.
 
 - **Pile** : `docker-compose.prod.yml` plus la surcharge `docker-compose.recette.yml`, avec le projet Compose
   `league-recette`, distinct de `league`. Elle ne démarre ni Caddy ni la supervision. Le site écoute sur
-  `http://localhost:3000` et la base sur `127.0.0.1:5440`, pour l'outil.
+  `http://localhost:3000` et la base sur `127.0.0.1:5440`, pour l'outil. Pour publier ce port, postgres rejoint un
+  réseau `recette` non interne : contrairement à la production, où son réseau `data` est interne, **le Postgres de
+  recette a une sortie Internet**. Cela suffit pour une base jetable sur votre machine, mais n'y mettez aucune donnée
+  réelle.
 - **Temps** : une semaine de jeu dure sept vrais jours. `splat-recette avancer` décale vers le passé toutes les dates de
   la saison de recette, si bien que pour le site et pour le bot le temps a passé. Les colonnes concernées sont listées
-  dans `crates/recette/src/lib.rs`, constantes `DECALEES` et `EXCLUES`. Un test vérifie que chaque colonne de date du
-  schéma figure dans l'une des deux.
+  dans `crates/recette/src/lib.rs` : `DECALEES` (décalées à la seconde), `RECALEES` (`seasons.first_monday`, recalée
+  par semaines entières) et `EXCLUES`. Un test vérifie que chaque colonne de date du schéma figure dans l'une des trois.
+  Les semaines de playoffs sont calculées depuis `first_monday` : voir 8.13.
 - **Joueurs fictifs** : leurs snowflakes Discord sont inférieurs à 2^22, `1000011` par exemple. Un tel identifiant
   correspond à un horodatage nul, donc à aucun compte réel. Le bot échoue à les inviter dans les fils ou à leur écrire en
   privé. Ces échecs sont journalisés et ne bloquent rien, et la recette le vérifie.
@@ -172,7 +176,7 @@ recette                      # affiche l'aide
 | Commande | Effet |
 |---|---|
 | `amorcer --guild-id … --admin-role-id … --staff-role-id … [--premier-lundi AAAA-MM-JJ]` | organisation `Ligue de recette [RECETTE]` (rôles admin et staff), ligue, saison en inscription (premier lundi : le prochain par défaut, 1 semaine de rattrapage), Division 1 et Division 2, 7 équipes fictives (Alpha et Bravo à 5 joueurs, les autres à 4) et 3 agents libres. S'arrête avant le placement. |
-| `avancer --heures N` / `--jours N` / `--semaine N` | décale les dates. `--semaine N` amène au début de la semaine N (une minute après). |
+| `avancer --heures N` / `--jours N` / `--semaine N` / `--realigner oui` | décale les dates. `--semaine N` amène au début de la semaine N (une minute après). `--realigner oui` avance du reste qui ramène le décalage cumulé à un multiple de 7 jours, à faire avant de lancer des playoffs (8.13). |
 | `matchs` | liste les matchs de la saison en cours avec leur identifiant, à copier dans les commandes suivantes. |
 | `jouer --match <id> --score A-B` | match entre deux équipes fictives, joué jusqu'au score validé : créneau, manches ou pick/ban complet, validation adverse. Refuse un match où un compte réel est capitaine. |
 | `proposer-creneau --match <id> --dans-minutes N [--equipe <nom>]` | le capitaine fictif propose un créneau. |
@@ -374,6 +378,8 @@ scores qui ne créent pas d'égalité.
 5. **[Site]** Clôture : plus d'égalité, Delta 1er, Echo 2e, Foxtrot 3e. **Clore la saison**. **Constater** : statut
    « Terminée ».
 
+Si vous testez les playoffs (8.13), faites-le avant de clore la saison.
+
 ### 8.11 Pages publiques cohérentes avec les actions (#72, #73) ; `/classement` et `/equipe` (#85)
 
 1. **[Site]** Sans être connecté (fenêtre privée) : accueil, `/saisons`, chaque division (classement, calendrier,
@@ -386,6 +392,26 @@ scores qui ne créent pas d'égalité.
 
 Reprenez la liste des écarts acceptés de #55. Pour chacun, notez s'il est **livré** (constaté pendant la recette) ou
 **abandonné** (décision consignée).
+
+### 8.13 Facultatif : playoffs
+
+Les playoffs ne figurent pas dans la liste de #95, cette étape est donc facultative. Elle a toutefois une contrainte
+propre à la recette. `start_playoffs` (`crates/db/src/playoffs.rs`) place les semaines de playoffs à partir de
+`seasons.first_monday`, et non après la dernière semaine existante. `avancer` recale `first_monday` par semaines
+entières. Si le décalage cumulé n'est pas un multiple de 7 jours (c'est le cas dès qu'on a utilisé `--semaine` ou
+`--heures`), des playoffs lancées telles quelles seraient décalées d'autant par rapport au calendrier. `avancer` le
+signale à chaque appel (« Attention : … décalage cumulé non multiple de 7 jours »).
+
+1. **[Site]** Avant la fin de la saison régulière, activez les playoffs de la D1 (top 2 ou 4), sans égalité à la
+   limite du top N.
+2. Une fois tous les matchs de la D1 terminés, rattrapage compris : **[Outil]** `recette avancer --realigner oui`.
+   Le décalage peut aller jusqu'à 7 jours, mais plus aucun match de la D1 n'est en jeu à ce moment.
+   **Constater** : plus aucun avertissement.
+3. **[Site]** Lancez les playoffs de la D1. **Constater** : la semaine « Playoffs » commence juste après la fin du
+   rattrapage (page de la division, `recette matchs`).
+4. **[Outil]** `recette avancer --semaine <index de la semaine de playoffs>`, puis jouez les matchs. Si votre équipe
+   est qualifiée, faites les étapes 8.5 et 8.6 ; sinon, `recette jouer`. **Constater** : annonce « Playoffs », fils,
+   tour suivant créé jusqu'à la finale.
 
 ## 9. Compte rendu à poster sur #95
 
@@ -416,6 +442,11 @@ identifiant réel.
 ### Robustesse face aux joueurs fictifs
 - Invitations dans les fils refusées et journalisées sans blocage : oui / non
 - Événements en échec (`bot_events` avec `attempts > 0`) : aucun / liste
+
+### Écarts du scénario par rapport à #95
+| Écart | Raison |
+|---|---|
+| Fictifs Alpha et Fictifs Bravo ont 5 joueurs, pas 4 | le minimum de 4 (`ROSTER_MIN`) interdit le transfert et le départ d'une équipe de 4 |
 
 ### Écarts de #55
 | Écart | Livré / abandonné | Remarque |

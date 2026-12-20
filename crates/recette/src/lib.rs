@@ -94,6 +94,10 @@ fn prochain_lundi(now: Timestamp) -> Result<String> {
 
 /// Organisation, ligue, saison en inscription, 2 divisions, 7 équipes fictives et 3 agents libres. S'arrête avant le
 /// placement : la huitième équipe, le placement, les semaines, le calendrier et le démarrage se font sur le site.
+///
+/// Les services ouvrent chacun leur transaction sur le pool : l'amorçage ne peut pas tenir dans une seule. En cas
+/// d'échec après la création de l'organisation, celle-ci est supprimée avec tout ce qui en dépend ([`annuler`]) :
+/// la base revient vide et `amorcer` peut être relancé. Les comptes fictifs restent (création idempotente).
 pub async fn amorcer(db: &Db, a: &Amorce, now: Timestamp) -> Result<Recette> {
     verifier_base(db).await?;
     let n = sqlx::query_scalar!(r#"select count(*) as "n!" from organizations"#).fetch_one(db).await?;
@@ -104,6 +108,25 @@ pub async fn amorcer(db: &Db, a: &Amorce, now: Timestamp) -> Result<Recette> {
         sqlx::query_scalar!("insert into organizations (discord_guild_id, name) values ($1, $2) returning id", a.guild_id, nom)
             .fetch_one(db)
             .await?;
+    match peupler(db, org, a, now).await {
+        Ok(()) => Ok(Recette { db: db.clone(), org }),
+        Err(e) => {
+            annuler(db, org).await.context("annulation de l'amorçage")?;
+            Err(e.context("amorçage annulé, base remise à vide"))
+        }
+    }
+}
+
+/// Supprime l'organisation et, en cascade, toutes ses données. La file `bot_events` n'a pas de cascade.
+pub async fn annuler(db: &Db, org: Uuid) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query!("delete from bot_events where organization_id = $1", org).execute(&mut *tx).await?;
+    sqlx::query!("delete from organizations where id = $1", org).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
     let patch = OrganizationSettingsPatch {
         admin_role_id: Some(Some(a.admin_role_id.clone())),
         staff_role_id: Some(Some(a.staff_role_id.clone())),
@@ -134,7 +157,7 @@ pub async fn amorcer(db: &Db, a: &Amorce, now: Timestamp) -> Result<Recette> {
     for rang in 1..=AGENTS_LIBRES {
         creer_fictif(db, &fictif("Libre", 80 + rang, rang), now).await?;
     }
-    Ok(Recette { db: db.clone(), org })
+    Ok(())
 }
 
 // ---------------------------------------------------------------- avancer
@@ -182,6 +205,9 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("in_game_names", &["created_at", "valid_from"]),
 ];
 
+/// Dates civiles recalées par semaines entières (pas décalées à la seconde) : voir [`avancer`].
+pub const RECALEES: &[(&str, &str)] = &[("seasons", "first_monday")];
+
 /// Colonnes de date jamais décalées, avec la raison.
 pub const EXCLUES: &[(&str, &str, &str)] = &[
     ("bot_events", "created_at", "file site -> bot, pas une date de saison"),
@@ -193,13 +219,69 @@ pub const EXCLUES: &[(&str, &str, &str)] = &[
     ("users", "pickban_help_shown_at", "aide du pick/ban montrée une fois par compte"),
     ("nintendo_links", "created_at", "aucun effet sur la saison"),
     ("_sqlx_migrations", "installed_on", "migrations"),
-    ("seasons", "first_monday", "date civile (un lundi) : affichage, ordre des saisons, calcul des semaines de playoffs"),
     ("seasons", "preseason_first_monday", "date civile (un lundi), pré-saison hors scénario"),
 ];
 
-/// Décale vers le passé toutes les dates de [`DECALEES`] de l'organisation, en une transaction : pour le site et le
-/// bot, `secondes` se sont écoulées. Renvoie le nombre de lignes modifiées.
-pub async fn avancer(r: &Recette, secondes: i64) -> Result<u64> {
+const SEMAINE: i64 = 7 * 86_400;
+
+/// Saison dont les semaines de playoffs ne suivraient pas le calendrier décalé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Desalignee {
+    pub saison: String,
+    /// Décalage supplémentaire (secondes, < 7 jours) qui ramène le décalage cumulé à un multiple de 7 jours.
+    pub a_avancer: i64,
+}
+
+/// `start_playoffs` (`crates/db/src/playoffs.rs`) place les semaines de playoffs à `first_monday` + (index − 1)
+/// semaines. Pour qu'elles suivent les semaines décalées, `first_monday` est recalé (si `recaler`) sur le lundi dont la
+/// semaine 1 théorique est la plus proche de la semaine 1 réelle, par semaines entières. Reste un écart si le décalage
+/// cumulé n'est pas un multiple de 7 jours : il est renvoyé, saison par saison.
+async fn alignement(conn: &mut sqlx::PgConnection, org: Uuid, recaler: bool) -> Result<Vec<Desalignee>> {
+    let saisons = sqlx::query!(
+        r#"select s.id, s.name, s.first_monday::text as "lundi!", o.timezone,
+                  (select min(w.starts_at) from weeks w join divisions d on d.id = w.division_id
+                   where d.season_id = s.id and d.kind = 'division' and w.index = 1) as "debut: Ts"
+           from seasons s join organizations o on o.id = s.organization_id where s.organization_id = $1"#,
+        org
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let theorique = |lundi: &str, tz: &str| -> Result<Timestamp> {
+        let w = splat_core::time::build_season_weeks(lundi, 1, 0, tz).map_err(|e| anyhow!("{e}"))?;
+        Ok(w.first().context("aucune semaine")?.starts_at)
+    };
+    let mut out = vec![];
+    for s in saisons {
+        let Some(debut) = s.debut else { continue };
+        let delta = theorique(&s.lundi, &s.timezone)?.duration_since(debut.to_jiff()).as_secs();
+        let semaines = (delta as f64 / SEMAINE as f64).round() as i32;
+        let mut lundi = s.lundi.clone();
+        if recaler && semaines != 0 {
+            lundi = sqlx::query_scalar!(
+                r#"update seasons set first_monday = first_monday - 7 * $2::int where id = $1 returning first_monday::text as "l!""#,
+                s.id,
+                semaines
+            )
+            .fetch_one(&mut *conn)
+            .await?;
+        }
+        let reste = theorique(&lundi, &s.timezone)?.duration_since(debut.to_jiff()).as_secs();
+        if reste != 0 {
+            out.push(Desalignee { saison: s.name, a_avancer: (-reste).rem_euclid(SEMAINE) });
+        }
+    }
+    Ok(out)
+}
+
+/// Saisons dont les playoffs seraient décalées si on les générait maintenant.
+pub async fn desalignees(r: &Recette) -> Result<Vec<Desalignee>> {
+    alignement(&mut *r.db.acquire().await?, r.org, false).await
+}
+
+/// Décale vers le passé toutes les dates de [`DECALEES`] de l'organisation et recale `first_monday` ([`RECALEES`]),
+/// en une transaction : pour le site et le bot, `secondes` se sont écoulées. Renvoie le nombre de lignes modifiées et
+/// les saisons dont les playoffs ne suivraient pas le calendrier (décalage cumulé non multiple de 7 jours).
+pub async fn avancer(r: &Recette, secondes: i64) -> Result<(u64, Vec<Desalignee>)> {
     ensure!(secondes > 0, "le décalage doit être positif (on n'avance que vers le futur)");
     let mut tx = r.db.begin().await?;
     let mut lignes = 0;
@@ -215,8 +297,9 @@ pub async fn avancer(r: &Recette, secondes: i64) -> Result<u64> {
         lignes +=
             sqlx::query(sqlx::AssertSqlSafe(sql)).bind(secondes as f64).bind(r.org).execute(&mut *tx).await?.rows_affected();
     }
+    let desalignees = alignement(&mut tx, r.org, true).await?;
     tx.commit().await?;
-    Ok(lignes)
+    Ok((lignes, desalignees))
 }
 
 /// Décalage qui fait commencer la semaine `index` (saison en cours, la plus précoce des divisions) une minute avant
@@ -466,6 +549,10 @@ pub async fn rejoindre(r: &Recette, invitation: &str, pseudo: &str, now: Timesta
     Ok(())
 }
 
+fn premiere(state: &splat_core::pickban::PickBanState) -> Result<String> {
+    available_stages(state).first().cloned().context("aucune carte disponible")
+}
+
 /// Joue un match entre deux équipes fictives jusqu'au score validé : créneau dans une minute, manches (ou pick/ban
 /// complet, première carte disponible à chaque ban et pick), validation adverse. Reprend où le match en est.
 pub async fn jouer(r: &Recette, match_id: Uuid, score: &str, now: Timestamp) -> Result<()> {
@@ -494,8 +581,8 @@ pub async fn jouer(r: &Recette, match_id: Uuid, score: &str, now: Timestamp) -> 
                         let winner = if *game == 0 { Side::A } else { plan[(*game - 1) as usize] };
                         (Side::A, Action::Result { winner })
                     }
-                    Phase::Ban { by, .. } => (*by, Action::Ban { by: *by, stage: available_stages(&state)[0].clone() }),
-                    Phase::Pick { by, .. } => (*by, Action::Pick { by: *by, stage: available_stages(&state)[0].clone() }),
+                    Phase::Ban { by, .. } => (*by, Action::Ban { by: *by, stage: premiere(&state)? }),
+                    Phase::Pick { by, .. } => (*by, Action::Pick { by: *by, stage: premiere(&state)? }),
                     Phase::Done { .. } => break,
                 };
                 pickban::record_pickban_step(db, match_id, if by == Side::A { ua } else { ub }, action, now).await?;

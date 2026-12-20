@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
   amorcer --guild-id <id> --admin-role-id <id> --staff-role-id <id> [--premier-lundi AAAA-MM-JJ]
-  avancer (--heures N | --jours N | --semaine N)
+  avancer (--heures N | --jours N | --semaine N | --realigner oui)
   matchs
   jouer --match <id> --score A-B                       (deux équipes fictives : tout le match)
   proposer-creneau --match <id> --dans-minutes N [--equipe <nom>]
@@ -73,14 +73,33 @@ async fn run() -> Result<()> {
     let rec = r::ouvrir(db).await?;
     match commande.as_str() {
         "avancer" => {
-            let secondes = match (get("heures"), get("jours"), get("semaine")) {
-                (Some(h), None, None) => h.parse::<i64>()? * 3600,
-                (None, Some(j), None) => j.parse::<i64>()? * 86_400,
-                (None, None, Some(s)) => r::secondes_jusqu_a_semaine(&rec, s.parse()?, now).await?,
-                _ => bail!("avancer : une seule option parmi --heures, --jours, --semaine"),
+            let fois = |v: &str, n: i64| -> Result<i64> {
+                v.parse::<i64>()?.checked_mul(n).ok_or_else(|| anyhow!("décalage trop grand"))
             };
-            let lignes = r::avancer(&rec, secondes).await?;
+            let secondes = match (get("heures"), get("jours"), get("semaine"), get("realigner")) {
+                (Some(h), None, None, None) => fois(h, 3600)?,
+                (None, Some(j), None, None) => fois(j, 86_400)?,
+                (None, None, Some(s), None) => r::secondes_jusqu_a_semaine(&rec, s.parse()?, now).await?,
+                (None, None, None, Some(_)) => match r::desalignees(&rec).await?.first() {
+                    Some(d) => d.a_avancer,
+                    None => {
+                        println!("Décalage cumulé déjà multiple de 7 jours : rien à faire.");
+                        return Ok(());
+                    }
+                },
+                _ => bail!("avancer : une seule option parmi --heures, --jours, --semaine, --realigner"),
+            };
+            let (lignes, desalignees) = r::avancer(&rec, secondes).await?;
             println!("Dates décalées de {} h {} min ({lignes} lignes).", secondes / 3600, secondes % 3600 / 60);
+            for d in desalignees {
+                println!(
+                    "Attention : « {} » : décalage cumulé non multiple de 7 jours. Des playoffs générées maintenant ne \
+                     suivraient pas le calendrier décalé ; avant de les lancer : `avancer --realigner oui` (+{} h {} min).",
+                    d.saison,
+                    d.a_avancer / 3600,
+                    d.a_avancer % 3600 / 60
+                );
+            }
         }
         "matchs" => r::lister_matchs(&rec).await?.iter().for_each(|l| println!("{l}")),
         "jouer" => r::jouer(&rec, match_id()?, req("score")?, now).await?,

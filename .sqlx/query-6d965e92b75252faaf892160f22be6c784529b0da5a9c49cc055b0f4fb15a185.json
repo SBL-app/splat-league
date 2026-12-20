@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.id, s.name, s.first_monday::text as \"lundi!\", o.timezone,\n                  (select min(w.starts_at) from weeks w join divisions d on d.id = w.division_id\n                   where d.season_id = s.id and d.kind = 'division' and w.index = 1) as \"debut: Ts\"\n           from seasons s join organizations o on o.id = s.organization_id where s.organization_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "lundi!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "debut: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "6d965e92b75252faaf892160f22be6c784529b0da5a9c49cc055b0f4fb15a185"
+}
