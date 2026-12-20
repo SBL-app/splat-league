@@ -1,0 +1,101 @@
+//! `splat-recette` : outillage de la recette #95 (guide `docs/recette/saison-complete.md`). Lit `DATABASE_URL`, qui
+//! doit viser une base `*_recette`. Jamais en production : l'outil refuse toute autre base.
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+use anyhow::{Result, anyhow, bail};
+use jiff::Timestamp;
+use splat_recette as r;
+use uuid::Uuid;
+
+const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
+  amorcer --guild-id <id> --admin-role-id <id> --staff-role-id <id> [--premier-lundi AAAA-MM-JJ]
+  avancer (--heures N | --jours N | --semaine N)
+  matchs
+  jouer --match <id> --score A-B                       (deux équipes fictives : tout le match)
+  proposer-creneau --match <id> --dans-minutes N [--equipe <nom>]
+  accepter-creneau --match <id>
+  saisir-score --match <id> --score A-B [--equipe <nom>]
+  confirmer-score --match <id>
+  accepter-report --match <id>
+  repondre-transfert --joueur <pseudo> [--refuser oui]
+  quitter-equipe --joueur <pseudo>
+  rejoindre --invitation <lien> --joueur <pseudo>
+Score A-B : manches de l'équipe A puis de l'équipe B, dans l'ordre affiché par `matchs`.";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("erreur : {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let commande = args.next().ok_or_else(|| anyhow!(USAGE))?;
+    let mut flags = BTreeMap::new();
+    while let Some(flag) = args.next() {
+        let flag = flag.strip_prefix("--").ok_or_else(|| anyhow!(USAGE))?.to_string();
+        flags.insert(flag, args.next().ok_or_else(|| anyhow!(USAGE))?);
+    }
+    let get = |k: &str| flags.get(k).map(String::as_str);
+    let req = |k: &str| get(k).ok_or_else(|| anyhow!("option --{k} manquante\n{USAGE}"));
+    let match_id = || -> Result<Uuid> { Ok(req("match")?.parse()?) };
+    let url = std::env::var("DATABASE_URL").map_err(|_| anyhow!("variable DATABASE_URL absente"))?;
+    let db = splat_db::connect(&url).await?;
+    let now = Timestamp::now();
+
+    if commande == "amorcer" {
+        let a = r::Amorce {
+            guild_id: req("guild-id")?.into(),
+            admin_role_id: req("admin-role-id")?.into(),
+            staff_role_id: req("staff-role-id")?.into(),
+            premier_lundi: get("premier-lundi").map(Into::into),
+        };
+        r::amorcer(&db, &a, now).await?;
+        println!("Base amorcée : organisation « Ligue de recette {} », saison en inscription, 2 divisions.", r::MARQUEUR);
+        for (i, (nom, n)) in r::EQUIPES.iter().enumerate() {
+            println!(
+                "  Fictifs {nom} : {n} joueurs, pseudos {nom}1#{:04} … {nom}{n}#{:04}",
+                (i + 1) * 10 + 1,
+                (i + 1) * 10 + *n as usize
+            );
+        }
+        println!("  Agents libres : Libre1#0081, Libre2#0082, Libre3#0083");
+        println!("Suite : créer votre équipe sur le site (docs/recette/saison-complete.md).");
+        return Ok(());
+    }
+    let rec = r::ouvrir(db).await?;
+    match commande.as_str() {
+        "avancer" => {
+            let secondes = match (get("heures"), get("jours"), get("semaine")) {
+                (Some(h), None, None) => h.parse::<i64>()? * 3600,
+                (None, Some(j), None) => j.parse::<i64>()? * 86_400,
+                (None, None, Some(s)) => r::secondes_jusqu_a_semaine(&rec, s.parse()?, now).await?,
+                _ => bail!("avancer : une seule option parmi --heures, --jours, --semaine"),
+            };
+            let lignes = r::avancer(&rec, secondes).await?;
+            println!("Dates décalées de {} h {} min ({lignes} lignes).", secondes / 3600, secondes % 3600 / 60);
+        }
+        "matchs" => r::lister_matchs(&rec).await?.iter().for_each(|l| println!("{l}")),
+        "jouer" => r::jouer(&rec, match_id()?, req("score")?, now).await?,
+        "proposer-creneau" => r::proposer_creneau(&rec, match_id()?, req("dans-minutes")?.parse()?, get("equipe"), now).await?,
+        "accepter-creneau" => r::accepter_creneau(&rec, match_id()?, now).await?,
+        "saisir-score" => r::saisir_score(&rec, match_id()?, req("score")?, get("equipe"), now).await?,
+        "confirmer-score" => r::confirmer_score(&rec, match_id()?, now).await?,
+        "accepter-report" => r::accepter_report(&rec, match_id()?).await?,
+        "repondre-transfert" => r::repondre_transfert(&rec, req("joueur")?, get("refuser").is_none(), now).await?,
+        "quitter-equipe" => r::quitter_equipe(&rec, req("joueur")?, now).await?,
+        "rejoindre" => r::rejoindre(&rec, req("invitation")?, req("joueur")?, now).await?,
+        _ => bail!(USAGE),
+    }
+    if !["avancer", "matchs"].contains(&commande.as_str()) {
+        println!("Fait.");
+    }
+    Ok(())
+}

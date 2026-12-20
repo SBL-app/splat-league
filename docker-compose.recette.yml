@@ -1,0 +1,26 @@
+# Recette d'une saison complète (#95), sur la machine du propriétaire : surcharge de docker-compose.prod.yml avec les
+# images de production construites localement. Guide : docs/recette/saison-complete.md.
+# docker compose -f docker-compose.prod.yml -f docker-compose.recette.yml --env-file .env.recette up -d web bot
+# Ne jamais activer le profil « live » (caddy, uptime-kuma) : `up` nomme web et bot, ce qui démarre le bot sans lui.
+
+# Projet distinct de la production (`league`) : conteneurs, réseaux et volumes à part.
+name: league-recette
+
+services:
+  postgres:
+    # Boucle locale seulement : l'outil `splat-recette`, lancé depuis l'hôte, y accède. Le réseau `data` est interne
+    # (aucun port publiable) : postgres rejoint aussi `recette` pour publier ce port.
+    ports:
+      - "127.0.0.1:${RECETTE_PG_PORT:-5440}:5432"
+    networks:
+      - recette
+
+  bot:
+    environment:
+      # Pas de Caddy : liens du bot vers le site local.
+      SITE_URL: http://localhost:3000
+      # Pour `register-commands` (serveur Discord de test).
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID}
+
+networks:
+  recette:
