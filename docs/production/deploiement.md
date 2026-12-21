@@ -106,3 +106,19 @@ Obtention, hors bande, par un humain :
    n'est pas 22, au format `[hôte]:port` (ce que produit `ssh-keyscan -p`).
 
 À refaire si la clé d'hôte du serveur change (réinstallation) : le déploiement échoue jusque-là.
+
+## Mises à jour du serveur
+
+Hors du CD, volontairement : le CD ne tourne qu'au push sur `main`, et un `apt upgrade` en échec ou un redémarrage ne doit pas faire échouer un déploiement sans rapport.
+
+Le serveur (Ubuntu) utilise `unattended-upgrades`, actif par défaut (`/etc/apt/apt.conf.d/20auto-upgrades` : mises à jour de sécurité chaque jour). Ajout dans `/etc/apt/apt.conf.d/52splat-auto-reboot` :
+
+```
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+```
+
+Redémarrage seulement si une mise à jour l'exige (`/var/run/reboot-required`), à 04:30, après la sauvegarde de 03:30. Docker démarre au boot et les services ont `restart: unless-stopped` : la pile repart seule. Vérifier : `apt-config dump | grep Automatic-Reboot` ; journal : `/var/log/unattended-upgrades/`.
