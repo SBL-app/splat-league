@@ -29,6 +29,7 @@ d'être publiées à chaque push.
 |---|---|
 | `SSH_HOST`, `SSH_USER`, `SSH_KEY` | connexion SSH (secrets d'organisation partagés avec ce dépôt) |
 | `SSH_PORT` | optionnel, défaut `22` |
+| `SSH_KNOWN_HOSTS` | clé d'hôte du serveur, épinglée (environnement `production`, voir plus bas) |
 | `APP_DEPLOY_PATH` | répertoire de la nouvelle pile sur le serveur |
 | `GITHUB_TOKEN` | publication des images (job `build`) |
 
@@ -91,7 +92,17 @@ place (`docs/production/variables.md`) :
 
 ## Clé d'hôte SSH
 
-`known_hosts` est rempli par `ssh-keyscan` à chaque exécution, puis `StrictHostKeyChecking yes`. Compromis :
-confiance au premier contact à chaque job, donc une interception réseau entre le runner et le serveur au moment du
-scan ne serait pas détectée. Pour l'éviter : un secret `SSH_KNOWN_HOSTS` (empreinte relevée sur le serveur) écrit
-dans `~/.ssh/known_hosts` à la place du scan.
+La clé d'hôte du serveur est **épinglée** : le workflow écrit le secret `SSH_KNOWN_HOSTS` (secret de l'environnement
+`production`) dans `~/.ssh/known_hosts` et se connecte avec `StrictHostKeyChecking yes`. Pas de `ssh-keyscan` dans le
+workflow : un scan à chaque job ne détecterait pas une interception entre le runner et le serveur. Secret vide : le
+job échoue (`SSH_KNOWN_HOSTS manquant`) avant toute connexion.
+
+Obtention, hors bande, par un humain :
+
+1. depuis une machine de confiance : `ssh-keyscan -p <port> <hôte>` ;
+2. comparer les empreintes (`ssh-keygen -lf <fichier>`) à celles lues **sur le serveur** par une autre voie
+   (console de l'hébergeur ou session déjà de confiance) : `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` ;
+3. enregistrer les lignes vérifiées comme valeur du secret. Le nom d'hôte doit être celui de `SSH_HOST` ; si le port
+   n'est pas 22, au format `[hôte]:port` (ce que produit `ssh-keyscan -p`).
+
+À refaire si la clé d'hôte du serveur change (réinstallation) : le déploiement échoue jusque-là.
