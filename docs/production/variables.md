@@ -58,6 +58,8 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `SSH_PORT` | CD | **oui** | reprise (secret d'organisation existant) | non | |
 | `APP_DEPLOY_PATH` | CD | **oui** (chemin interne) | nouvelle valeur | oui | voir #38 |
 
+Variable GitHub (non secrète) : `DEPLOY_ENABLED` (`true` active le job `deploy`, `docs/production/deploiement.md`).
+
 ## 3. Coffre Paperclip
 
 Toutes les variables secrètes ci-dessus **sauf** `SSH_*` et `APP_DEPLOY_PATH` (qui vivent dans

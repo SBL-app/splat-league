@@ -50,6 +50,12 @@ jobs:
       - name: Déclencheurs des workflows
         run: scripts/check-workflow-triggers.sh
 
+      # Partie serveur du déploiement, avec un faux `docker` : migrate en échec → aucun `up` (#204).
+      - name: Script de déploiement
+        run: |
+          shellcheck deploy/remote-deploy.sh scripts/test-remote-deploy.sh
+          scripts/test-remote-deploy.sh
+
       - name: Format
         run: cargo fmt --all --check
 

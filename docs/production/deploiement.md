@@ -1,0 +1,97 @@
+# Déploiement
+
+Le déploiement est fait par `.github/workflows/cd.yml` (#38, #203, #204) : construction des images sur GitHub
+Actions, puis déploiement sur le serveur par SSH. Le serveur ne construit rien.
+
+## Déclencheurs
+
+- **Push sur `main`** : construction des quatre images (`migrate`, `web`, `bot`, `backup`), publiées sur `ghcr.io`
+  sous `ghcr.io/<propriétaire>/<dépôt>-<cible>:<SHA complet>`, puis déploiement de ce SHA.
+- **`workflow_dispatch`** (onglet Actions, branche `main`) : même chose ; avec l'entrée `ref`, retour arrière
+  (voir plus bas).
+
+Jamais depuis une PR ni depuis un fork : le dépôt est public. `scripts/check-workflow-triggers.sh` (job `ci`) échoue
+si un workflow qui lit un secret autre que `GITHUB_TOKEN` est déclenchable par `pull_request(_target)`. Le job
+`deploy` ne tourne que sur `refs/heads/main`, hors fork, dans l'environnement GitHub `production`.
+
+## Activation : `DEPLOY_ENABLED`
+
+Le job `deploy` ne tourne que si la **variable** du dépôt `DEPLOY_ENABLED` vaut `true`
+(Settings → Secrets and variables → Actions → Variables). Elle est créée par un humain, **après** la protection de
+l'environnement `production` (#206). Sans elle, `build` publie les images et `deploy` est sauté.
+
+Pour geler le déploiement (fenêtre de bascule, incident) : passer `DEPLOY_ENABLED` à `false`. Les images continuent
+d'être publiées à chaque push.
+
+## Secrets (noms seulement)
+
+| Nom | Usage |
+|---|---|
+| `SSH_HOST`, `SSH_USER`, `SSH_KEY` | connexion SSH (secrets d'organisation partagés avec ce dépôt) |
+| `SSH_PORT` | optionnel, défaut `22` |
+| `APP_DEPLOY_PATH` | répertoire de la nouvelle pile sur le serveur |
+| `GITHUB_TOKEN` | publication des images (job `build`) |
+
+**Le secret d'organisation `DEPLOY_PATH` n'est pas utilisé** : c'est le répertoire où les quatre dépôts de
+l'ancienne plateforme déploient ensemble (`rsync --delete`, `docker compose up --remove-orphans` sur un même projet).
+Y déployer écraserait l'ancienne pile, et inversement. Cette application a son propre répertoire
+(`APP_DEPLOY_PATH`) et son propre projet Compose (`league`).
+
+Prérequis côté registre : les paquets `ghcr.io` doivent être **publics** (le serveur tire sans identifiants). Un
+paquet créé par une organisation est privé par défaut : à rendre public par un humain après le premier `build`.
+
+## Ce qui part sur le serveur
+
+Par `rsync`, sans `--delete` : `docker-compose.prod.yml`, `deploy/` et `deploy.env`. `deploy.env` est écrit par le
+workflow et contient `APP_VERSION` (`git describe --tags --always`), `APP_COMMIT` (SHA) et `IMAGE_PREFIX`
+(`ghcr.io/<propriétaire>/<dépôt>`). Le `.env` du serveur (secrets, `COMPOSE_PROFILES`) n'est **jamais lu ni écrasé**
+par le workflow ; Compose lit les deux : `--env-file .env --env-file deploy.env`.
+
+## Ordre côté serveur
+
+`deploy/remote-deploy.sh`, envoyé par `ssh … bash -s` (la version du script est celle du commit qui déploie) :
+
+1. verrou `flock` sur `/tmp/sbl-deploy.lock`, partagé avec l'ancienne plateforme (attente 300 s max) ;
+2. `docker compose pull` (et `pull migrate`, profil `tools`) ;
+3. `docker compose run --rm migrate` — en cas d'échec : arrêt, **aucun** redémarrage, job en échec
+   (`docs/production/migrations.md`) ;
+4. `docker compose up -d --remove-orphans` du projet `league` ;
+5. attente de `web` `healthy` (90 s max), sinon job en échec (`docker compose ps` affiché, pas les journaux : ils
+   seraient publics) ;
+6. `docker image prune -f` (images non étiquetées seulement).
+
+Avant la bascule, `COMPOSE_PROFILES` du `.env` serveur est vide : ni `caddy`, ni `uptime-kuma`, ni `bot`. Rien à
+changer dans le workflow le jour de la bascule.
+
+Test sans Docker ni SSH : `scripts/test-remote-deploy.sh` (job `ci`), qui vérifie notamment qu'un `migrate` en échec
+n'est suivi d'aucun `up`.
+
+## Retour arrière
+
+Actions → CD → Run workflow, branche `main`, entrée `ref` = **SHA complet** d'un commit de `main` dont les images
+ont déjà été publiées. Le workflow :
+
+- saute `build` ;
+- vérifie que `ref` est un ancêtre de `main` (`git merge-base --is-ancestor`), sinon échoue ;
+- déploie les images de ce SHA **sans** `migrate` : on ne dé-migre pas, l'ancien code tourne sur le nouveau schéma
+  (expand/contract, `docs/production/migrations.md`).
+
+Si les images de ce SHA n'existent pas, `pull` échoue avant tout redémarrage. Les fichiers copiés
+(`docker-compose.prod.yml`, `deploy/`) et le script sont ceux de `main`, pas ceux de `ref` : un défaut introduit
+dans ces fichiers se corrige par une PR de revert, pas par `ref`.
+
+## Premier déploiement
+
+Fait par un humain, après fusion, une fois `production` protégé, les secrets partagés et le `.env` du serveur en
+place (`docs/production/variables.md`) :
+
+1. créer la variable `DEPLOY_ENABLED` = `true` ;
+2. Actions → CD → Run workflow sur `main`, `ref` vide ;
+3. vérifier sur le serveur : `web` `healthy`, `curl -fsS http://127.0.0.1:3000/healthz` renvoie le commit attendu.
+
+## Clé d'hôte SSH
+
+`known_hosts` est rempli par `ssh-keyscan` à chaque exécution, puis `StrictHostKeyChecking yes`. Compromis :
+confiance au premier contact à chaque job, donc une interception réseau entre le runner et le serveur au moment du
+scan ne serait pas détectée. Pour l'éviter : un secret `SSH_KNOWN_HOSTS` (empreinte relevée sur le serveur) écrit
+dans `~/.ssh/known_hosts` à la place du scan.

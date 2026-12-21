@@ -60,9 +60,9 @@ eval "$(grep -E '^(SITE_DOMAIN|LEGACY_API_DOMAIN|MONITORING_DOMAIN|DISCORD_GUILD
 PG_IMAGE=$($DC config --images | grep postgres)
 ```
 
-> À confirmer après #204 : nom exact du fichier écrit par le CD (`deploy.env`, contenant `APP_VERSION`, `APP_COMMIT`,
-> `IMAGE_PREFIX`) et commande de déploiement réelle (`workflow_dispatch` de `.github/workflows/cd.yml`, script
-> `deploy/remote-deploy.sh`). `$DC` reprend la ligne de lancement en tête de `docker-compose.prod.yml`.
+> Le CD écrit `deploy.env` (`APP_VERSION`, `APP_COMMIT`, `IMAGE_PREFIX`) ; déploiement par `workflow_dispatch` de
+> `.github/workflows/cd.yml`, qui lance `deploy/remote-deploy.sh` (`docs/production/deploiement.md`). `$DC` reprend la
+> ligne de lancement en tête de `docker-compose.prod.yml`.
 
 > À confirmer en repérage (J-7) : l'ancienne pile se pilote bien par `docker compose` depuis `$ANCIEN_DIR` sans option
 > (`-f`, `-p`, `--env-file`) ; sinon compléter `ADC` **sans modifier ses fichiers**.
@@ -103,8 +103,8 @@ Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à
 
 - [ ] Aucune fusion sur `main` de ce dépôt prévue pendant la fenêtre (un push relance le déploiement).
 
-> À confirmer après #204 : moyen de geler le déploiement de ce dépôt pendant la fenêtre (variable `DEPLOY_ENABLED`,
-> désactivation du workflow, ou simple consigne).
+> Gel du déploiement pendant la fenêtre : variable `DEPLOY_ENABLED` à `false` (`docs/production/deploiement.md`),
+> à remettre à `true` après la fenêtre.
 
 ### Parité et recette
 
