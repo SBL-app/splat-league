@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Retour arrière : SHA complet d'un commit de main déjà publié (vide = construire et déployer main)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -15,6 +20,8 @@ jobs:
   # Seul secret utilisé : GITHUB_TOKEN, pour le registre.
   build:
     name: build (${{ matrix.target }})
+    # Retour arrière : les images du SHA demandé existent déjà.
+    if: inputs.ref == ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -73,3 +80,111 @@ jobs:
             APP_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+  # Déploie sur le serveur par SSH (docs/production/deploiement.md). N'utilise pas le secret d'organisation
+  # DEPLOY_PATH (répertoire partagé de l'ancienne plateforme, #38) mais APP_DEPLOY_PATH.
+  deploy:
+    name: deploy
+    needs: build
+    # Push sur main : après build. Retour arrière (`ref`) : build sauté, pas de migrate.
+    # DEPLOY_ENABLED : variable du dépôt activée par un humain une fois `production` protégé (#206).
+    if: >-
+      ${{ !cancelled()
+      && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.ref != ''))
+      && github.event.repository.fork == false
+      && github.ref == 'refs/heads/main'
+      && vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    # Un déploiement en cours n'est jamais interrompu.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Historique et étiquettes : vérification du SHA de retour arrière et `git describe --tags`.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # deploy.env : seul fichier de configuration écrit par le CD. Le .env du serveur n'est ni lu ni écrasé.
+      - name: Version à déployer
+        id: target
+        env:
+          REF: ${{ inputs.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ -n "$REF" ]; then
+            if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::ref doit être un SHA complet (40 caractères hexadécimaux, minuscules)"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$REF" "$GITHUB_SHA" 2>/dev/null; then
+              echo "::error::$REF n'est pas un commit de main"
+              exit 1
+            fi
+            sha="$REF"
+            mode=rollback
+          else
+            sha="$GITHUB_SHA"
+            mode=deploy
+          fi
+          {
+            echo "APP_VERSION=$(git describe --tags --always "$sha")"
+            echo "APP_COMMIT=$sha"
+            echo "IMAGE_PREFIX=ghcr.io/${REPOSITORY,,}"
+          } > deploy.env
+          cat deploy.env
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # Clé d'hôte épinglée (secret SSH_KNOWN_HOSTS, relevée hors bande) : jamais de ssh-keyscan ici.
+      - name: Configuration SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::SSH_KEY manquant"
+            exit 1
+          fi
+          if [ -z "$SSH_KNOWN_HOSTS" ]; then
+            echo "::error::SSH_KNOWN_HOSTS manquant"
+            exit 1
+          fi
+          (umask 077 && printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts)
+          chmod 600 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONFIG
+          Host deploy
+            HostName $SSH_HOST
+            User $SSH_USER
+            Port ${SSH_PORT:-22}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+          CONFIG
+
+      # docker-compose.prod.yml, deploy/ et deploy.env seulement, sans --delete.
+      - name: Copie des fichiers
+        env:
+          APP_DEPLOY_PATH: ${{ secrets.APP_DEPLOY_PATH }}
+        # Vide, le rsync écrirait à la racine du serveur.
+        run: |
+          : "${APP_DEPLOY_PATH:?APP_DEPLOY_PATH vide}"
+          rsync -rltz docker-compose.prod.yml deploy.env deploy "deploy:$APP_DEPLOY_PATH/"
+
+      - name: Déploiement sur le serveur
+        env:
+          APP_DEPLOY_PATH: ${{ secrets.APP_DEPLOY_PATH }}
+          MODE: ${{ steps.target.outputs.mode }}
+        run: |
+          : "${APP_DEPLOY_PATH:?APP_DEPLOY_PATH vide}"
+          ssh deploy "bash -s -- $(printf '%q' "$APP_DEPLOY_PATH") $MODE" < deploy/remote-deploy.sh
