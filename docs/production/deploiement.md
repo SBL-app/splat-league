@@ -11,7 +11,7 @@ Actions, puis déploiement sur le serveur par SSH. Le serveur ne construit rien.
   (voir plus bas).
 
 Jamais depuis une PR ni depuis un fork : le dépôt est public. `scripts/check-workflow-triggers.sh` (job `ci`) échoue
-si un workflow qui lit un secret autre que `GITHUB_TOKEN` est déclenchable par `pull_request(_target)`. Le job
+si un workflow qui lit un secret autre que `GITHUB_TOKEN` est déclenchable par `pull_request(_target)` ou `workflow_run`. Le job
 `deploy` ne tourne que sur `refs/heads/main`, hors fork, dans l'environnement GitHub `production`.
 
 ## Activation : `DEPLOY_ENABLED`

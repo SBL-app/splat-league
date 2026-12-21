@@ -151,6 +151,10 @@ jobs:
         run: |
           install -d -m 700 ~/.ssh
           (umask 077 && printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::SSH_KEY manquant"
+            exit 1
+          fi
           if [ -z "$SSH_KNOWN_HOSTS" ]; then
             echo "::error::SSH_KNOWN_HOSTS manquant"
             exit 1
@@ -172,10 +176,15 @@ jobs:
       - name: Copie des fichiers
         env:
           APP_DEPLOY_PATH: ${{ secrets.APP_DEPLOY_PATH }}
-        run: rsync -rltz docker-compose.prod.yml deploy.env deploy "deploy:$APP_DEPLOY_PATH/"
+        # Vide, le rsync écrirait à la racine du serveur.
+        run: |
+          : "${APP_DEPLOY_PATH:?APP_DEPLOY_PATH vide}"
+          rsync -rltz docker-compose.prod.yml deploy.env deploy "deploy:$APP_DEPLOY_PATH/"
 
       - name: Déploiement sur le serveur
         env:
           APP_DEPLOY_PATH: ${{ secrets.APP_DEPLOY_PATH }}
           MODE: ${{ steps.target.outputs.mode }}
-        run: ssh deploy "bash -s -- $(printf '%q' "$APP_DEPLOY_PATH") $MODE" < deploy/remote-deploy.sh
+        run: |
+          : "${APP_DEPLOY_PATH:?APP_DEPLOY_PATH vide}"
+          ssh deploy "bash -s -- $(printf '%q' "$APP_DEPLOY_PATH") $MODE" < deploy/remote-deploy.sh
