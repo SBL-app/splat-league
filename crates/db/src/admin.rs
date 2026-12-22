@@ -507,11 +507,15 @@ pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
 }
 
 /// Supprime semaines et matchs d'une division tant qu'aucun match n'a quitté l'état « non planifié ».
-/// Renvoie (semaines, matchs) supprimés.
+/// Renvoie (semaines, matchs) supprimés. Jamais le conteneur de pré-saison : ses matchs libres seraient perdus.
 pub async fn clear_division_schedule(db: &Db, division_id: Uuid) -> Result<(u64, u64)> {
     let mut tx = db.begin().await?;
     let division = load_division(&mut tx, division_id).await?;
     editable(load_season(&mut tx, division.season_id).await?.status)?;
+    // Rang 0 : conteneur de pré-saison (CHECK `divisions_rank`).
+    if division.rank == 0 {
+        return Err(Error::DivisionNotFound);
+    }
     let started = sqlx::query_scalar!(
         "select exists (select 1 from matches where division_id = $1 and status <> $2)",
         division_id,
