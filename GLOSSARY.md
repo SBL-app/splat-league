@@ -12,18 +12,23 @@ Vocabulaire du projet. Les termes du modèle de base (Division, Semaine, Match, 
 
 ## Pré-saison
 
-- **Pré-saison** : phase optionnelle au début d'une saison, sans divisions, jouée en rondes suisses pour situer les équipes avant la saison régulière. `SPEC.md` §16. Dans le code : `MatchKind::Preseason` (`crates/core/src/standings.rs`).
-- **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`, après la pré-saison. Les matchs de pré-saison n'y comptent pas.
-- **Ronde suisse** : une semaine de la pré-saison. Les équipes de même bilan s'affrontent, sans revanche. `crates/core/src/swiss/pairing.rs` (`pair_swiss_round`).
-- **Seeding** : ordre de référence de la ronde 1 (division puis rang de la saison précédente, nouvelles équipes à la fin au hasard). `crates/core/src/swiss/seeding.rs` (`seed_preseason`).
-- **Bilan** : nombre de victoires (et de défaites) d'une équipe en pré-saison ; les équipes de même bilan sont appariées entre elles. `SwissStandingRow::wins` / `losses`.
-- **Buchholz** : somme des victoires des adversaires appariés, matchs non joués compris ; un bye n'apporte aucun adversaire. Deuxième critère du classement suisse. `SwissStandingRow::buchholz`.
-- **Bye** : ronde sans adversaire quand le nombre d'équipes est impair, au plus une fois par équipe ; compté comme une victoire 4-0, mais pas comme un match joué. `SwissResult::Bye`, table `preseason_byes`.
-- **Match non joué** : match de pré-saison non joué à la deadline ; ni forfait, ni report, ni sanction, ni victoire, ni défaite. `DeadlineOutcome::NotPlayed` (`crates/core/src/postpone.rs`), `SwissResult::NotPlayed`.
-- **Éligibilité** : droit d'une équipe à être placée en saison régulière (inscrite, roster d'au moins 4 joueurs, minimum de matchs joués si la pré-saison est obligatoire). `check_preseason_eligibility` (`crates/core/src/swiss/eligibility.rs`).
-- **Forçage d'éligibilité** : décision de l'admin qui contourne le minimum de matchs d'une équipe, mais pas le roster minimum ni l'inscription. `EligibilityInput::forced`.
-- **Proposition de placement** : répartition suggérée des équipes en divisions d'après le classement suisse, avec les colonnes « à placer » et « non éligible » ; elle n'a d'effet qu'une fois validée par l'admin. `propose_placement` (`crates/core/src/swiss/placement.rs`).
-- **Conteneur de pré-saison** : ligne de `divisions` de type `preseason` (`rank = 0`), non classée et non affichée comme une division, qui porte les semaines et les matchs de la pré-saison.
+Règles : `SPEC.md` §16. Le code suit encore les anciennes règles (rondes suisses, `crates/core/src/swiss/`) tant que les tickets de l'ADR 0004 ne sont pas livrés.
+
+- **Pré-saison** : phase optionnelle avant la saison régulière, où les matchs confirment ou contredisent le niveau estimé des équipes.
+- **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`. Les matchs de pré-saison n'y comptent pas.
+- **Seeding** : liste ordonnée de toutes les équipes, coupée en divisions. Le **premier seeding** précède les matchs, le **second seeding** fixe les divisions de la saison régulière.
+- **Division provisoire** : tranche du premier seeding. Repère de niveau, pas une inscription en division.
+- **Classement prévu** / **classement actuel** : ordre du premier seeding / ordre par Elo après les matchs. Réservés au staff.
+- **Elo** : estimation du niveau d'une équipe, qui part du premier seeding et se recalcule sur tous les matchs de pré-saison.
+- **Match proposé** : match choisi par l'outil, ajusté par l'admin, puis publié. Un par équipe et par semaine.
+- **Match libre** : match de pré-saison convenu entre deux capitaines. Sans limite.
+- **Intention** : raison d'un match proposé, « confirmer le niveau » ou « tester la limite ». Réservée au staff.
+- **Résultat inattendu** : victoire contre une équipe prévue au-dessus, ou défaite contre une équipe prévue en dessous.
+- **Repos** : semaine sans match proposé quand le nombre d'équipes est impair. Ne rapporte rien. Remplace le « bye ».
+- **Match non joué** : match de pré-saison non joué à l'échéance ; sans forfait, report, sanction ni effet sur l'Elo. `DeadlineOutcome::NotPlayed` (`crates/core/src/postpone.rs`).
+- **Éligibilité** : droit d'une équipe à être placée en saison régulière (inscrite, roster d'au moins 4 joueurs, minimum de matchs joués si la pré-saison est obligatoire).
+- **Forçage d'éligibilité** : décision de l'admin qui contourne le minimum de matchs d'une équipe, mais pas le roster minimum ni l'inscription.
+- **Conteneur de pré-saison** : ligne de `divisions` de type `preseason` (`rank = 0`), non affichée comme une division, qui porte les semaines et les matchs de la pré-saison.
 
 ## Import SplatNet 3
 
