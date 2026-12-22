@@ -310,10 +310,6 @@ main:focus { outline: none; }
 .stack { display: grid; gap: var(--space-2); max-width: 30rem; }
 .stack label { display: grid; gap: var(--space-1); }
 .error, button.danger { color: var(--color-danger); }
-.placement-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-2); }
-.placement-column { background: var(--color-surface); border: 1px solid var(--color-border); padding: var(--space-2); }
-.placement-column ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
-.placement-small { color: var(--color-danger); font-weight: bold; }
 .semaine-form fieldset { margin-bottom: var(--space-2); border: 1px solid var(--color-border); }
 .semaine-stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-1); }
 .semaines-table th, .semaines-table td { text-align: left; }

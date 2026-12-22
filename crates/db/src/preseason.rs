@@ -7,7 +7,7 @@
 //!
 //! Contrat : le rôle admin est contrôlé par l'appelant.
 //!
-//! Le classement suisse ([`preseason_standings`]) ne sert plus qu'aux écrans que #224 et #227 remplacent.
+//! Le classement suisse ([`preseason_standings`]) ne sert plus qu'à la page publique que #227 remplace.
 
 use std::collections::{HashMap, HashSet};
 
@@ -138,13 +138,13 @@ async fn participants(conn: &mut PgConnection, season_id: Uuid) -> Result<Vec<(U
 
 /// Ce que les semaines publiées apprennent au classement suisse.
 #[derive(Default)]
-pub(crate) struct History {
+struct History {
     results: Vec<SwissResult<Uuid>>,
     /// Équipes apparaissant dans un match ou un repos.
     teams: HashSet<Uuid>,
 }
 
-pub(crate) async fn history(conn: &mut PgConnection, container: Uuid) -> Result<History> {
+async fn history(conn: &mut PgConnection, container: Uuid) -> Result<History> {
     let ms = division_matches(&mut *conn, container).await?;
     let score = scores(&mut *conn, &ms).await?;
     let byes = sqlx::query_scalar!(
@@ -170,7 +170,7 @@ pub(crate) async fn history(conn: &mut PgConnection, container: Uuid) -> Result<
     Ok(h)
 }
 
-pub(crate) fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
+fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
     let mut teams: Vec<Uuid> = ids.iter().copied().chain(h.teams.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
     teams.sort();
     compute_swiss_standings(&teams, &h.results).map_err(|e| Error::InvalidSetting(e.to_string()))

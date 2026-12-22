@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as badges %}
+{% block title %}{{ title }} – {{ data.overview.season.name }} – Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/admin-seeding.css"><script src="/admin-seeding.js" defer></script>{% endblock %}
+{% block content %}
+{% call ui::page_header(title, data.overview.season.name.as_str(), crumbs) %}{% endcall %}
+
+{% if vue != Vue::Simple %}
+<nav class="seeding-tabs" aria-label="Étapes du seeding">
+  <a class="btn {% if vue == Vue::Avant %}btn-primary{% else %}btn-secondary{% endif %}" href="{{ path }}?vue=avant"{% if vue == Vue::Avant %} aria-current="page"{% endif %}>1. Avant les matchs</a>
+  {% if data.first.saved %}
+  <a class="btn {% if vue == Vue::Apres %}btn-primary{% else %}btn-secondary{% endif %}" href="{{ path }}?vue=apres"{% if vue == Vue::Apres %} aria-current="page"{% endif %}>2. Après les matchs</a>
+  {% else %}
+  <span class="btn btn-secondary" aria-disabled="true">2. Après les matchs</span>
+  {% endif %}
+</nav>
+{% endif %}
+
+{% if saved %}<p class="seeding-notice" role="status">{% if vue == Vue::Avant %}Premier seeding enregistré.{% else %}Divisions validées.{% endif %}</p>{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+
+{% if let Some(c) = confirm %}
+<form method="post" action="{{ path }}" class="card seeding-confirm">
+  <input type="hidden" name="vue" value="{{ vue.as_str() }}">
+  <input type="hidden" name="version" value="{{ version }}">
+  {% for l in lignes %}<input type="hidden" name="l" value="{% match l %}{% when Ligne::Division with { .. } %}division{% when Ligne::Equipe with { team, .. } %}{{ team.id }}{% when Ligne::Reste(_) %}reste{% endmatch %}">{% endfor %}
+  <h2>Valider ces divisions ?</h2>
+  <ul>
+    {% for (name, n, created) in c.divisions %}<li><strong>{{ name }}</strong> : {{ self::teams_label(n) }}{% if *created %} {% call badges::status_badge("info") %}sera créée{% endcall %}{% endif %}</li>{% endfor %}
+  </ul>
+  {% if !c.left_empty.is_empty() %}<p><strong>Laissées vides :</strong> {{ c.left_empty.join(", ") }}. Elles sont conservées ; il faudra les supprimer avant de démarrer la saison.</p>{% endif %}
+  {% if !c.unplaced.is_empty() %}<p><strong>Sans division :</strong> {{ c.unplaced.join(", ") }}.</p>{% endif %}
+  {% if !c.ineligible.is_empty() %}
+  <p><strong>Placées bien que non éligibles :</strong></p>
+  <ul>{% for (name, reason) in c.ineligible %}<li>{{ name }} : {{ reason }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p class="field-hint">Seule la division de chaque équipe est enregistrée, pas l'ordre à l'intérieur d'une division.</p>
+  <p class="seeding-actions">
+    {% call ui::button(name="op", value="confirmer") %}Valider les divisions{% endcall %}
+    {% call ui::button(variant="secondary", name="op", value="modifier") %}Revenir à la liste{% endcall %}
+  </p>
+</form>
+{% else %}
+
+{% if !empty.is_empty() %}
+<section class="seeding-notice" aria-labelledby="vides">
+  <h2 id="vides">Divisions sans équipe</h2>
+  <p>Une saison ne démarre pas avec une division vide.</p>
+  <ul>
+    {% for (id, division, deletable) in empty %}
+    <li>{{ division }}
+      {% if *deletable %}<form method="post" action="/admin/saisons/{{ data.overview.season.id }}/divisions/{{ id }}/supprimer">{% call ui::button(variant="danger") %}Supprimer {{ division }}{% endcall %}</form>
+      {% else %}(calendrier généré ou saison commencée){% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if late %}
+<p class="seeding-notice">Premier seeding figé depuis la publication de la première semaine. Une équipe inscrite ensuite peut encore y être insérée.</p>
+{% else if !editable %}
+<p class="seeding-notice">Lecture seule : {% if vue == Vue::Avant %}la saison a commencé{% else %}la saison est terminée ou les calendriers sont générés{% endif %}.</p>
+{% else %}
+<p class="seeding-help">
+  <span class="seeding-js">Fais glisser une équipe ou une limite de division par sa poignée ⠿, ou utilise les flèches.</span>
+  <noscript>Utilise les flèches pour déplacer une équipe ou une limite de division.</noscript>
+  {% match vue %}
+  {% when Vue::Avant %}Ce classement est le point de départ de l'Elo et décide des premiers matchs. Il sera figé à la publication de la première semaine.{% if !data.first.saved %} <strong>Rien n'est encore enregistré</strong> : la liste est préremplie d'après la saison précédente.{% endif %}
+  {% when Vue::Apres %}Choisis une équipe pour voir ce qui explique son évolution.
+  {% when Vue::Simple %}{% if !data.placed() %}<strong>Rien n'est encore enregistré</strong> : la liste est préremplie d'après la saison précédente.{% endif %}
+  {% endmatch %}
+</p>
+{% if vue == Vue::Apres && data.placed() && !saved %}<p class="seeding-notice">Des équipes ont déjà une division : <a href="{{ path }}?vue=apres&amp;base=enregistre">voir le placement enregistré</a>.</p>{% endif %}
+{% endif %}
+{% if !liste.rest.is_empty() %}<p><a href="#reste">{{ self::teams_label(&liste.rest.len()) }} à placer</a></p>{% endif %}
+
+<div class="seeding-layout">
+{% if editable %}
+<form method="post" action="{{ path }}" id="seeding-form" autocomplete="off" novalidate{% if modified %} data-modified{% endif %}>
+  {# Bouton par défaut de la touche Entrée dans un champ « Place ». #}
+  <button class="seeding-sr" name="op" value="placer" tabindex="-1" aria-hidden="true">Placer</button>
+  <input type="hidden" name="vue" value="{{ vue.as_str() }}">
+  <input type="hidden" name="version" value="{{ version }}">
+  <div class="seeding-actions">
+    {% if vue == Vue::Apres %}
+    <span id="ordre">Ordre affiché :</span>
+    <button class="btn btn-secondary" name="op" value="base:actuel" aria-pressed="{{ base == Some(Base::Actuel) }}">Classement actuel</button>
+    <button class="btn btn-secondary" name="op" value="base:prevu" aria-pressed="{{ base == Some(Base::Prevu) }}">Classement prévu</button>
+    {% endif %}
+    {% call ui::button(variant="secondary", name="op", value="ajouter") %}Ajouter une division{% endcall %}
+    {% if !liste.rest.is_empty() %}{% call ui::button(variant="secondary", name="op", value="tout-placer") %}Placer toutes les équipes restantes{% endcall %}{% endif %}
+  </div>
+{% else %}
+<div>
+{% endif %}
+  <ol class="seeding-list" id="liste">
+    {% for l in lignes %}
+    {% match l %}
+    {% when Ligne::Division with { index, title, size, scheduled } %}
+    <li class="seeding-division" id="limite-{{ index }}" data-limite="{{ index }}" data-title="{{ title }}">
+      {% if editable %}<input type="hidden" name="l" value="division">{% if *index > 0 %}<span class="seeding-grip" aria-hidden="true" title="Déplacer la limite">⠿</span>{% endif %}{% endif %}
+      <h2>{{ title }} <small class="seeding-count">{{ self::teams_label(size) }}</small>{% if *scheduled %} {% call badges::status_badge("neutral") %}calendrier généré{% endcall %}{% endif %}</h2>
+      {% if editable && *index > 0 %}
+      <span class="seeding-moves">
+        <button name="op" value="haut:limite-{{ index }}" formaction="{{ path }}#limite-{{ index }}" aria-label="Monter la limite de {{ title }}">↑</button>
+        <button name="op" value="bas:limite-{{ index }}" formaction="{{ path }}#limite-{{ index }}" aria-label="Descendre la limite de {{ title }}">↓</button>
+        <button name="op" value="supprimer:{{ index }}" aria-label="Supprimer la limite de {{ title }}" title="Supprimer cette limite">✕</button>
+      </span>
+      {% endif %}
+    </li>
+    {% when Ligne::Reste(n) %}
+    <li class="seeding-division seeding-rest" id="reste" data-reste data-title="À placer">
+      {% if editable %}<input type="hidden" name="l" value="reste">{% endif %}
+      <h2>À placer <small class="seeding-count">{{ self::teams_label(n) }}</small></h2>
+    </li>
+    {% when Ligne::Equipe with { place, team } %}
+    {% let t = team %}
+    <li class="seeding-row" id="e-{{ t.id }}" data-id="{{ t.id }}">
+      {% if editable %}<input type="hidden" name="l" value="{{ t.id }}"><span class="seeding-grip" aria-hidden="true" title="Déplacer">⠿</span>{% endif %}
+      <span class="seeding-num">{% if let Some(p) = place %}{{ p }}{% else %}–{% endif %}</span>
+      <span class="seeding-name">
+        <a href="#detail-{{ t.id }}">{{ t.name }}</a>
+        <small>{% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}Prévue {{ self::nth(c.expected_rank.clone()) }}, D{{ c.expected_division }} · actuelle {{ self::nth(c.current_rank.clone()) }}{% else %}Hors du premier seeding{% endif %}{% else %}{{ t.history() }}{% endif %}</small>
+        {% if t.small() %}<small class="seeding-warn">Roster incomplet : {{ t.roster_size }} joueur(s)</small>
+        {% else if vue == Vue::Apres %}{% if let Some(r) = t.ineligible %}<small class="seeding-warn">Non éligible : {{ r }}</small>{% else if t.forced %}<small>Éligibilité forcée</small>{% endif %}{% endif %}
+      </span>
+      {% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}
+      {% if c.current_rank < c.expected_rank %}<span class="seeding-gap seeding-up"><span aria-hidden="true">▲ {{ c.expected_rank - c.current_rank }}</span><span class="seeding-sr">{{ c.expected_rank - c.current_rank }} place(s) de mieux que prévu</span></span>
+      {% else if c.current_rank > c.expected_rank %}<span class="seeding-gap seeding-down"><span aria-hidden="true">▼ {{ c.current_rank - c.expected_rank }}</span><span class="seeding-sr">{{ c.current_rank - c.expected_rank }} place(s) de moins que prévu</span></span>
+      {% else %}<span class="seeding-gap"><span aria-hidden="true">=</span><span class="seeding-sr">comme prévu</span></span>{% endif %}
+      {% endif %}{% endif %}
+      {% if editable %}
+      <span class="seeding-moves">
+        <button name="op" value="haut:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}" aria-label="Monter {{ t.name }}">↑</button>
+        <button name="op" value="bas:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}" aria-label="Descendre {{ t.name }}">↓</button>
+      </span>
+      {% else if late && place.is_none() %}
+      <details class="seeding-late">
+        <summary>Insérer dans le seeding</summary>
+        <form method="post" action="{{ path }}">
+          <input type="hidden" name="vue" value="avant"><input type="hidden" name="version" value="{{ version }}">
+          <input type="hidden" name="equipe" value="{{ t.id }}">
+          {% let fid = format!("position-{}", t.id) %}
+          {% call ui::field("Place", fid.as_str(), "Définitif : une fois insérée, l'équipe ne se déplace plus.") %}
+          <select id="{{ fid }}" name="position" required aria-describedby="{{ fid }}-hint">
+            <option value="">Choisir…</option>
+            {% for (division, places) in self.late_places() %}
+            <optgroup label="{{ division }}">{% for (value, label) in places %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</optgroup>
+            {% endfor %}
+          </select>
+          {% endcall %}
+          {% call ui::button(name="op", value="inserer") %}Insérer {{ t.name }}{% endcall %}
+        </form>
+      </details>
+      {% endif %}
+    </li>
+    {% endmatch %}
+    {% endfor %}
+  </ol>
+  <p id="seeding-live" class="seeding-sr" role="status"></p>
+{% if editable %}
+  <div class="seeding-save">
+    <p id="seeding-dirty"{% if !modified %} hidden{% endif %}>Modifications non enregistrées. <a href="{{ path }}?vue={{ vue.as_str() }}">Annuler</a></p>
+    {% if vue == Vue::Avant %}{% call ui::button(name="op", value="enregistrer") %}Enregistrer le premier seeding{% endcall %}
+    {% else %}{% call ui::button(name="op", value="valider") %}Valider les divisions…{% endcall %}{% endif %}
+  </div>
+</form>
+{% else %}
+</div>
+{% endif %}
+
+<aside class="seeding-detail" id="detail" aria-label="Détail de l'équipe">
+  <p class="seeding-hint">Choisis une équipe pour afficher son détail.</p>
+  {% for id in data.all %}
+  {% let t = self.team(id) %}
+  <section id="detail-{{ t.id }}" tabindex="-1" aria-labelledby="nom-{{ t.id }}">
+    <a class="seeding-close" href="#e-{{ t.id }}">Fermer<span class="seeding-sr"> le détail de {{ t.name }}</span></a>
+    <h2 id="nom-{{ t.id }}">{{ t.name }}</h2>
+    {% if vue == Vue::Apres %}{% include "admin/seeding_detail.html" %}
+    {% else %}<p>{{ t.history() }}.</p>{% endif %}
+    <p{% if t.small() %} class="seeding-warn"{% endif %}>Roster : {{ t.roster_size }} joueur(s){% if t.small() %}, {{ splat_core::roster::ROSTER_MIN }} au minimum{% endif %}.</p>
+    {% if editable %}
+    <div class="seeding-actions">
+      <label>Place <input form="seeding-form" name="place-{{ t.id }}" type="number" min="1" inputmode="numeric"></label>
+      <button class="btn btn-secondary" form="seeding-form" name="op" value="placer" formaction="{{ path }}#e-{{ t.id }}">Placer</button>
+      <button class="btn btn-ghost" form="seeding-form" name="op" value="retirer:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Remettre à placer</button>
+      {% if vue == Vue::Apres && data.not_started() %}
+      {% if t.forced %}<button class="btn btn-ghost" form="seeding-form" name="op" value="annuler:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Annuler le forçage</button>
+      {% else if t.ineligible.is_some() && !t.small() %}<button class="btn btn-ghost" form="seeding-form" name="op" value="forcer:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Forcer l'éligibilité</button>{% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endfor %}
+</aside>
+</div>
+{% endif %}
+{% endblock %}

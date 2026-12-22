@@ -7,7 +7,7 @@ use splat_db::preseason::{create_preseason, generate_week_draft};
 use splat_db::preseason_placement::PlacementOutcome;
 use splat_db::scores::{Outcome, staff_set_result};
 use splat_db::second_seeding::*;
-use splat_db::seeding::save_first_seeding;
+use splat_db::seeding::{insert_late_team, save_first_seeding, seeding_version};
 use splat_db::{Error, MatchOrigin};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -28,7 +28,7 @@ async fn setup(db: PgPool, sizes: &[usize]) -> (Seed, Uuid, Vec<Uuid>, Uuid, Uui
     }
     let container = create_preseason(&s.db, season).await.unwrap().division_id;
     let week = sqlx::query_scalar("select id from weeks where index = 1").fetch_one(&s.db).await.unwrap();
-    save_first_seeding(&s.db, season, &teams, sizes).await.unwrap();
+    save_first_seeding(&s.db, season, &teams, sizes, None).await.unwrap();
     (s, season, teams, container, week)
 }
 
@@ -83,7 +83,7 @@ async fn comparaison_et_correction_d_un_score(db: PgPool) {
 async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     let (s, season, t, ..) = setup(db, &[2, 2]).await;
     let d1 = s.division(season, 1).await;
-    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes).await;
+    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes, None).await;
     let placement = async || -> Vec<(Uuid, Option<i32>)> {
         sqlx::query_as("select st.id, d.rank from season_teams st left join divisions d on d.id = st.division_id order by st.created_at, st.id")
             .fetch_all(&s.db)
@@ -110,7 +110,7 @@ async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1, ..Default::default() });
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 2);
 
-    // Limites d'`assign_season_teams` : calendrier généré, statut de la saison.
+    // Limites : calendrier généré, statut de la saison.
     s.week(d1, 1, "regular").await;
     assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::ScheduleExists)));
     s.set_status(season, "running").await;
@@ -135,7 +135,7 @@ async fn divisions_en_trop_signalees_et_conservees(db: PgPool) {
         .execute(&s.db)
         .await
         .unwrap();
-    let out = validate_second_seeding(&s.db, season, &t, &[3, 3]).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &t, &[3, 3], None).await.unwrap();
     assert_eq!((out.placed, out.unplaced), (6, 0));
     assert_eq!(out.empty_divisions, [(divisions[2], "D3".to_string()), (divisions[3], "D4".to_string())]);
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 4);
@@ -149,6 +149,31 @@ async fn sans_pre_saison(db: PgPool) {
     let season = s.season("S1", "registration", "2027-02-01").await;
     let a = s.team_with_players(season, "A", None, 4).await.0;
     assert!(matches!(seeding_comparison(&s.db, season).await, Err(Error::PreseasonSeedingMissing)));
-    let out = validate_second_seeding(&s.db, season, &[a], &[1]).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &[a], &[1], None).await.unwrap();
     assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
+}
+
+/// Deux admins partis du même état : le second est refusé, rien n'est écrasé.
+#[sqlx::test]
+async fn modification_concurrente_refusee(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[2, 2]).await;
+    let version = async || seeding_version(&s.db, season).await.unwrap();
+    let v = version().await;
+    // Une inscription ne gêne pas ; un nouvel ordre, si.
+    let late = s.team_with_players(season, "Tardive", None, 4).await.0;
+    save_first_seeding(&s.db, season, &[t[1], t[0], t[2], t[3]], &[2, 2], Some(&v)).await.unwrap();
+    assert!(matches!(save_first_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await, Err(Error::SeedingConflict)));
+    assert!(matches!(insert_late_team(&s.db, season, late, 1, 1, Some(&v)).await, Err(Error::SeedingConflict)));
+    let v = version().await;
+    save_first_seeding(&s.db, season, &[t[1], t[0], t[2], t[3]], &[1, 3], Some(&v)).await.unwrap();
+    assert_ne!(version().await, v, "les effectifs comptent aussi");
+
+    let v = version().await;
+    validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await.unwrap();
+    let r = validate_second_seeding(&s.db, season, &t, &[4], Some(&v)).await;
+    assert!(matches!(r, Err(Error::SeedingConflict)));
+    assert_eq!(
+        s.count("select count(*) from season_teams st join divisions d on d.id = st.division_id where d.rank = 2").await,
+        2
+    );
 }

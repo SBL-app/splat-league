@@ -8,7 +8,7 @@
 <p>Ligue {{ overview.league.name }} — statut : <strong>{{ overview.season.status.label() }}</strong> — premier lundi
   {{ overview.season.first_monday.to_jiff() }} — {{ overview.season.catchup_weeks }} semaine(s) de rattrapage —
   {{ overview.unplaced_team_count }} équipe(s) non placée(s).</p>
-<p><a href="/admin/saisons/{{ sid }}/placement">Placement des équipes</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clôture</a></p>
+<p><a href="/admin/saisons/{{ sid }}/placement">{% if preseason.config.is_some() %}Seeding et placement{% else %}Placement des équipes{% endif %}</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clôture</a></p>
 
 {% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
 
@@ -37,7 +37,7 @@
   </form>
   {% if ps.config.is_some() %}
   <h3>Semaines</h3>
-  <p>Les matchs proposés restent un brouillon, réservé au staff, jusqu'à leur publication. Le premier seeding doit être enregistré avant.</p>
+  <p>Les matchs proposés restent un brouillon, réservé au staff, jusqu'à leur publication. Le <a href="/admin/saisons/{{ sid }}/placement?vue=avant">premier seeding</a> doit être enregistré avant.</p>
   {% if ps.rounds.is_empty() %}
   <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/1">
     {% call ui::button(name="op", value="generer") %}Générer le brouillon de la semaine 1{% endcall %}

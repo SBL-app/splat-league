@@ -88,8 +88,39 @@ fn to_usize(sizes: Vec<i32>) -> Vec<usize> {
     sizes.into_iter().map(|n| n as usize).collect()
 }
 
+/// Empreinte du seeding et du placement enregistrés (places, effectifs, divisions). À lire **avant** les données à
+/// modifier, puis à rendre à l'écriture : une modification faite entre-temps y est refusée ([`Error::SeedingConflict`]).
+pub async fn seeding_version(db: &Db, season_id: Uuid) -> Result<String> {
+    version(&mut *db.acquire().await?, season_id).await
+}
+
+async fn version(conn: &mut PgConnection, season_id: Uuid) -> Result<String> {
+    // Une équipe ni classée ni placée n'y figure pas : une inscription ne gêne pas l'admin en train de classer.
+    sqlx::query_scalar!(
+        r#"select md5(concat_ws('|', coalesce(s.preseason_division_sizes::text, '-'),
+                  (select string_agg(concat_ws(':', st.id, coalesce(st.preseason_seed, 0), st.division_id), ',' order by st.id)
+                   from season_teams st
+                   where st.season_id = s.id and (st.preseason_seed is not null or st.division_id is not null)),
+                  (select string_agg(concat_ws(':', d.id, d.rank), ',' order by d.id)
+                   from divisions d where d.season_id = s.id and d.kind = 'division'))) as "version!"
+           from seasons s where s.id = $1"#,
+        season_id
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::SeasonNotFound)
+}
+
+/// À appeler saison verrouillée. `None` : pas de contrôle.
+pub(crate) async fn check_version(conn: &mut PgConnection, season_id: Uuid, expected: Option<&str>) -> Result<()> {
+    match expected {
+        Some(v) if version(conn, season_id).await? != v => Err(Error::SeedingConflict),
+        _ => Ok(()),
+    }
+}
+
 /// Liste ordonnée coupée en divisions : chaque équipe une fois, aucune division vide, somme des effectifs exacte.
-pub(crate) fn check_split(order: &[Uuid], division_sizes: &[usize]) -> Result<()> {
+pub fn check_split(order: &[Uuid], division_sizes: &[usize]) -> Result<()> {
     let invalid = |m: &str| Err(Error::InvalidSetting(m.into()));
     if order.iter().collect::<HashSet<_>>().len() != order.len() {
         return invalid("une équipe figure deux fois dans le seeding");
@@ -111,8 +142,14 @@ pub(crate) fn ensure_not_started(status: SeasonStatus) -> Result<()> {
 }
 
 /// Remplace le premier seeding. `order` : équipes placées, la meilleure d'abord ; les autres restent « à placer ».
-/// Refusé une fois figé.
-pub async fn save_first_seeding(db: &Db, season_id: Uuid, order: &[Uuid], division_sizes: &[usize]) -> Result<()> {
+/// Refusé une fois figé. `expected` : voir [`seeding_version`].
+pub async fn save_first_seeding(
+    db: &Db,
+    season_id: Uuid,
+    order: &[Uuid],
+    division_sizes: &[usize],
+    expected: Option<&str>,
+) -> Result<()> {
     check_split(order, division_sizes)?;
     let mut tx = db.begin().await?;
     let s = lock_season(&mut tx, season_id).await?;
@@ -123,6 +160,7 @@ pub async fn save_first_seeding(db: &Db, season_id: Uuid, order: &[Uuid], divisi
     if frozen(&mut tx, season_id).await? {
         return Err(Error::PreseasonSeedingFrozen);
     }
+    check_version(&mut tx, season_id, expected).await?;
     let known: HashSet<Uuid> = sqlx::query_scalar!("select id from season_teams where season_id = $1", season_id)
         .fetch_all(&mut *tx)
         .await?
@@ -156,9 +194,18 @@ async fn frozen(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
 
 /// Insère une équipe encore « à placer » dans le seeding enregistré, même figé : place `position` (1-based) de la
 /// division provisoire `division` (1 = D1), dont l'effectif augmente d'une équipe. Elle joue dès le brouillon suivant.
-pub async fn insert_late_team(db: &Db, season_id: Uuid, season_team_id: Uuid, division: usize, position: usize) -> Result<()> {
+/// `expected` : voir [`seeding_version`].
+pub async fn insert_late_team(
+    db: &Db,
+    season_id: Uuid,
+    season_team_id: Uuid,
+    division: usize,
+    position: usize,
+    expected: Option<&str>,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     ensure_not_started(lock_season(&mut tx, season_id).await?.status)?;
+    check_version(&mut tx, season_id, expected).await?;
     let mut sizes = division_sizes(&mut tx, season_id).await?;
     let placed = sqlx::query_scalar!(
         r#"select (preseason_seed is not null) as "placed!" from season_teams where id = $1 and season_id = $2"#,

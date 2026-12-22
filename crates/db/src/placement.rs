@@ -1,6 +1,6 @@
-//! Placement des équipes inscrites dans les divisions.
+//! Placement des équipes inscrites dans les divisions. Validation : [`crate::second_seeding::validate_second_seeding`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use splat_core::roster::meets_roster_minimum;
 use uuid::Uuid;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 use sqlx::PgConnection;
 
 use crate::admin::load_season;
-use crate::{Db, Error, Result, Season, SeasonStatus};
+use crate::{Db, Error, Result, Season};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviousDivision {
@@ -118,20 +118,8 @@ struct TeamRow {
     size: i64,
 }
 
-/// Seule écriture de `season_teams.division_id`. Tout ou rien ; la dernière affectation d'une équipe l'emporte.
-pub async fn assign_season_teams(db: &Db, season_id: Uuid, assignments: &[(Uuid, Option<Uuid>)]) -> Result<()> {
-    let mut tx = db.begin().await?;
-    let season = load_season(&mut tx, season_id).await?;
-    if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
-        return Err(Error::SeasonNotEditable(season.status));
-    }
-    assign_in_tx(&mut tx, &season, assignments).await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-/// Corps de [`assign_season_teams`], sans la règle de statut (portée par l'appelant), dans sa transaction.
-/// Renvoie (équipes placées, équipes remises « à placer ») par l'appel.
+/// Seule écriture de `season_teams.division_id`. Tout ou rien, dans la transaction de l'appelant, qui contrôle le
+/// statut de la saison et fournit des divisions de cette saison. Renvoie (équipes placées, équipes remises « à placer »).
 pub(crate) async fn assign_in_tx(
     tx: &mut PgConnection,
     season: &Season,
@@ -148,31 +136,10 @@ pub(crate) async fn assign_in_tx(
     .into_iter()
     .map(|r| (r.id, r.division_id))
     .collect();
-    let div_ids: HashSet<Uuid> = sqlx::query_scalar!(
-        "select id from divisions where season_id = $1 and organization_id = $2 and kind = 'division'",
-        season_id,
-        season.organization_id
-    )
-    .fetch_all(&mut *tx)
-    .await?
-    .into_iter()
-    .collect();
-    for (st, div) in assignments {
-        if !current.contains_key(st) {
-            return Err(Error::UnknownSeasonTeam(*st));
-        }
-        if let Some(d) = div
-            && !div_ids.contains(d)
-        {
-            return Err(Error::DivisionMismatch { kind: "division", id: *d });
-        }
+    if let Some((st, _)) = assignments.iter().find(|(st, _)| !current.contains_key(st)) {
+        return Err(Error::UnknownSeasonTeam(*st));
     }
-    let mut final_by_team: Vec<(Uuid, Option<Uuid>)> = vec![];
-    for (st, div) in assignments {
-        final_by_team.retain(|(x, _)| x != st);
-        final_by_team.push((*st, *div));
-    }
-    let changes: Vec<(Uuid, Option<Uuid>)> = final_by_team.into_iter().filter(|(id, to)| current[id] != *to).collect();
+    let changes: Vec<(Uuid, Option<Uuid>)> = assignments.iter().copied().filter(|(id, to)| current[id] != *to).collect();
     let touched: Vec<Uuid> = changes.iter().flat_map(|(id, to)| [current[id], *to]).flatten().collect();
     if !touched.is_empty() {
         let with_weeks = sqlx::query_scalar!("select exists (select 1 from weeks where division_id = any($1))", &touched)
