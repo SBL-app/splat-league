@@ -254,7 +254,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 - Mouvements **libres et sans quota** pendant la pré-saison (§5), avec un minimum de **4 joueurs**. Une équipe à moins de 4 joueurs n'entre pas en pré-saison.
 - Accès à la saison régulière : un minimum de matchs joués, réglable (⌈semaines / 2⌉ par défaut). Les repos et les matchs non joués ne comptent pas.
 - **Forçage d'éligibilité** par l'admin, équipe par équipe : contourne le minimum de matchs, pas le minimum de 4 joueurs. Le motif d'inéligibilité est affiché tel quel dans l'écran de seeding.
-- **Minimum hors d'atteinte** : quand les matchs proposés restants ne suffisent plus (repos, match non joué), le staff et les capitaines sont prévenus, une seule fois par équipe. L'équipe peut jouer un match libre ; sinon le staff décide par le forçage. Calculé seulement sur les semaines publiées, et le message aux capitaines ne dit rien du seeding ni de l'Elo.
+- **Minimum hors d'atteinte** : quand les matchs qui restent à jouer (proposés, ou libres déjà acceptés) ne suffisent plus (repos, match non joué), le staff et les capitaines sont prévenus, une seule fois par équipe. L'équipe peut jouer un match libre ; sinon le staff décide par le forçage. Calculé seulement sur les semaines publiées, et le message aux capitaines ne dit rien du seeding ni de l'Elo.
 - **Joueur lié à SplatNet**, si l'organisation l'exige (§13) : vérifié à l'inscription, il sert dès la pré-saison. Le déliage du dernier joueur lié alerte aussi pendant les inscriptions.
 
 ### Visibilité

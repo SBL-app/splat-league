@@ -8,9 +8,9 @@
 		output stdout
 		# Jetons des liens d'invitation et d'inscription exceptionnelle : jamais dans le journal, retour OAuth compris.
 		format filter {
-			request>uri regexp "(invitations|inscriptions)(/|%2F)[A-Za-z0-9_-]+" "$1$2***"
-			request>headers>Referer regexp "(invitations|inscriptions)(/|%2F)[A-Za-z0-9_-]+" "$1$2***"
-			resp_headers>Location regexp "(invitations|inscriptions)(/|%2F)[A-Za-z0-9_-]+" "$1$2***"
+			request>uri regexp "(?i)(invitations|inscriptions)(/|%(?:25)*2F)[A-Za-z0-9_-]+" "$1$2***"
+			request>headers>Referer regexp "(?i)(invitations|inscriptions)(/|%(?:25)*2F)[A-Za-z0-9_-]+" "$1$2***"
+			resp_headers>Location regexp "(?i)(invitations|inscriptions)(/|%(?:25)*2F)[A-Za-z0-9_-]+" "$1$2***"
 			wrap json
 		}
 	}

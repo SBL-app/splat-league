@@ -51,6 +51,13 @@ pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Sea
     .ok_or(Error::SeasonNotFound)
 }
 
+/// Sérialise l'inscription d'une équipe et la génération des calendriers. À prendre en premier, avant toute lecture.
+/// `no key` : compatible avec les clés étrangères des écritures de roster concurrentes, donc sans interblocage avec elles.
+pub(crate) async fn lock_season_registration(conn: &mut PgConnection, season_id: Uuid) -> Result<()> {
+    sqlx::query!("select id from seasons where id = $1 for no key update", season_id).fetch_optional(conn).await?;
+    Ok(())
+}
+
 pub(crate) async fn load_division(conn: &mut PgConnection, id: Uuid) -> Result<Division> {
     sqlx::query_as!(
         Division,

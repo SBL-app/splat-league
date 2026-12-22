@@ -515,7 +515,10 @@ async fn minimum_hors_d_atteinte_annonce_au_staff_et_au_capitaine(db: sqlx::PgPo
     warn_unreachable_minimum(&w.s.db, at("2027-01-25T12:00:00Z")).await.unwrap();
     w.events().await;
     let log = w.fake.0.lock().unwrap();
-    assert!(log.dms.len() == 4 && log.dms[2..].iter().all(|d| d.1.contains("terminée") && !d.1.contains("match libre")));
+    assert!(
+        log.dms.len() == 4
+            && log.dms[2..].iter().all(|d| d.1.contains("terminée") && !d.1.contains("match libre") && !d.1.contains("comptés"))
+    );
 }
 
 /// 18 matchs aux noms longs, panne au deuxième message : la reprise ne répète ni le premier ni aucun match.

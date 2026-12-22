@@ -138,6 +138,7 @@ async fn minimum_hors_d_atteinte_signale_une_fois(db: PgPool) {
         let all = s.events().await.into_iter().filter(|e| e.0 == "preseason.minimum_unreachable");
         all.map(|e| (e.1["season_team_id"].as_str().unwrap().parse().unwrap(), e.1)).collect()
     };
+    save_first_seeding(&s.db, season, &t, &[5], None).await.unwrap();
     // Semaine 1 : T0-T1 et T2-T3 non joués, T4 au repos. Il reste 2 semaines : minimum encore possible.
     s.publish(weeks[0]).await;
     proposed(&s, container, weeks[0], t[0], t[1], "not_played").await;
@@ -181,4 +182,97 @@ async fn minimum_nul_jamais_signale(db: PgPool) {
     s.team_with_players(season, "A", None, 4).await;
     sqlx::query("update seasons set preseason_min_matches = 0").execute(&s.db).await.unwrap();
     assert_eq!(warn_unreachable_minimum(&s.db, at("2027-01-25T10:00:00Z")).await.unwrap(), 0);
+}
+
+/// Minimum 2, semaines 1 et 2 publiées sans match pour A : il ne lui reste que la semaine 3. Renvoie (saison, conteneur,
+/// semaines, A, B) ; l'équipe B est à l'éligibilité forcée, seule A peut être signalée.
+async fn one_week_left(s: &Seed) -> (Uuid, Uuid, Vec<Uuid>, Uuid, Uuid) {
+    let (season, container, weeks) = three_weeks(s).await;
+    let (a, b) = (s.team_with_players(season, "A", None, 4).await.0, s.team_with_players(season, "B", None, 4).await.0);
+    let admin = s.user("admin").await;
+    set_preseason_eligibility_override(&s.db, season, b, true, admin).await.unwrap();
+    for w in &weeks[..2] {
+        s.publish(*w).await;
+    }
+    (season, container, weeks, a, b)
+}
+
+async fn free_match(s: &Seed, container: Uuid, week: Uuid, a: Uuid, b: Uuid, status: &str) -> Uuid {
+    sqlx::query_scalar(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,
+                              preseason_origin, scheduled_at)
+         values ($1, $2, $3, $3, $4, $5, 'preseason', $6::match_status, 'free', '2027-01-23T20:00:00Z') returning id",
+    )
+    .bind(s.org)
+    .bind(container)
+    .bind(week)
+    .bind(a)
+    .bind(b)
+    .bind(status)
+    .fetch_one(&s.db)
+    .await
+    .unwrap()
+}
+
+/// Un match libre accepté compte tant qu'il peut se jouer ou se valider, même après sa semaine d'acceptation.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_libre_en_cours_compte_comme_possible(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (_, container, weeks, a, b) = one_week_left(&s).await;
+    let m = free_match(&s, container, weeks[1], a, b, "scheduled").await;
+    let w3 = at("2027-01-19T10:00:00Z");
+    for status in ["unscheduled", "scheduled", "in_progress", "awaiting_validation", "disputed", "staff_decision"] {
+        sqlx::query("update matches set status = $2::match_status where id = $1")
+            .bind(m)
+            .bind(status)
+            .execute(&s.db)
+            .await
+            .unwrap();
+        assert_eq!(warn_unreachable_minimum(&s.db, w3).await.unwrap(), 0, "{status}");
+    }
+    sqlx::query("update matches set status = 'not_played' where id = $1").bind(m).execute(&s.db).await.unwrap();
+    assert_eq!(warn_unreachable_minimum(&s.db, w3).await.unwrap(), 1);
+    assert_eq!(warn_unreachable_minimum(&s.db, w3).await.unwrap(), 0);
+    let events = s.events().await;
+    assert_eq!((events.len(), &events[0].1["season_team_id"]), (1, &serde_json::json!(a)));
+}
+
+/// Match libre resté « planifié » après l'échéance (tâche d'échéance pas encore passée) : plus possible.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_libre_echu_ne_compte_plus(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (season, container, weeks, a, b) = one_week_left(&s).await;
+    save_first_seeding(&s.db, season, &[a, b], &[2], None).await.unwrap();
+    s.publish(weeks[2]).await;
+    s.played_match(container, weeks[2], a, b, "preseason", "AAAA", None).await;
+    free_match(&s, container, weeks[1], a, b, "scheduled").await;
+    assert_eq!(warn_unreachable_minimum(&s.db, at("2027-01-24T22:59:00Z")).await.unwrap(), 0);
+    assert_eq!(warn_unreachable_minimum(&s.db, at("2027-01-24T23:00:00Z")).await.unwrap(), 1);
+}
+
+/// L'alerte annonce les matchs que compte l'éligibilité : forfaits compris, équipes hors du seeding exclues. Un match
+/// contre une équipe pas encore placée comptera ensuite : il reste possible, sans fausse alerte.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn matchs_comptes_comme_l_eligibilite(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (season, container, weeks, a, b) = one_week_left(&s).await;
+    save_first_seeding(&s.db, season, &[a, b], &[2], None).await.unwrap();
+    sqlx::query("update seasons set preseason_min_matches = 3").execute(&s.db).await.unwrap();
+    let late = s.team_with_players(season, "Tardive", None, 4).await.0;
+    let admin = s.user("staff").await;
+    set_preseason_eligibility_override(&s.db, season, late, true, admin).await.unwrap();
+    // A gagne ou perd par forfait : compté dans les deux cas.
+    s.played_match(container, weeks[0], a, b, "preseason", "", Some("A")).await;
+    let other = s.played_match(container, weeks[1], a, late, "preseason", "AAAA", None).await;
+    let w3 = at("2027-01-19T10:00:00Z");
+    assert_eq!(warn_unreachable_minimum(&s.db, w3).await.unwrap(), 0, "1 forfait, 1 à compter, 1 semaine");
+
+    sqlx::query("update weeks set published_at = starts_at").execute(&s.db).await.unwrap();
+    assert_eq!(warn_unreachable_minimum(&s.db, w3).await.unwrap(), 1);
+    let played = s.events().await[0].1["played"].as_i64().unwrap();
+    let c = seeding_comparison(&s.db, season).await.unwrap();
+    let team = c.teams.iter().find(|t| t.season_team_id == a).unwrap();
+    assert_eq!(team.ineligible.as_deref(), Some("1 match joué sur 3 requis"));
+    assert_eq!(played, team.matches.iter().filter(|m| m.score.is_some()).count() as i64);
+    assert!(team.matches.iter().all(|m| m.match_id != other));
 }

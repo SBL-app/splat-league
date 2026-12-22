@@ -434,7 +434,7 @@ async fn lien_d_inscription_exceptionnel(db: PgPool) {
     let reg = register_team_for_season(&s.db, team, season, players[0], true, Some(&link), now).await.unwrap();
     assert_eq!(team_roster(&s.db, reg.season_team_id).await.unwrap().members.len(), 4);
     assert_eq!(registration_link_season(&s.db, &link, now).await.unwrap(), None);
-    let (a, b) = (s.user("a").await, s.user("b").await);
+    let a = s.user("a").await;
     let invalid = async |link: &str, now| {
         let r = create_team_for_season(&s.db, season, "Nouvelle", a, Some(link), now).await;
         assert!(matches!(r, Err(Error::InvalidRegistrationLink)));
@@ -454,15 +454,6 @@ async fn lien_d_inscription_exceptionnel(db: PgPool) {
     cancel_registration_link(&s.db, season, id).await.unwrap();
     invalid(&link, now).await;
 
-    // Deux envois simultanés : une seule équipe.
-    let link = create_registration_link(&s.db, season, admin, now).await.unwrap();
-    let (x, y) = tokio::join!(
-        create_team_for_season(&s.db, season, "Double A", a, Some(&link), now),
-        create_team_for_season(&s.db, season, "Double B", b, Some(&link), now),
-    );
-    assert_eq!([&x, &y].iter().filter(|r| r.is_ok()).count(), 1);
-    assert!([x, y].into_iter().any(|r| matches!(r, Err(Error::InvalidRegistrationLink))));
-
     // Joueur relié exigé, comme à l'inscription habituelle.
     let link = create_registration_link(&s.db, season, admin, now).await.unwrap();
     sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
@@ -477,4 +468,91 @@ async fn lien_d_inscription_exceptionnel(db: PgPool) {
     invalid(&link, now).await;
     assert_eq!(registration_link_season(&s.db, &link, now).await.unwrap(), None);
     assert!(matches!(create_registration_link(&s.db, season, admin, now).await, Err(Error::ScheduleExists)));
+}
+
+/// Tient le verrou de la saison pendant que `work` démarre, vérifie qu'il attend, puis valide `tx`.
+async fn blocked_until_commit<T: Send + 'static>(
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let task = tokio::spawn(work);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!task.is_finished(), "doit attendre le verrou de la saison");
+    tx.commit().await.unwrap();
+    task.await.unwrap()
+}
+
+async fn season_locked(s: &Seed, season: uuid::Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = s.db.begin().await.unwrap();
+    sqlx::query("select id from seasons where id = $1 for no key update").bind(season).execute(&mut *tx).await.unwrap();
+    tx
+}
+
+/// Création et réinscription envoyées en même temps avec le même lien : une seule passe.
+#[sqlx::test]
+async fn deux_inscriptions_simultanees_avec_le_meme_lien(db: PgPool) {
+    let s = Seed::new(db).await;
+    let old = s.season("S0", "finished", "2026-01-05").await;
+    let (old_st, players) = s.team_with_players(old, "Ancienne", None, 4).await;
+    let team: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
+    let season = preseason(&s, "S1", 4, Some(2)).await;
+    let now = at("2027-01-18T10:00:00Z");
+    let cap = s.user("cap").await;
+    let link = create_registration_link(&s.db, season, cap, now).await.unwrap();
+    // Les deux sont en vol, arrêtées sur le verrou, avant que l'une ou l'autre ne lise le lien.
+    let tx = season_locked(&s, season).await;
+    let (db, captain) = (s.db.clone(), players[0]);
+    let results = blocked_until_commit(tx, async move {
+        let (a, b) = tokio::join!(
+            create_team_for_season(&db, season, "Nouvelle", cap, Some(&link), now),
+            register_team_for_season(&db, team, season, captain, true, Some(&link), now),
+        );
+        [a.map(drop), b.map(drop)]
+    })
+    .await;
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    assert!(results.iter().any(|r| matches!(r, Err(Error::InvalidRegistrationLink))), "{results:?}");
+    let inscrites: i64 =
+        sqlx::query_scalar("select count(*) from season_teams where season_id = $1").bind(season).fetch_one(&s.db).await.unwrap();
+    assert_eq!(inscrites, 1);
+}
+
+/// Un calendrier généré pendant l'inscription : elle attend, puis est refusée sans consommer le lien. Et inversement, la
+/// génération attend une inscription en cours.
+#[sqlx::test]
+async fn inscription_et_generation_des_calendriers_serialisees(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = preseason(&s, "S1", 4, Some(2)).await;
+    let division = s.division(season, 1).await;
+    for name in ["A", "B"] {
+        s.team_with_players(season, name, Some(division), 4).await;
+    }
+    let now = at("2027-01-18T10:00:00Z");
+    let cap = s.user("cap").await;
+    let link = create_registration_link(&s.db, season, cap, now).await.unwrap();
+
+    let tx = season_locked(&s, season).await;
+    let db = s.db.clone();
+    let generated =
+        blocked_until_commit(tx, async move { splat_db::season::generate_division_schedule(&db, division).await }).await;
+    generated.unwrap();
+    sqlx::query("delete from matches").execute(&s.db).await.unwrap();
+    sqlx::query("delete from weeks").execute(&s.db).await.unwrap();
+
+    let mut tx = season_locked(&s, season).await;
+    sqlx::query(
+        "insert into weeks (organization_id, division_id, index, starts_at, ends_at)
+         values ($1, $2, 1, '2027-06-07T00:00:00Z', '2027-06-13T00:00:00Z')",
+    )
+    .bind(s.org)
+    .bind(division)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let (db, token) = (s.db.clone(), link.clone());
+    let r = blocked_until_commit(tx, async move { create_team_for_season(&db, season, "Tardive", cap, Some(&token), now).await })
+        .await;
+    assert!(matches!(r, Err(Error::InvalidRegistrationLink)));
+    assert!(registration_links(&s.db, season).await.unwrap()[0].used_at.is_none(), "lien rendu");
 }

@@ -9,7 +9,7 @@ use splat_core::time::build_season_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::admin::{load_organization, load_season, season_has_schedule};
+use crate::admin::{load_organization, load_season, lock_season_registration, season_has_schedule};
 use crate::nintendo::{check_import_requirement, enqueue_teams_without_link, is_linked};
 use crate::preseason::preseason_config;
 use crate::preseason_placement::required_matches;
@@ -70,6 +70,7 @@ pub async fn registration_closes_at(db: &Db, season_id: Uuid) -> Result<Option<T
 
 /// Une équipe peut-elle s'inscrire ? Un lien exceptionnel passe outre la fermeture automatique, jusqu'à la génération des
 /// calendriers ; il est consommé dans la transaction de l'inscription, donc rendu si elle échoue.
+/// Saison déjà verrouillée ([`lock_season_registration`]).
 async fn check_registration(conn: &mut PgConnection, season: &Season, link: Option<&str>, now: Timestamp) -> Result<()> {
     if season.status != SeasonStatus::Registration {
         return Err(Error::RegistrationClosed);
@@ -78,7 +79,7 @@ async fn check_registration(conn: &mut PgConnection, season: &Season, link: Opti
         let closed = closes_at(conn, season).await?.is_some_and(|at| at <= now);
         return if closed { Err(Error::RegistrationClosed) } else { Ok(()) };
     };
-    // Deux envois simultanés : le second attend la fin du premier, puis ne trouve plus de lien libre.
+    // Le verrou de la saison sérialise deux envois simultanés : le second ne trouve plus de lien libre.
     let claimed = sqlx::query!(
         "update registration_links set used_at = $3
          where token = $1 and season_id = $2 and used_at is null and expires_at > $3",
@@ -271,6 +272,7 @@ pub async fn create_team_for_season(
 ) -> Result<CreatedTeam> {
     let name = clean_name(name)?;
     let mut tx = db.begin().await?;
+    lock_season_registration(&mut tx, season_id).await?;
     let season = load_season(&mut tx, season_id).await?;
     check_registration(&mut tx, &season, link, now).await?;
     let taken = sqlx::query_scalar!(
@@ -348,6 +350,7 @@ pub async fn register_team_for_season(
     now: Timestamp,
 ) -> Result<Registration> {
     let mut tx = db.begin().await?;
+    lock_season_registration(&mut tx, season_id).await?;
     let season = load_season(&mut tx, season_id).await?;
     let team_org =
         sqlx::query_scalar!("select organization_id from teams where id = $1", team_id).fetch_optional(&mut *tx).await?;

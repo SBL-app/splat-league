@@ -81,9 +81,9 @@ pub async fn handle_deadline_changed<M: ThreadGateway>(env: &Env<M>, ev: &BotEve
     Ok(())
 }
 
-/// `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` : les matchs proposés restants ne
+/// `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` : les matchs restants ne
 /// suffisent plus pour atteindre le minimum. Le staff, puis les capitaines en message privé, sans un mot du seeding, de
-/// l'Elo ni d'un brouillon.
+/// l'Elo ni d'un brouillon : ni donc de `played`, qui dépend du seeding.
 pub async fn handle_minimum_unreachable<M: ThreadGateway>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let (season, team) = (payload_id(ev, "season_id")?, payload_id(ev, "season_team_id")?);
     let number = |k: &str| ev.payload.get(k).and_then(|v| v.as_i64()).with_context(|| format!("payload sans {k}"));
@@ -91,8 +91,7 @@ pub async fn handle_minimum_unreachable<M: ThreadGateway>(env: &Env<M>, ev: &Bot
     let over = ev.payload.get("over").and_then(|v| v.as_bool()).context("payload sans over")?;
     let Some(n) = team_notice(&env.db, team).await? else { return Ok(()) };
     let fact = format!(
-        "**{}** ne peut plus atteindre le minimum de {min} match(s) de pré-saison avec les seuls matchs proposés \
-         ({played} joué(s) pour l'instant).",
+        "**{}** ne peut plus atteindre le minimum de {min} match(s) de pré-saison avec les matchs qui lui restent.",
         neutralize(&n.name)
     );
     let (staff, captains) = if over {
@@ -103,12 +102,15 @@ pub async fn handle_minimum_unreachable<M: ThreadGateway>(env: &Env<M>, ev: &Bot
     } else {
         let link = env.link(&format!("/mon-equipe/inscription/{team}#matchs-libres")).map(|l| format!(" : {l}"));
         (
-            "Elle peut encore jouer un match libre ; sinon, à vous de forcer ou non son éligibilité.",
-            format!("Vous pouvez encore jouer un match libre avant la fin de la pré-saison{}", link.unwrap_or(".".into())),
+            "Elle peut encore convenir d'un match libre ; sinon, à vous de forcer ou non son éligibilité.",
+            format!(
+                "Vous pouvez encore convenir d'un match libre, à jouer avant la fin de la pré-saison{}",
+                link.unwrap_or(".".into())
+            ),
         )
     };
     let path = format!("/admin/saisons/{season}/placement");
-    notify_staff_at(env, n.organization_id, None, &format!("{fact} {staff}"), &path).await?;
+    notify_staff_at(env, n.organization_id, None, &format!("{fact} Matchs comptés : {played}. {staff}"), &path).await?;
     let to = team_target(&env.db, team).await?.captains;
     notify_captains(env, None, &to, &format!("{fact} {captains}")).await;
     Ok(())

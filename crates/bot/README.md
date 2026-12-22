@@ -134,8 +134,9 @@ Tâches de `crates/bot/src/jobs/preseason.rs`, sans message Discord direct :
   sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
 - `preseason-draft` : le lundi 00:00, crée le conteneur si besoin et génère le brouillon de la semaine en cours. Le staff
   est prévenu par `preseason.draft_ready` ; rien n'est visible des joueurs avant la publication sur le site.
-- `preseason-minimum` : signale les équipes dont les matchs joués et les matchs proposés restants ne suffisent plus pour le
-  minimum. Une semaine pas encore publiée compte comme un match possible. `season_teams.preseason_min_warned_at` est écrit
+- `preseason-minimum` : signale les équipes dont les matchs joués et les matchs encore possibles (proposés publiés, libres
+  acceptés) ne suffisent plus pour le minimum. `played` compte comme l'éligibilité ; il dépend du seeding, donc il ne va
+  qu'au staff. Une semaine pas encore publiée compte comme un match possible. `season_teams.preseason_min_warned_at` est écrit
   avec l'événement : jamais deux fois, même après un redémarrage. Équipes à l'éligibilité forcée exclues.
 
 **Publication** : `week-start` traite aussi les semaines de pré-saison publiées et pas finies (saison en inscription ou en
