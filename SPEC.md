@@ -215,10 +215,10 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 ### Matchs proposés
 
 - **Un match par équipe et par semaine**. L'outil apparie des équipes proches au classement Elo **actuel** : même division provisoire ou division voisine, jamais au-delà, en visant environ moitié-moitié. Près d'une limite, l'adversaire voisin est privilégié.
-- Chaque match porte une **intention**, visible du staff seulement : « confirmer le niveau » (même zone) ou « tester la limite » (zones voisines).
+- Chaque match porte une **intention**, visible du staff seulement : « confirmer le niveau » (même zone) ou « tester la limite » (zones différentes, écart élargi compris).
 - **Pas de revanche** parmi les matchs proposés ; une rencontre libre déjà jouée compte comme une rencontre.
 - Si aucun appariement ne respecte ces règles, l'écart de division est élargi, et le staff en est averti.
-- Nombre impair : une équipe est au **repos**. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un. Un repos ne rapporte rien.
+- Nombre impair : une équipe est au **repos**. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un, quitte à élargir l'écart de division. Seule exception : si aucun appariement n'est possible autrement, un second repos est anticipé et le staff en est averti. Un repos ne rapporte rien.
 - La semaine est d'abord un **brouillon** : généré le lundi 00:00, le staff est prévenu, l'admin échange des adversaires s'il le souhaite, puis **publie**. Rien n'est visible des joueurs avant.
 
 ### Matchs libres
