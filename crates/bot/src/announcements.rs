@@ -262,14 +262,20 @@ pub async fn handle_team_no_link<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -
     Ok(())
 }
 
-/// `preseason.draft_ready` `{season_id, week, matches, warnings}` : brouillon des matchs proposés à relire et publier.
-/// Vide (`matches` = 0), il n'a pas pu être généré : `warnings` en donne la raison.
+/// `preseason.draft_ready` `{season_id, week, matches, warnings, retry?}` : brouillon des matchs proposés à relire et publier.
+/// Vide (`matches` = 0), il n'a pas pu être généré : `warnings` en donne la raison
+/// (`retry` : le bot réessaie de lui-même).
 pub async fn handle_draft_ready(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
     let season = payload_id(ev, "season_id")?;
     let number = |k: &str| ev.payload.get(k).and_then(|v| v.as_i64()).with_context(|| format!("payload sans {k}"));
     let (week, matches) = (number("week")?, number("matches")?);
     let warnings = ev.payload.get("warnings").and_then(|v| v.as_array()).context("payload sans warnings")?;
-    let mut text = if matches == 0 {
+    let retry = ev.payload.get("retry").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut text = if retry {
+        format!(
+            "Pré-saison, semaine {week} : brouillon impossible à générer. Il le sera automatiquement une fois le problème corrigé."
+        )
+    } else if matches == 0 {
         format!("Pré-saison, semaine {week} : aucun match proposé, brouillon à générer depuis le site.")
     } else {
         format!("Pré-saison, semaine {week} : brouillon de {matches} match(s) à relire puis publier.")

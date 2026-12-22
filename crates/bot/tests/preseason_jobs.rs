@@ -82,6 +82,71 @@ async fn brouillon_du_lundi_genere_une_fois_et_staff_prevenu(db: sqlx::PgPool) {
     assert!(round_matches(&s, 3).await.is_empty());
 }
 
+/// Une donnée invalide : une alerte par cause, les autres saisons avancent, et le brouillon vient une fois corrigée.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn score_invalide_signale_une_fois_sans_bloquer_les_autres_saisons(db: sqlx::PgPool) {
+    let (s, season) = setup(db).await;
+    seed(&s, season).await;
+    let container = create_preseason(&s.db, season).await.unwrap().division_id;
+    let week: Uuid = sqlx::query_scalar("select id from weeks where index = 1").fetch_one(&s.db).await.unwrap();
+    let t: Vec<Uuid> = sqlx::query_scalar("select id from season_teams order by preseason_seed").fetch_all(&s.db).await.unwrap();
+    // Deux matchs libres validés avec deux manches seulement.
+    let mut broken = vec![];
+    for (a, b) in [(t[0], t[1]), (t[2], t[3])] {
+        let m = s.played_match(container, week, a, b, "preseason", "AA", None).await;
+        sqlx::query("update matches set preseason_origin = 'free' where id = $1").bind(m).execute(&s.db).await.unwrap();
+        broken.push(m);
+    }
+    sqlx::query("update weeks set published_at = null").execute(&s.db).await.unwrap();
+    let other = s.season("S2", "registration", "2027-02-01").await;
+    sqlx::query("update seasons set preseason_rounds = 3, preseason_first_monday = '2027-01-04' where id = $1")
+        .bind(other)
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let (x, y) = (s.team_with_players(other, "X", None, 4).await.0, s.team_with_players(other, "Y", None, 4).await.0);
+    save_first_seeding(&s.db, other, &[x, y], &[2]).await.unwrap();
+
+    let alerts = async || -> Vec<String> {
+        let events = s.events().await.into_iter().filter(|e| e.1["retry"] == true);
+        events.map(|e| e.1["warnings"][0].as_str().unwrap().to_string()).collect()
+    };
+    let proposed = "select count(*) from matches where preseason_origin = 'proposed'";
+    for minute in ["2027-01-03T23:00:00Z", "2027-01-03T23:01:00Z", "2027-01-03T23:02:00Z"] {
+        tick(&s, minute).await;
+    }
+    let first = alerts().await;
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].starts_with(&format!("match {} terminé avec un score invalide", broken[0])), "{first:?}");
+    assert_eq!(s.count(proposed).await, 1, "l'autre saison a son brouillon");
+
+    // Cause suivante : nouvelle alerte. Tout corrigé : le brouillon vient seul.
+    for (i, m) in broken.iter().enumerate() {
+        for n in 3..=4 {
+            s.game(*m, n, "SZ", "scorch-gorge", "A").await;
+        }
+        tick(&s, "2027-01-04T08:00:00Z").await;
+        assert_eq!(alerts().await.len(), 2, "correction {i}");
+    }
+    assert_eq!(s.count(proposed).await, 3);
+}
+
+/// Base en panne pendant la génération : ni alerte, ni semaine marquée, et le tour suivant réussit.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn erreur_de_base_retentee_sans_alerte(db: sqlx::PgPool) {
+    let (s, season) = setup(db).await;
+    seed(&s, season).await;
+    create_preseason(&s.db, season).await.unwrap();
+    sqlx::query("alter table preseason_byes rename to panne").execute(&s.db).await.unwrap();
+    let ctx = JobCtx { db: s.db.clone(), http: None, now: at(SEMAINE_1) };
+    assert_eq!(run_tick(&registry(), &ctx).await, ["preseason-draft"]);
+    assert!(s.events().await.is_empty());
+    assert_eq!(s.count("select count(*) from weeks where drafted_at is not null").await, 0);
+    sqlx::query("alter table panne rename to preseason_byes").execute(&s.db).await.unwrap();
+    tick(&s, SEMAINE_1).await;
+    assert_eq!(round_matches(&s, 1).await.len(), 2);
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn sans_seeding_le_brouillon_reste_vide_et_le_staff_le_sait(db: sqlx::PgPool) {
     let (s, season) = setup(db).await;

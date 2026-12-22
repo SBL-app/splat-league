@@ -16,8 +16,11 @@ pub async fn draft(ctx: JobCtx) -> anyhow::Result<()> {
     }
     for (season, index) in due_week_drafts(&ctx.db, ctx.now).await? {
         match generate_due_draft(&ctx.db, season, index, ctx.now).await {
+            Ok(Some(d)) if d.matches == 0 => {
+                tracing::warn!("pré-saison {season} : pas de brouillon en semaine {index} : {}", d.warnings.join(" ; "));
+            }
             Ok(Some(d)) => tracing::info!("pré-saison {season} : brouillon de la semaine {index} ({} match(s))", d.matches),
-            // L'admin est passé entre la lecture et l'écriture.
+            // L'admin est passé entre la lecture et l'écriture, ou cette cause d'échec est déjà signalée au staff.
             Ok(None) => {}
             Err(e) => {
                 tracing::warn!("pré-saison {season} : brouillon de la semaine {index} en échec : {e}");

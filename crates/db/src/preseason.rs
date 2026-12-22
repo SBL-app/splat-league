@@ -473,6 +473,10 @@ pub async fn generate_week_draft(db: &Db, season_id: Uuid, index: i32, now: jiff
 /// Brouillon du lundi, pour la tâche du bot : le staff est toujours prévenu, une seule fois. `None` si la semaine a déjà
 /// un brouillon ou est publiée (redémarrage, admin plus rapide). Sans seeding ou sans appariement possible, le
 /// brouillon reste vide et le message en donne la raison : à l'admin de le générer ensuite.
+///
+/// Autre erreur de données (score validé invalide, Elo incalculable) : le staff est prévenu une fois par cause et la
+/// semaine reste due, donc le brouillon vient seul une fois la cause corrigée. Une erreur de base de données est
+/// renvoyée sans alerte : le tour suivant réessaie.
 pub async fn generate_due_draft(db: &Db, season_id: Uuid, index: i32, now: jiff::Timestamp) -> Result<Option<WeekDraft>> {
     let mut tx = db.begin().await?;
     let week = lock_week(&mut tx, season_id, index, now).await?;
@@ -480,16 +484,46 @@ pub async fn generate_due_draft(db: &Db, season_id: Uuid, index: i32, now: jiff:
         return Ok(None);
     }
     let draft = match draft_in_tx(&mut tx, season_id, &week, now).await {
-        // Erreurs levées avant toute écriture : la transaction reste utilisable.
+        Err(e @ Error::Sqlx(_)) => return Err(e),
+        // Toutes les autres erreurs sont levées avant la première écriture : la transaction reste utilisable.
         Err(e @ (Error::PreseasonSeedingMissing | Error::PreseasonProposal(_))) => {
             mark_drafted(&mut tx, week.id, now).await?;
             WeekDraft { matches: 0, rest: None, warnings: vec![e.to_string()] }
         }
-        r => r?,
+        Err(e) => {
+            let alert = notify_failure(&mut tx, season_id, &week, e).await?;
+            tx.commit().await?;
+            return Ok(alert);
+        }
+        Ok(draft) => draft,
     };
     notify_draft(&mut tx, season_id, &week, &draft).await?;
     tx.commit().await?;
     Ok(Some(draft))
+}
+
+/// Alerte du staff pour un brouillon à réessayer (`retry`). `None` si cette cause a déjà été signalée pour la semaine :
+/// l'événement enfilé sert de mémoire, le verrou de la saison sérialise les appels.
+async fn notify_failure(conn: &mut PgConnection, season_id: Uuid, week: &DraftWeek, e: Error) -> Result<Option<WeekDraft>> {
+    let cause = match e {
+        // Sans le préfixe « import : » ou « paramètre invalide : », trompeur ici.
+        Error::Import(m) | Error::InvalidSetting(m) => m,
+        e => e.to_string(),
+    };
+    let payload = serde_json::json!({
+        "season_id": season_id, "week": week.index, "matches": 0, "warnings": [cause], "retry": true,
+    });
+    let known = sqlx::query_scalar!(
+        r#"select exists (select 1 from bot_events where kind = 'preseason.draft_ready' and payload = $1) as "known!""#,
+        payload
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if known {
+        return Ok(None);
+    }
+    enqueue_bot_event(conn, week.organization_id, "preseason.draft_ready", &payload).await?;
+    Ok(Some(WeekDraft { matches: 0, rest: None, warnings: vec![cause] }))
 }
 
 /// Pré-saisons commencées dont le conteneur n'existe pas encore : à créer avec [`create_preseason`].

@@ -418,6 +418,12 @@ async fn brouillon_de_pre_saison_annonce_au_staff_seulement(db: PgPool) {
     assert!(text(1).contains("aucun match proposé") && text(1).contains("- aucun appariement"), "{}", text(1));
     assert!(text(2).chars().count() < 2000 && text(2).contains("autre(s) avertissement(s)"), "{}", text(2));
     assert!(!text(2).contains("@everyone"), "{}", text(2));
+
+    let payload = json!({ "season_id": season, "week": 2, "matches": 0, "warnings": ["score invalide"], "retry": true });
+    enqueue(&w, "preseason.draft_ready", payload).await;
+    let sent = drain(&w.db).await.sent();
+    let c = &sent[0].1.content;
+    assert!(c.contains("automatiquement une fois le problème corrigé") && c.contains("- score invalide"), "{c}");
 }
 
 async fn enqueue(w: &World, kind: &str, payload: serde_json::Value) {
