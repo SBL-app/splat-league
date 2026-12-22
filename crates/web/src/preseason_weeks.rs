@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use splat_db::admin::SeasonOverview;
-use splat_db::preseason;
+use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::preseason_weeks::{PreseasonWeekState, PreseasonWeekView, ProposedMatchView, preseason_weeks};
 use splat_db::{DivisionKind, MatchIntent, MatchStatus};
 use uuid::Uuid;
@@ -100,9 +100,9 @@ async fn render_page(
         DoneQuery { publiee: Some(n), .. } => {
             Some(format!("Semaine {n} publiée : le bot ouvre les fils Discord et annonce les matchs dans la minute."))
         }
-        DoneQuery { echange: Some(n), .. } if published(n) => {
-            Some(format!("Adversaires échangés en semaine {n} : le bot ferme les anciens fils et annonce les nouveaux matchs."))
-        }
+        DoneQuery { echange: Some(n), .. } if published(n) => Some(format!(
+            "Adversaires échangés en semaine {n} : le bot retire les joueurs des anciens fils et annonce les nouveaux matchs."
+        )),
         DoneQuery { echange: Some(n), .. } => Some(format!("Adversaires échangés en semaine {n}.")),
         _ => None,
     };
@@ -119,6 +119,27 @@ pub async fn show(
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     render_page(&state, viewer_of(&state, user).await?, &id, q, None).await
+}
+
+/// Durée réduite : les semaines `weeks` perdraient leur brouillon. Renvoie la même configuration, une fois confirmée.
+#[derive(Template)]
+#[template(path = "admin/preseason_confirm.html")]
+struct ConfirmPage {
+    user: Option<Viewer>,
+    overview: SeasonOverview,
+    weeks: String,
+    config: PreseasonConfig,
+}
+
+pub(crate) async fn confirm_removal(
+    state: &AppState,
+    user: Viewer,
+    season_id: &str,
+    weeks: String,
+    config: PreseasonConfig,
+) -> Result<Response, AppError> {
+    let overview = overview(state, season_id).await?;
+    Ok(page(StatusCode::CONFLICT, &ConfirmPage { user: Some(user), overview, weeks, config }))
 }
 
 /// POST /admin/saisons/{id}/pre-saison/semaines : crée les semaines (sinon le bot le fait le premier lundi), pour en

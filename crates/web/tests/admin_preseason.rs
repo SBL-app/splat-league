@@ -277,6 +277,18 @@ async fn configuration_et_semaines(db: PgPool) {
     // En cours : la durée change, pas le premier lundi ; une semaine publiée ne part pas, la désactivation est refusée.
     assert_eq!(c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2098-12-01").await.0, StatusCode::SEE_OTHER);
     assert!(c.get(&config, &c.admin).await.1.contains("Semaine 3"));
+    // Semaine 3 en brouillon : retirée seulement après confirmation.
+    assert_eq!(c.post(&format!("{weeks}/3/generer"), &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    let shorter = "enabled=1&rounds=2&first_monday=2098-12-01&required=1&min_matches=1";
+    let (st, html) = c.post(&config, &c.admin, shorter).await;
+    assert!(st == StatusCode::CONFLICT && html.contains("brouillon non publié de la semaine 3"), "{html}");
+    for field in [r#"name="rounds" value="2""#, r#"name="required" value="1""#, r#"name="min_matches" value="1""#, "drop_drafts"]
+    {
+        assert!(html.contains(field), "{field}");
+    }
+    assert!(c.get(&config, &c.admin).await.1.contains("Semaine 3"), "rien ne change avant");
+    assert_eq!(c.post(&config, &c.admin, &format!("{shorter}&drop_drafts=1")).await.0, StatusCode::SEE_OTHER);
+    assert!(!c.get(&config, &c.admin).await.1.contains("Semaine 3"));
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2098-12-08").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("le premier lundi ne change plus"));
     let (st, html) = c.post(&config, &c.admin, "").await;

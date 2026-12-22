@@ -493,6 +493,8 @@ pub struct PreseasonForm {
     first_monday: String,
     required: Option<String>,
     min_matches: String,
+    /// Suppression confirmée du brouillon des semaines retirées.
+    drop_drafts: Option<String>,
 }
 
 /// POST /admin/saisons/{id}/pre-saison : configuration (case décochée = pas de pré-saison).
@@ -523,14 +525,14 @@ pub async fn preseason_post(
             return season_page(&state, user, &id, SeasonQuery::default(), e).await;
         }
     };
-    outcome(
-        &state,
-        user,
-        &id,
-        None,
-        preseason::set_preseason_config(&state.db, sid, config.as_ref(), false, jiff::Timestamp::now()).await,
-    )
-    .await
+    let drop_drafts = f.drop_drafts.is_some();
+    let r = preseason::set_preseason_config(&state.db, sid, config.as_ref(), drop_drafts, jiff::Timestamp::now()).await;
+    match (r, config) {
+        (Err(Error::PreseasonDraftRemoval(weeks)), Some(c)) => {
+            crate::preseason_weeks::confirm_removal(&state, user, &id, weeks, c).await
+        }
+        (r, _) => outcome(&state, user, &id, None, r).await,
+    }
 }
 
 // ---------- /admin/saisons/{id}/placement ----------
