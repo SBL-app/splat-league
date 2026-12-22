@@ -8,7 +8,8 @@ use splat_core::Mode;
 use splat_core::splatoon::STAGES;
 use splat_db::week_config::{WeekConfig, WeekPool, set_season_week_config};
 use splat_db::{
-    MatchStatus, SeasonStatus, admin, moves, players, playoffs, postponements, season, second_seeding, slots, standings, teams,
+    DivisionKind, MatchStatus, SeasonStatus, admin, moves, players, playoffs, postponements, preseason,
+    preseason_challenges as challenges, season, second_seeding, seeding, slots, standings, teams,
 };
 use splat_recette as r;
 use sqlx::postgres::PgConnectOptions;
@@ -21,6 +22,7 @@ fn amorce() -> r::Amorce {
         admin_role_id: "2".into(),
         staff_role_id: "3".into(),
         premier_lundi: Some("2027-01-04".into()),
+        pre_saison: None,
     }
 }
 
@@ -81,6 +83,23 @@ async fn refuse_plusieurs_organisations_meme_marquees() {
             .unwrap();
         let e = r::ouvrir(db.clone()).await.err().expect("refus attendu").to_string();
         assert!(e.contains("une seule organisation"), "{e}");
+    })
+    .await;
+}
+
+/// Durée invalide : refus avant toute écriture, sur une base vide comme sur une base amorcée.
+#[tokio::test]
+async fn refuse_une_pre_saison_sans_semaine() {
+    avec_base_recette(|db| async move {
+        for n in [0, -1, 17] {
+            let a = r::Amorce { pre_saison: Some(n), premier_lundi: None, ..amorce() };
+            let e = r::amorcer(&db, &a, Timestamp::now()).await.err().expect("refus attendu").to_string();
+            assert!(e.starts_with("--pre-saison"), "{e}");
+        }
+        assert_eq!(compte(&db, "select (select count(*) from organizations) + (select count(*) from users)").await, 0);
+        let rec = r::amorcer(&db, &amorce(), Timestamp::now()).await.unwrap();
+        assert!(r::nouvelle_saison(&rec, 0, Timestamp::now()).await.is_err());
+        assert_eq!(compte(&db, "select count(*) from seasons").await, 1);
     })
     .await;
 }
@@ -232,7 +251,7 @@ async fn saison_amorcee_avancee_et_jouee() {
 
         // Semaine 1 : on y saute, le propriétaire propose, le fictif accepte, saisit ; le propriétaire valide.
         let now = Timestamp::now();
-        let secs = r::secondes_jusqu_a_semaine(&rec, 1, now).await.unwrap();
+        let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, 1, now).await.unwrap();
         let debut_avant = ts(db, "select min(starts_at) from weeks where index = 1").await;
         let pseudo_sql =
             "select valid_from from in_game_names n join users u on u.id = n.user_id where u.discord_username = 'proprio'";
@@ -242,7 +261,7 @@ async fn saison_amorcee_avancee_et_jouee() {
         assert_eq!(debut_avant.duration_since(debut_apres), SignedDuration::from_secs(secs));
         assert!(debut_apres < now && now.duration_since(debut_apres) <= SignedDuration::from_secs(61));
         assert_eq!(pseudo_avant.duration_since(ts(db, pseudo_sql).await), SignedDuration::from_secs(secs));
-        assert!(r::secondes_jusqu_a_semaine(&rec, 1, now).await.is_err(), "semaine déjà commencée");
+        assert!(r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, 1, now).await.is_err(), "semaine déjà commencée");
         assert_eq!(r::lister_matchs(&rec).await.unwrap().len(), 12);
 
         let now = Timestamp::now();
@@ -250,10 +269,24 @@ async fn saison_amorcee_avancee_et_jouee() {
         slots::propose_slot(db, m1, me, now + SignedDuration::from_hours(2), now, splat_db::bot_events::Origin::Site)
             .await
             .unwrap();
+        // Un agent libre capitaine à côté du propriétaire : aucune commande n'agit pour cette équipe.
+        sqlx::query("update roster_entries set is_captain = true where season_team_id = $1")
+            .bind(mine)
+            .execute(db)
+            .await
+            .unwrap();
+        let refuse = |action: &str, r: anyhow::Result<()>| {
+            let e = r.expect_err(action).to_string();
+            assert!(e.contains("compte réel"), "{action} : {e}");
+        };
+        let moi = Some("Équipe du proprio");
+        refuse("proposer-creneau", r::proposer_creneau(&rec, m1, 30, moi, now).await);
         r::accepter_creneau(&rec, m1, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::Scheduled);
+        refuse("saisir-score", r::saisir_score(&rec, m1, "2-4", moi, now).await);
         r::saisir_score(&rec, m1, "2-4", None, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::AwaitingValidation);
+        refuse("confirmer-score", r::confirmer_score(&rec, m1, now).await);
         splat_db::scores::confirm_score(db, m1, me, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::Validated);
 
@@ -263,7 +296,7 @@ async fn saison_amorcee_avancee_et_jouee() {
         assert!(r::jouer(&rec, m1, "4-0", now).await.unwrap_err().to_string().contains("compte réel"));
 
         // Semaine 2 (pick/ban) : match entre fictifs joué jusqu'au bout ; report du propriétaire accepté par le fictif.
-        let secs = r::secondes_jusqu_a_semaine(&rec, 2, now).await.unwrap();
+        let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, 2, now).await.unwrap();
         r::avancer(&rec, secs).await.unwrap();
         let now = Timestamp::now();
         let f2 = match_d1(db, 2, mine, false).await;
@@ -275,6 +308,19 @@ async fn saison_amorcee_avancee_et_jouee() {
 
         let m2 = match_d1(db, 2, mine, true).await;
         r::proposer_creneau(&rec, m2, 90, None, now).await.unwrap();
+        refuse("accepter-creneau", r::accepter_creneau(&rec, m2, now).await);
+        let adverse: Uuid = sqlx::query_scalar(
+            "select re.user_id from roster_entries re join matches m on re.season_team_id in (m.team_a_id, m.team_b_id)
+             where m.id = $1 and re.season_team_id <> $2 and re.is_captain",
+        )
+        .bind(m2)
+        .bind(mine)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let p = postponements::request_postponement(db, m2, adverse, now).await.unwrap();
+        refuse("accepter-report", r::accepter_report(&rec, m2).await);
+        sqlx::query("delete from postponements where id = $1").bind(p).execute(db).await.unwrap();
         postponements::request_postponement(db, m2, me, now).await.unwrap();
         r::accepter_report(&rec, m2).await.unwrap();
         assert_eq!(compte(db, "select count(*) from postponements where status = 'pending_staff'").await, 1);
@@ -307,7 +353,7 @@ async fn playoffs_apres_avancer_suivent_le_calendrier() {
         // Classement sans égalité : l'équipe la plus haute dans `d1` gagne.
         let rang = |nom: &str| d1.iter().position(|n| *n == nom).unwrap();
         for index in 1..=3 {
-            let secs = r::secondes_jusqu_a_semaine(&rec, index, Timestamp::now()).await.unwrap();
+            let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, index, Timestamp::now()).await.unwrap();
             r::avancer(&rec, secs).await.unwrap();
             let ms: Vec<(Uuid, String, String)> = sqlx::query_as(
                 "select m.id, ta.name, tb.name from matches m join weeks w on w.id = m.week_id
@@ -347,6 +393,177 @@ async fn playoffs_apres_avancer_suivent_le_calendrier() {
         // Contiguës à la milliseconde, à l'heure près si un changement d'heure tombe dans la fenêtre du test.
         let ecart = debut_playoffs.to_jiff().duration_since(fin_rattrapage.to_jiff()) - SignedDuration::from_millis(1);
         assert!(ecart.abs() <= SignedDuration::from_hours(1), "playoffs décalées de {ecart:?}");
+    })
+    .await;
+}
+
+/// Pré-saison complète pour une seule personne : le propriétaire (joué ici par les services du site) contre les équipes
+/// fictives, `avancer` par semaines entières, durée modifiée, second seeding et passage à la saison régulière.
+#[tokio::test]
+async fn pre_saison_complete() {
+    avec_base_recette(|db| async move {
+        let db = &db;
+        let t0 = Timestamp::now();
+        let rec = r::amorcer(db, &r::Amorce { premier_lundi: None, pre_saison: Some(3), ..amorce() }, t0).await.unwrap();
+        let season: Uuid = sqlx::query_scalar("select id from seasons").fetch_one(db).await.unwrap();
+        assert_eq!(compte(db, "select count(*) from divisions").await, 0);
+        assert_eq!(compte(db, "select (first_monday - preseason_first_monday)::bigint from seasons").await, 21);
+        let me = standings::upsert_discord_user(db, "123456789012345678", "proprio").await.unwrap();
+        players::declare_in_game_name(db, me, "Proprio#1234", t0).await.unwrap();
+        let mine = teams::create_team_for_season(db, season, "Mon équipe", me, t0).await.unwrap().season_team_id;
+        let (token, _) = teams::create_invite(db, mine, me, t0).await.unwrap();
+        for p in ["Libre1#0081", "Libre2#0082", "Libre3#0083"] {
+            r::rejoindre(&rec, &token, p, t0).await.unwrap();
+        }
+        // Un agent libre capitaine ne permet pas à l'outil d'agir pour l'équipe du propriétaire.
+        sqlx::query("update roster_entries set is_captain = true where season_team_id = $1")
+            .bind(mine)
+            .execute(db)
+            .await
+            .unwrap();
+
+        let e = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Preseason, 1, t0).await.unwrap_err().to_string();
+        assert!(e.contains("créez les semaines"), "{e}");
+        preseason::create_preseason(db, season).await.unwrap();
+        for i in 1..=3 {
+            set_season_week_config(db, season, DivisionKind::Preseason, i, &imposed()).await.unwrap();
+        }
+        let order: Vec<Uuid> = sqlx::query_scalar("select id from season_teams order by id").fetch_all(db).await.unwrap();
+        seeding::save_first_seeding(db, season, &order, &[4, 4], None).await.unwrap();
+        assert!(r::defier(&rec, "Fictifs Delta", "Mon équipe", t0).await.is_err(), "pré-saison pas commencée");
+
+        let entrer = async |index| {
+            let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Preseason, index, Timestamp::now()).await.unwrap();
+            assert_eq!(secs % (7 * 86_400), 0);
+            r::avancer(&rec, secs).await.unwrap();
+            let ici =
+                "select count(*) from weeks where kind = 'preseason' and index = $1 and now() between starts_at and ends_at";
+            let n: i64 = sqlx::query_scalar(ici).bind(index).fetch_one(db).await.unwrap();
+            assert_eq!(n, 1, "en semaine {index}");
+        };
+        let publier = async |index| {
+            let now = Timestamp::now();
+            preseason::generate_due_draft(db, season, index, now).await.unwrap().unwrap();
+            assert!(preseason::publish_week(db, season, index, now).await.unwrap());
+        };
+        let proposes = async |index: i32| -> Vec<(Uuid, bool)> {
+            sqlx::query_as(
+                "select m.id, $2 in (m.team_a_id, m.team_b_id) from matches m join weeks w on w.id = m.week_id
+                 where w.kind = 'preseason' and w.index = $1 and m.preseason_origin = 'proposed'",
+            )
+            .bind(index)
+            .bind(mine)
+            .fetch_all(db)
+            .await
+            .unwrap()
+        };
+
+        entrer(1).await;
+        preseason::generate_due_draft(db, season, 1, Timestamp::now()).await.unwrap().unwrap();
+        assert!(r::lister_matchs(&rec).await.unwrap().is_empty(), "un brouillon n'est pas listé");
+        preseason::publish_week(db, season, 1, Timestamp::now()).await.unwrap();
+        assert_eq!(r::lister_matchs(&rec).await.unwrap().len(), 4);
+        for (m, a_moi) in proposes(1).await {
+            let now = Timestamp::now();
+            if a_moi {
+                r::proposer_creneau(&rec, m, 1, None, now).await.unwrap();
+                let slot = slots::match_slots(db, m).await.unwrap()[0].id;
+                slots::accept_slot(db, slot, me, now, splat_db::bot_events::Origin::Site).await.unwrap();
+                r::saisir_score(&rec, m, "4-1", None, now).await.unwrap();
+                splat_db::scores::confirm_score(db, m, me, now).await.unwrap();
+            } else {
+                r::jouer(&rec, m, "4-2", now).await.unwrap();
+            }
+            assert_eq!(statut(db, m).await, MatchStatus::Validated);
+        }
+
+        // Match libre : refus, délai de 24 h, défi dans l'autre sens accepté, puis revanche.
+        let now = Timestamp::now();
+        let delta: Uuid = sqlx::query_scalar(
+            "select st.id from season_teams st join teams t on t.id = st.team_id where t.name = 'Fictifs Delta'",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        challenges::create_challenge(db, mine, delta, me, now).await.unwrap();
+        assert_eq!(r::repondre_defi(&rec, "Fictifs Delta", None, false, now).await.unwrap(), None);
+        assert!(challenges::create_challenge(db, mine, delta, me, now).await.unwrap_err().to_string().contains("a refusé"));
+        let e = r::defier(&rec, "Mon équipe", "Fictifs Delta", now).await.unwrap_err().to_string();
+        assert!(e.contains("compte réel"), "{e}");
+        r::defier(&rec, "fictifs delta", "mon équipe", now).await.unwrap();
+        let recu: Uuid =
+            sqlx::query_scalar("select id from preseason_challenges where status = 'pending'").fetch_one(db).await.unwrap();
+        let e = r::repondre_defi(&rec, "Mon équipe", None, true, now).await.unwrap_err().to_string();
+        assert!(e.contains("compte réel"), "{e}");
+        challenges::accept_challenge(db, recu, me, now).await.unwrap();
+        r::defier(&rec, "Fictifs Echo", "Fictifs Delta", now).await.unwrap();
+        r::defier(&rec, "Fictifs Golf", "Fictifs Delta", now).await.unwrap();
+        let e = r::repondre_defi(&rec, "Fictifs Delta", None, true, now).await.unwrap_err().to_string();
+        assert!(e.contains("précisez --adversaire"), "{e}");
+        let libre = r::repondre_defi(&rec, "Fictifs Delta", Some("Fictifs Echo"), true, now).await.unwrap().unwrap();
+        r::jouer(&rec, libre, "3-4", now).await.unwrap();
+        assert_eq!(statut(db, libre).await, MatchStatus::Validated);
+
+        // Durée ramenée à 2 semaines puis remise à 3 : les semaines publiées ne bougent pas.
+        entrer(2).await;
+        assert!(r::desalignees(&rec).await.unwrap().is_empty());
+        publier(2).await;
+        let debuts = "select max(starts_at) from weeks where kind = 'preseason' and index <= 2";
+        let avant = ts(db, debuts).await;
+        for rounds in [2, 3, 2] {
+            let c = preseason::preseason_config(db, season).await.unwrap().unwrap();
+            let c = preseason::PreseasonConfig { rounds, ..c };
+            preseason::set_preseason_config(db, season, Some(&c), false, Timestamp::now()).await.unwrap();
+        }
+        // À l'heure près, si un changement d'heure tombe dans la fenêtre du test.
+        assert!(ts(db, debuts).await.duration_since(avant).abs() <= SignedDuration::from_hours(1));
+        for (m, _) in proposes(2).await.into_iter().filter(|m| !m.1) {
+            r::jouer(&rec, m, "4-0", Timestamp::now()).await.unwrap();
+        }
+
+        // Second seeding, calendrier et saison régulière.
+        let c = second_seeding::seeding_comparison(db, season).await.unwrap();
+        assert!(c.teams.iter().all(|t| t.ineligible.is_none()));
+        let order: Vec<Uuid> = c.teams.iter().map(|t| t.season_team_id).collect();
+        second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None).await.unwrap();
+        for d in sqlx::query_scalar::<_, Uuid>("select id from divisions where kind = 'division'").fetch_all(db).await.unwrap() {
+            season::generate_division_schedule(db, d).await.unwrap();
+        }
+        admin::set_season_status(db, season, SeasonStatus::Running).await.unwrap();
+        let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, 1, Timestamp::now()).await.unwrap();
+        r::avancer(&rec, secs).await.unwrap();
+        // Échéance : le match du propriétaire en semaine 2 et son match libre n'ont pas été joués.
+        for m in postponements::preseason_matches_past_deadline(db, Timestamp::now()).await.unwrap() {
+            postponements::apply_deadline(db, m, Timestamp::now()).await.unwrap();
+        }
+        assert_eq!(compte(db, "select count(*) from matches where status = 'not_played'").await, 2);
+        assert!(r::lister_matchs(&rec).await.unwrap().len() >= 12);
+    })
+    .await;
+}
+
+/// Base amorcée sans pré-saison, saison déjà en cours : une nouvelle saison avec pré-saison s'ajoute sans rien perdre.
+#[tokio::test]
+async fn nouvelle_saison_sur_une_base_deja_amorcee() {
+    avec_base_recette(|db| async move {
+        let db = &db;
+        let Saison { rec, .. } = preparer(db, ["Équipe du proprio", "Fictifs Alpha", "Fictifs Bravo", "Fictifs Charlie"]).await;
+        let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, 1, Timestamp::now()).await.unwrap();
+        r::avancer(&rec, secs).await.unwrap();
+        let (nom, equipes) = r::nouvelle_saison(&rec, 2, Timestamp::now()).await.unwrap();
+        assert_eq!((nom.as_str(), equipes.len()), ("Saison de recette 2", 7), "{equipes:?}");
+        assert_eq!(compte(db, "select count(*) from matches").await, 12, "l'ancienne saison est intacte");
+        assert_eq!(
+            compte(db, "select count(*) from roster_entries re join seasons s on s.id = re.season_id where s.name like '% 2'")
+                .await,
+            30
+        );
+        let season: Uuid = sqlx::query_scalar("select id from seasons where name like '% 2'").fetch_one(db).await.unwrap();
+        preseason::create_preseason(db, season).await.unwrap();
+        let secs = r::secondes_jusqu_a_semaine(&rec, DivisionKind::Preseason, 1, Timestamp::now()).await.unwrap();
+        r::avancer(&rec, secs).await.unwrap();
+        r::defier(&rec, "Fictifs Alpha", "Fictifs Bravo", Timestamp::now()).await.unwrap();
+        r::repondre_defi(&rec, "Fictifs Bravo", None, true, Timestamp::now()).await.unwrap().unwrap();
     })
     .await;
 }

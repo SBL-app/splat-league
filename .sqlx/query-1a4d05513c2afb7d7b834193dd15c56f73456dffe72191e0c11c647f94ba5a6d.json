@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id from season_teams st join teams t on t.id = st.team_id join seasons s on s.id = st.season_id\n         where st.organization_id = $1 and lower(t.name) = lower($2) and s.preseason_rounds is not null\n           and s.status in ('registration', 'running')\n         order by s.first_monday desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1a4d05513c2afb7d7b834193dd15c56f73456dffe72191e0c11c647f94ba5a6d"
+}
