@@ -1,28 +1,29 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id from season_teams where season_id = $1 and preseason_forced",
+  "query": "select preseason_seed from season_teams where id = $1 and season_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "preseason_seed",
+        "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "season_teams",
-            "name": "id"
+            "name": "preseason_seed"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "d5d83fa0b7c2a7a6aeded354b9cd9cb0dd313cd855a73ad18da0a21d4769ed3d"
+  "hash": "3cbf455ecb45f8b7c47ead6316c9905d1c4e670482feb8ce967f0e5b03ac8c14"
 }

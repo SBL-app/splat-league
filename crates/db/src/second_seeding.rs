@@ -12,15 +12,24 @@ use crate::admin::{create_division_on, load_season};
 use crate::placement::assign_in_tx;
 use crate::preseason::lock_season;
 use crate::preseason_placement::{PlacementOutcome, eligibility_of, required_matches};
-use crate::seeding::{check_split, current_standing, division_at, ensure_not_started, team_names};
+use crate::seeding::{check_split, check_version, current_standing, division_at, ensure_not_started, team_names};
 use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus};
 
 #[derive(Debug, Clone)]
 pub struct SeedingComparison {
     /// Dans l'ordre du classement actuel.
     pub teams: Vec<ComparedTeam>,
+    /// Équipes de la saison absentes du premier seeding : aucun match compté.
+    pub unranked: Vec<UnrankedTeam>,
     /// Effectifs des divisions provisoires.
     pub division_sizes: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UnrankedTeam {
+    pub season_team_id: Uuid,
+    pub ineligible: Option<String>,
+    pub forced: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +92,12 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
     .map(|r| (r.id, (r.index, r.origin)))
     .collect();
     let (ids, played) = standing.validated();
+    let ineligible = |size: i64, forced: bool, done: i64, min: i64| -> Result<Option<String>> {
+        Ok(match eligibility_of(size, done, min, forced)? {
+            EligibilityVerdict::Ineligible { label, .. } => Some(label),
+            EligibilityVerdict::Eligible { .. } => None,
+        })
+    };
 
     let mut out = vec![];
     for r in &standing.ratings {
@@ -121,15 +136,21 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
             expected_division: division_at(&standing.division_sizes, r.seed) + 1,
             current_rank: r.rank,
             current_division: division_at(&standing.division_sizes, r.rank) + 1,
-            ineligible: match eligibility_of(t.size, done, min, t.preseason_forced)? {
-                EligibilityVerdict::Ineligible { label, .. } => Some(label),
-                EligibilityVerdict::Eligible { .. } => None,
-            },
+            ineligible: ineligible(t.size, t.preseason_forced, done, min)?,
             forced: t.preseason_forced,
             matches,
         });
     }
-    Ok(SeedingComparison { teams: out, division_sizes: standing.division_sizes })
+    let unranked = teams
+        .iter()
+        .filter(|t| !standing.seeding.contains(&t.id))
+        .map(|t| {
+            let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_required, t.preseason_min_matches);
+            let ineligible = ineligible(t.size, t.preseason_forced, 0, min)?;
+            Ok(UnrankedTeam { season_team_id: t.id, ineligible, forced: t.preseason_forced })
+        })
+        .collect::<Result<_>>()?;
+    Ok(SeedingComparison { teams: out, unranked, division_sizes: standing.division_sizes })
 }
 
 /// Valide le second seeding (ou l'unique seeding d'une saison sans pré-saison) : la liste `order`, coupée selon
@@ -137,14 +158,14 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
 /// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
 /// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
 ///
-/// Mêmes droits et limites que [`crate::placement::assign_season_teams`] : saison en inscription ou en cours, division
-/// sans calendrier, roster minimum. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
-/// crée pas dans une saison en cours.
+/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
+/// crée pas dans une saison en cours. `expected` : voir [`crate::seeding::seeding_version`].
 pub async fn validate_second_seeding(
     db: &Db,
     season_id: Uuid,
     order: &[Uuid],
     division_sizes: &[usize],
+    expected: Option<&str>,
 ) -> Result<PlacementOutcome> {
     check_split(order, division_sizes)?;
     let mut tx = db.begin().await?;
@@ -153,6 +174,10 @@ pub async fn validate_second_seeding(
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    let conflict = match check_version(&mut tx, season_id, expected).await {
+        Err(e @ Error::SeedingConflict) => Some(e),
+        r => r.map(|()| None)?,
+    };
     let existing =
         sqlx::query!("select rank, id, name from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
             .fetch_all(&mut *tx)
@@ -164,6 +189,9 @@ pub async fn validate_second_seeding(
         let division = match existing.iter().find(|d| d.rank == rank) {
             Some(d) => d.id,
             None => {
+                if let Some(e) = conflict {
+                    return Err(e);
+                }
                 ensure_not_started(season.status)?;
                 create_division_on(&mut tx, &season, &format!("Division {rank}"), rank).await?.id
             }
@@ -172,7 +200,14 @@ pub async fn validate_second_seeding(
         assignments.extend(teams.iter().map(|t| (*t, Some(division))));
         rest = others;
     }
-    let (placed, unplaced) = assign_in_tx(&mut tx, &season, &assignments).await?;
+    let assigned = assign_in_tx(&mut tx, &season, &assignments).await;
+    // Double clic : la base contient déjà ces divisions. Sinon la transaction est abandonnée.
+    if let Some(e) = conflict
+        && !matches!(assigned, Ok((0, 0)))
+    {
+        return Err(e);
+    }
+    let (placed, unplaced) = assigned?;
     tx.commit().await?;
     let used = division_sizes.len() as i32;
     let empty_divisions = existing.into_iter().filter(|d| d.rank > used).map(|d| (d.id, d.name)).collect();
