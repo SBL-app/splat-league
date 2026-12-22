@@ -144,7 +144,8 @@ async fn free_match(s: &Seed, week: i32, a: Uuid, b: Uuid) -> Uuid {
 async fn brouillon_origine_intention_et_repos(db: PgPool) {
     let (s, season, t) = seeded(db, &[2, 3], 3).await;
     let d = draft(&s, season, 1).await;
-    assert_eq!((d.matches, d.rest, d.warnings.len()), (2, Some(t[4]), 0), "la moins bien classée se repose");
+    let rest = t.iter().min().copied();
+    assert_eq!((d.matches, d.rest, d.warnings.len()), (2, rest, 0), "repos par identifiant, pas par classement");
     let rows: Vec<(Uuid, Uuid, String, MatchIntent)> =
         sqlx::query_as("select team_a_id, team_b_id, preseason_origin::text, preseason_intent from matches")
             .fetch_all(&s.db)
@@ -156,7 +157,7 @@ async fn brouillon_origine_intention_et_repos(db: PgPool) {
         assert_eq!((origin.as_str(), intent), ("proposed", expected));
     }
     assert_eq!(s.count("select count(*) from weeks where drafted_at is not null and published_at is null").await, 1);
-    assert_eq!(rest_of(&s, 1).await, Some(t[4]));
+    assert_eq!(rest_of(&s, 1).await, rest);
 
     // Refait : remplace les matchs proposés, garde les libres de la semaine.
     free_match(&s, 1, t[0], t[4]).await;
@@ -194,7 +195,7 @@ async fn equipes_ecartees_signalees(db: PgPool) {
         .unwrap();
     s.team_with_players(season, "Tardive", None, 4).await;
     let d = draft(&s, season, 1).await;
-    assert_eq!((d.matches, d.rest), (1, Some(t[3])));
+    assert_eq!((d.matches, d.rest), (1, [t[0], t[2], t[3]].into_iter().min()));
     assert_eq!(d.warnings, ["sans match, moins de 4 joueurs : T1", "sans match, absente(s) du premier seeding : Tardive"]);
     // Prévenu aussi quand c'est l'admin qui génère, parce qu'il y a des avertissements.
     let events = s.events().await;
