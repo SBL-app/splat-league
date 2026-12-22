@@ -25,6 +25,10 @@ pg_enum!(
     [Unscheduled, Scheduled, InProgress, AwaitingValidation, Validated, Disputed, StaffDecision, Forfeit, NotPlayed]
 );
 pg_enum!(DivisionKind, "division_kind", [Division, Preseason]);
+// Pré-saison par seeding (#222) : origine et intention d'un match, défi de match libre.
+pg_enum!(MatchOrigin, "match_origin", [Proposed, Free]);
+pg_enum!(MatchIntent, "match_intent", [ConfirmLevel, TestLimit]);
+pg_enum!(ChallengeStatus, "challenge_status", [Pending, Accepted, Declined, Cancelled]);
 pg_enum!(SlotStatus, "slot_status", [Open, Accepted, Withdrawn]);
 pg_enum!(PostponementStatus, "postponement_status", [PendingTeam, PendingStaff, Approved, Rejected]);
 pg_enum!(PickbanKind, "pickban_kind", [Ban, Pick]);
