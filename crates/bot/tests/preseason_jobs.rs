@@ -31,7 +31,7 @@ async fn setup(db: sqlx::PgPool) -> (Seed, Uuid) {
 async fn seed(s: &Seed, season: Uuid) {
     let teams: Vec<Uuid> =
         sqlx::query_scalar("select id from season_teams order by created_at, id").fetch_all(&s.db).await.unwrap();
-    save_first_seeding(&s.db, season, &teams, &[2, 2]).await.unwrap();
+    save_first_seeding(&s.db, season, &teams, &[2, 2], None).await.unwrap();
 }
 
 async fn tick(s: &Seed, now: &str) {
@@ -105,7 +105,7 @@ async fn score_invalide_signale_une_fois_sans_bloquer_les_autres_saisons(db: sql
         .await
         .unwrap();
     let (x, y) = (s.team_with_players(other, "X", None, 4).await.0, s.team_with_players(other, "Y", None, 4).await.0);
-    save_first_seeding(&s.db, other, &[x, y], &[2]).await.unwrap();
+    save_first_seeding(&s.db, other, &[x, y], &[2], None).await.unwrap();
 
     let alerts = async || -> Vec<String> {
         let events = s.events().await.into_iter().filter(|e| e.1["retry"] == true);

@@ -29,7 +29,7 @@ async fn brouillon_absent_des_pages_publiques_et_intention_jamais_montree(db: sq
         pages.extend([format!("/equipes/{team}"), format!("/joueurs/{}", users[0])]);
         teams.push(st);
     }
-    splat_db::seeding::save_first_seeding(&s.db, season, &teams, &[2, 3]).await.unwrap();
+    splat_db::seeding::save_first_seeding(&s.db, season, &teams, &[2, 3], None).await.unwrap();
 
     let env: HashMap<String, String> = [
         ("DATABASE_URL", "x"),

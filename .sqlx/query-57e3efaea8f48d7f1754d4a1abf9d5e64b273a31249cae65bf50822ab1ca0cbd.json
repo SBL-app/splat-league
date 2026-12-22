@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select md5(concat_ws('|', coalesce(s.preseason_division_sizes::text, '-'),\n                  (select string_agg(concat_ws(':', st.id, coalesce(st.preseason_seed, 0), st.division_id), ',' order by st.id)\n                   from season_teams st\n                   where st.season_id = s.id and (st.preseason_seed is not null or st.division_id is not null)),\n                  (select string_agg(concat_ws(':', d.id, d.rank), ',' order by d.id)\n                   from divisions d where d.season_id = s.id and d.kind = 'division'))) as \"version!\"\n           from seasons s where s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "57e3efaea8f48d7f1754d4a1abf9d5e64b273a31249cae65bf50822ab1ca0cbd"
+}

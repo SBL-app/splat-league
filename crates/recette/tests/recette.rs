@@ -8,7 +8,7 @@ use splat_core::Mode;
 use splat_core::splatoon::STAGES;
 use splat_db::week_config::{WeekConfig, WeekPool, set_season_week_config};
 use splat_db::{
-    MatchStatus, SeasonStatus, admin, moves, placement, players, playoffs, postponements, season, slots, standings, teams,
+    MatchStatus, SeasonStatus, admin, moves, players, playoffs, postponements, season, second_seeding, slots, standings, teams,
 };
 use splat_recette as r;
 use sqlx::postgres::PgConnectOptions;
@@ -180,9 +180,10 @@ async fn preparer(db: &PgPool, d1: [&str; 4]) -> Saison {
             .fetch_all(db)
             .await
             .unwrap();
-    let assignments: Vec<(Uuid, Option<Uuid>)> =
-        toutes.iter().map(|(id, n)| (*id, Some(divs[if d1.contains(&n.as_str()) { 0 } else { 1 }]))).collect();
-    placement::assign_season_teams(db, season, &assignments).await.unwrap();
+    let (mut order, d2): (Vec<_>, Vec<_>) = toutes.iter().partition(|(_, n)| d1.contains(&n.as_str()));
+    order.extend(d2);
+    let order: Vec<Uuid> = order.iter().map(|(id, _)| *id).collect();
+    second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None).await.unwrap();
     for d in &divs {
         assert_eq!(season::generate_division_schedule(db, *d).await.unwrap(), (4, 6));
     }

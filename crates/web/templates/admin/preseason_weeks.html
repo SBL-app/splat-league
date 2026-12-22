@@ -11,7 +11,7 @@
 {% call ui::empty_state() %}La pré-saison n'est pas activée. <a href="/admin/saisons/{{ sid }}#pre-saison">Activer la pré-saison</a>{% endcall %}
 {% else %}
 <p>Un brouillon et ses intentions restent réservés au staff. Rien n'est visible des joueurs, ni annoncé sur Discord, avant la publication.
-  <a href="/admin/saisons/{{ sid }}#pre-saison">Modifier la durée</a></p>
+  <a href="/admin/saisons/{{ sid }}#pre-saison">Modifier la durée</a> · <a href="/admin/saisons/{{ sid }}/placement">Seeding et placement</a></p>
 {% if weeks.is_empty() %}
 <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/semaines">
   <p>Les semaines sont créées par le bot le premier lundi. Créez-les dès maintenant pour préparer leurs cartes.</p>

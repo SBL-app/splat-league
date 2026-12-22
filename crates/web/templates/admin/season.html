@@ -8,7 +8,7 @@
 <p>Ligue {{ overview.league.name }} — statut : <strong>{{ overview.season.status.label() }}</strong> — premier lundi
   {{ overview.season.first_monday.to_jiff() }} — {{ overview.season.catchup_weeks }} semaine(s) de rattrapage —
   {{ overview.unplaced_team_count }} équipe(s) non placée(s).</p>
-<p><a href="/admin/saisons/{{ sid }}/placement">Placement des équipes</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a> ·{% if preseason.config.is_some() %} <a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison</a> ·{% endif %} <a href="/admin/saisons/{{ sid }}/cloture">Clôture</a></p>
+<p><a href="/admin/saisons/{{ sid }}/placement">{% if preseason.config.is_some() %}Seeding et placement{% else %}Placement des équipes{% endif %}</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a> ·{% if preseason.config.is_some() %} <a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison</a> ·{% endif %} <a href="/admin/saisons/{{ sid }}/cloture">Clôture</a></p>
 
 {% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
 
@@ -36,7 +36,7 @@
     {% call ui::button() %}Enregistrer la pré-saison{% endcall %}
   </form>
   {% if ps.config.is_some() %}
-  <p><a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison : brouillons, cartes et publication</a></p>
+  <p><a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison : brouillons, cartes et publication</a>. Le <a href="/admin/saisons/{{ sid }}/placement?vue=avant">premier seeding</a> doit être enregistré avant le premier brouillon.</p>
   {% endif %}
 </section>
 

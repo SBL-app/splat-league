@@ -310,7 +310,7 @@ async fn drafted(db: sqlx::PgPool) -> (W, Uuid, Vec<Uuid>) {
     for i in 2..5 {
         teams.push(w.s.team_with_players(season, &format!("E{i}"), None, 4).await.0);
     }
-    save_first_seeding(&w.s.db, season, &teams, &[2, 3]).await.unwrap();
+    save_first_seeding(&w.s.db, season, &teams, &[2, 3], None).await.unwrap();
     w.s.preseason_maps().await;
     generate_week_draft(&w.s.db, season, 1, at(NOW)).await.unwrap();
     (w, season, teams)

@@ -4,6 +4,7 @@ extern crate self as splat_web;
 
 pub mod admin;
 mod admin_queue;
+mod admin_seeding;
 pub mod auth;
 mod challenges;
 mod closing;
@@ -123,8 +124,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))
-        .route("/admin/saisons/{season_id}/placement", get(admin::placement).post(admin::placement_post))
-        .route("/admin/saisons/{season_id}/placement/eligibilite/{season_team_id}", post(admin::eligibility_post))
+        .route("/admin/saisons/{season_id}/placement", get(admin_seeding::seeding).post(admin_seeding::seeding_post))
         .route("/admin/saisons/{season_id}/pre-saison", get(preseason_weeks::show).post(admin::preseason_post))
         .route("/admin/saisons/{season_id}/pre-saison/semaines", post(preseason_weeks::create))
         .route(
@@ -147,12 +147,10 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
         .route("/admin-season.css", get(|| async { css(include_str!("../assets/admin-season.css")) }))
-        .route("/admin-placement.css", get(|| async { css(include_str!("../assets/admin-placement.css")) }))
+        .route("/admin-seeding.css", get(|| async { css(include_str!("../assets/admin-seeding.css")) }))
         .route(
-            "/admin-placement.js",
-            get(|| async {
-                ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-placement.js"))
-            }),
+            "/admin-seeding.js",
+            get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-seeding.js")) }),
         )
         .route("/fonts/outfit/{file}", get(font))
         .route("/img/{file}", get(image))
