@@ -88,7 +88,7 @@ async fn render_page(
     let overview = overview(state, season_id).await?;
     let tz = current_organization(state).await?.timezone;
     let sid = overview.season.id;
-    let enabled = preseason::preseason_admin(&state.db, sid).await?.config.is_some();
+    let enabled = preseason::preseason_config(&state.db, sid).await?.is_some();
     let weeks: Vec<WeekCard> = preseason_weeks(&state.db, sid, jiff::Timestamp::now())
         .await?
         .into_iter()

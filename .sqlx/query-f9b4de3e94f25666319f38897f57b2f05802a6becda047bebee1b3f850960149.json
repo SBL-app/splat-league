@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, original_week_id from matches where division_id = $1",
+  "query": "select id, original_week_id, preseason_origin is not distinct from 'free' as \"free!\" from matches where division_id = $1",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "original_week_id"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "free!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -33,8 +39,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "b0b13e4d294f53f619d5bef76f17339c5efd7a3f397533cefe3986443f5651bf"
+  "hash": "f9b4de3e94f25666319f38897f57b2f05802a6becda047bebee1b3f850960149"
 }

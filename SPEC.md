@@ -133,7 +133,7 @@ Salons visibles par tout le serveur ; seuls les fils de match sont privés.
 Commandes slash : inscription, voir son équipe, classement, changement de pseudo en jeu.
 Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
-**Tâches planifiées** : exécutées **dans le processus du bot** — annonce de début de semaine et fils de match, classement du lundi, validation automatique des scores (24 h), échéance de fin de semaine, relance du jeudi et rappel 1 h avant, rondes et échéance de la pré-saison. Chaque tâche est rejouable : un bot redémarré rattrape ce qu'il a manqué.
+**Tâches planifiées** : exécutées **dans le processus du bot** — annonce de début de semaine et fils de match, classement du lundi, validation automatique des scores (24 h), échéance de fin de semaine, relance du jeudi et rappel 1 h avant, brouillons et échéance de la pré-saison. Chaque tâche est rejouable : un bot redémarré rattrape ce qu'il a manqué.
 
 ## 12. Site web
 
@@ -256,7 +256,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 ### Visibilité
 
 - **Public** : matchs publiés, résultats, statistiques (filtre « pré-saison »).
-- **Staff et admin seulement** : seeding, divisions provisoires, Elo, brouillons, intentions. **Aucun classement de pré-saison n'est public**, pour éviter qu'on cherche à le biaiser.
+- **Staff et admin seulement** : seeding, divisions provisoires, Elo, brouillons, intentions. **Aucun classement de pré-saison n'est public**, pour éviter qu'on cherche à le biaiser. L'ordre des deux équipes d'un match proposé (A et B) ne dépend donc pas de leur classement.
 
 ### Données
 

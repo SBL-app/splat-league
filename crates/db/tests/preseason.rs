@@ -18,7 +18,7 @@ use uuid::Uuid;
 /// Dans la semaine 1 (Paris) : du 2027-01-03T23:00Z au 2027-01-10T22:59:59.999Z.
 const S1: &str = "2027-01-05T12:00:00Z";
 
-/// Saison en inscription avec une pré-saison de `rounds` rondes et `n` équipes de 4 joueurs (A, B, C…).
+/// Saison en inscription avec une pré-saison de `rounds` semaines et `n` équipes de 4 joueurs (A, B, C…).
 async fn setup(db: PgPool, n: usize, rounds: i32) -> (Seed, Uuid, Vec<Uuid>) {
     let s = Seed::new(db).await;
     let season = s.season("S1", "registration", "2027-02-01").await;
@@ -55,7 +55,7 @@ fn set(p: &[(Uuid, Uuid)]) -> HashSet<(Uuid, Uuid)> {
     p.iter().map(|(a, b)| pair(*a, *b)).collect()
 }
 
-/// Valide tous les matchs de la ronde : l'équipe A gagne 4-0.
+/// Valide tous les matchs de la semaine : l'équipe A gagne 4-0.
 async fn validate_round(s: &Seed, season: Uuid, round: i32) {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "select m.id from matches m join weeks w on w.id = m.week_id join divisions d on d.id = w.division_id
@@ -295,9 +295,9 @@ async fn echange(db: PgPool) {
     assert_eq!(all, t.iter().copied().collect());
     let wrong =
         "select count(*) from matches m join season_teams a on a.id = m.team_a_id join season_teams b on b.id = m.team_b_id
-                 where a.preseason_seed > b.preseason_seed
+                 where a.id > b.id
                     or (m.preseason_intent = 'confirm_level') <> ((a.preseason_seed <= 2) = (b.preseason_seed <= 2))";
-    assert_eq!(s.count(wrong).await, 0, "équipe A la mieux classée, intention recalculée");
+    assert_eq!(s.count(wrong).await, 0, "ordre A/B sans rapport avec le classement, intention recalculée");
 
     // Revanche d'un match libre (même semaine) : refusée, rien ne change.
     free_match(&s, 1, b, d).await;
@@ -437,13 +437,13 @@ async fn free_ids(s: &Seed) -> Vec<Uuid> {
 async fn match_libre_seul_la_semaine_reste_a_generer(db: PgPool) {
     let (s, season, _, free) = week_with_free_match(db).await;
     assert_eq!(due_week_drafts(&s.db, at(S1)).await.unwrap(), [(season, 1)]);
-    let round = async || preseason_admin(&s.db, season).await.unwrap().rounds.remove(0);
-    assert!(!round().await.drafted);
+    assert_eq!(view(&s, season, 1, S1).await.state, PreseasonWeekState::Upcoming);
     assert!(matches!(publish_week(&s.db, season, 1, at(S1)).await, Err(Error::PreseasonDraftEmpty)), "rien de proposé");
 
     let d = generate_due_draft(&s.db, season, 1, at(S1)).await.unwrap().unwrap();
     assert_eq!(d.matches, 2);
-    assert!(round().await.drafted && due_week_drafts(&s.db, at(S1)).await.unwrap().is_empty());
+    assert_eq!(view(&s, season, 1, S1).await.state, PreseasonWeekState::Draft);
+    assert!(due_week_drafts(&s.db, at(S1)).await.unwrap().is_empty());
     assert_eq!(free_ids(&s).await, [free]);
 }
 
@@ -515,17 +515,19 @@ async fn vue_du_brouillon_et_avertissements_recalcules(db: PgPool) {
     assert_eq!((w.state, w.matches.len(), w.maps_ready, w.warnings.len()), (PreseasonWeekState::Draft, 3, true, 0));
     assert_eq!(w.swappable().len(), 6);
     // Rapproche la première et la dernière : écart élargi, visible sans refaire le brouillon.
-    let opponent = w.matches.iter().find_map(|m| (m.team_a_id == t[0]).then_some(m.team_b_id)).unwrap();
+    let m = w.matches.iter().find(|m| m.team_a_id == t[0] || m.team_b_id == t[0]).unwrap();
+    let opponent = if m.team_a_id == t[0] { m.team_b_id } else { m.team_a_id };
     swap_teams(&s.db, season, 1, opponent, t[5], at(S1)).await.unwrap();
     let free = free_match(&s, 1, t[5], t[0]).await;
     s.team_with_players(season, "Tardive", None, 4).await;
     let w = view(&s, season, 1, S1).await;
+    let teams = if t[0] < t[5] { "T0 – T5" } else { "T5 – T0" };
     assert_eq!(
         w.warnings,
         [
-            "sans match, absente(s) du premier seeding : Tardive",
-            "écart de division élargi : T0 – T5",
-            "revanche d'un match libre : T0 – T5"
+            "sans match, absente(s) du premier seeding : Tardive".to_string(),
+            format!("écart de division élargi : {teams}"),
+            format!("revanche d'un match libre : {teams}")
         ]
     );
     assert_eq!(w.free_matches, 1);

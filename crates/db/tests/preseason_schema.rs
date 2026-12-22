@@ -1,4 +1,4 @@
-//! Schéma de la pré-saison : conteneur, configuration, forçage, byes (#20) ; seeding, brouillons, origine des matchs,
+//! Schéma de la pré-saison : conteneur, configuration, forçage, repos (#20) ; seeding, brouillons, origine des matchs,
 //! défis (#222).
 mod common;
 
@@ -52,7 +52,7 @@ async fn semaine_et_match_de_preseason(db: PgPool) {
     let sql = "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status)
                values ($1, $2, $3, $3, $4, $5, 'preseason', 'not_played')";
     sqlx::query(sql).bind(s.org).bind(c).bind(w).bind(a).bind(b).execute(&s.db).await.unwrap();
-    // Insertion du code des rondes suisses : ni origine ni intention.
+    // Ni origine ni intention : colonnes facultatives.
     let sql = "select count(*) from matches where preseason_origin is null and preseason_intent is null";
     assert_eq!(s.count(sql).await, 1);
 }
@@ -73,12 +73,12 @@ async fn configuration_de_saison(db: PgPool) {
         }
     };
     assert!(set("preseason_rounds = 3, preseason_first_monday = '2027-01-04'").await);
-    assert!(!set("preseason_first_monday = null").await, "rondes sans date");
+    assert!(!set("preseason_first_monday = null").await, "durée sans date");
     assert!(!set("preseason_first_monday = '2027-02-01'").await, "pas avant la saison régulière");
     assert!(!set("preseason_min_matches = 4").await);
     assert!(set("preseason_min_matches = 2, preseason_required = true").await);
     assert!(!set("preseason_rounds = 0").await);
-    assert!(!set("preseason_rounds = null, preseason_first_monday = null").await, "required sans rondes");
+    assert!(!set("preseason_rounds = null, preseason_first_monday = null").await, "required sans durée");
     assert!(
         set("preseason_required = false, preseason_min_matches = null, preseason_rounds = null, preseason_first_monday = null")
             .await
@@ -98,10 +98,10 @@ async fn forcage_et_byes(db: PgPool) {
         ok(&s.db, "update season_teams set preseason_forced = true, preseason_forced_at = now(), preseason_forced_by = $2 where id = $1", &[st, user])
             .await
     );
-    let bye = "insert into preseason_byes (organization_id, week_id, season_team_id) values ((select organization_id from weeks where id = $1), $1, $2)";
-    assert!(ok(&s.db, bye, &[w1, st]).await);
-    assert!(!ok(&s.db, bye, &[w1, st]).await, "un seul repos par semaine");
-    assert!(ok(&s.db, bye, &[w2, st]).await, "second repos permis (0019)");
+    let rest = "insert into preseason_byes (organization_id, week_id, season_team_id) values ((select organization_id from weeks where id = $1), $1, $2)";
+    assert!(ok(&s.db, rest, &[w1, st]).await);
+    assert!(!ok(&s.db, rest, &[w1, st]).await, "un seul repos par semaine");
+    assert!(ok(&s.db, rest, &[w2, st]).await, "second repos permis (0019)");
 }
 
 /// Erreur PostgreSQL attendue : le nom de la contrainte violée.

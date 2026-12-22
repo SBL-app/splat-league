@@ -1,9 +1,10 @@
 //! Éligibilité à la saison régulière après la pré-saison et forçage par l'admin (SPEC §16). Le placement est dans
 //! [`crate::second_seeding`].
 
+use splat_core::preseason::eligibility::{
+    EligibilityInput, EligibilityVerdict, check_preseason_eligibility, default_min_preseason_matches,
+};
 use splat_core::roster::ROSTER_MIN;
-use splat_core::swiss::eligibility::{EligibilityInput, EligibilityVerdict, check_preseason_eligibility};
-use splat_core::swiss::seeding::default_min_preseason_matches;
 use uuid::Uuid;
 
 use crate::admin::load_season;

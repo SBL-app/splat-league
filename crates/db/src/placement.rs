@@ -149,8 +149,14 @@ pub(crate) async fn assign_in_tx(
             return Err(Error::ScheduleExists);
         }
     }
-    // Toutes les équipes placées, même inchangées : un roster a pu descendre sous le minimum depuis.
-    let placed: Vec<Uuid> = assignments.iter().filter(|(_, to)| to.is_some()).map(|(id, _)| *id).collect();
+    // Toutes les équipes placées, même inchangées : un roster a pu descendre sous le minimum depuis. Sauf dans une
+    // division au calendrier généré : ses équipes ne peuvent plus en sortir, les refuser bloquerait toute validation.
+    let targets: Vec<Uuid> = assignments.iter().filter_map(|(_, to)| *to).collect();
+    let locked = sqlx::query_scalar!("select distinct division_id from weeks where division_id = any($1)", &targets)
+        .fetch_all(&mut *tx)
+        .await?;
+    let placed: Vec<Uuid> =
+        assignments.iter().filter(|(_, to)| to.is_some_and(|d| !locked.contains(&d))).map(|(id, _)| *id).collect();
     if !placed.is_empty() {
         let sizes: HashMap<Uuid, i64> = sqlx::query!(
             r#"select season_team_id, count(*) as "n!" from roster_entries

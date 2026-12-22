@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select preseason_rounds, preseason_first_monday::text as \"first_monday\", preseason_required, preseason_min_matches,\n                  (select count(*) from season_teams st where st.season_id = s.id) as \"teams!\"\n           from seasons s where id = $1",
+  "query": "select preseason_rounds, preseason_first_monday::text as \"first_monday\", preseason_required, preseason_min_matches\n           from seasons where id = $1",
   "describe": {
     "columns": [
       {
@@ -41,12 +41,6 @@
             "name": "preseason_min_matches"
           }
         }
-      },
-      {
-        "ordinal": 4,
-        "name": "teams!",
-        "type_info": "Int8",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -58,9 +52,8 @@
       true,
       null,
       false,
-      true,
-      null
+      true
     ]
   },
-  "hash": "6b96a46489d10da8cc92c60a48efef9d146fbb2bd81932cdfc35e8b5388407de"
+  "hash": "dc75c8df017aa9ccef201d23521dd45bc726714ccc740d0d3c8f4a1a31c9b550"
 }

@@ -151,7 +151,7 @@ pub enum Error {
 
     #[error("la pré-saison n'est pas activée pour cette saison")]
     PreseasonNotEnabled,
-    #[error("la pré-saison n'existe pas pour cette saison (ou cette ronde)")]
+    #[error("la pré-saison n'existe pas pour cette saison (ou cette semaine)")]
     PreseasonMissing,
     #[error("le premier seeding n'est pas enregistré")]
     PreseasonSeedingMissing,

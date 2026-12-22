@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id, m.team_a_id, ta.name as team_a, m.team_b_id, tb.name as team_b,\n                      m.preseason_intent as \"intent!: MatchIntent\", m.status as \"status: MatchStatus\", m.scheduled_at as \"scheduled_at: Ts\"\n               from matches m\n               join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n               join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n               where m.week_id = $1 and m.preseason_origin = 'proposed'\n               order by sa.preseason_seed nulls last, ta.name",
+  "query": "select m.id, m.team_a_id, ta.name as team_a, m.team_b_id, tb.name as team_b,\n                      m.preseason_intent as \"intent!: MatchIntent\", m.status as \"status: MatchStatus\", m.scheduled_at as \"scheduled_at: Ts\"\n               from matches m\n               join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n               join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n               where m.week_id = $1 and m.preseason_origin = 'proposed'\n               order by least(sa.preseason_seed, sb.preseason_seed) nulls last, ta.name",
   "describe": {
     "columns": [
       {
@@ -135,5 +135,5 @@
       true
     ]
   },
-  "hash": "ff5b6d428b2148d8ca4a9c0274e4d211400637371e6fad4e68ab5e0a199353d4"
+  "hash": "e486cac457b09f4e75242eaeecf84e6da653d17a2595308289526a4b6c353068"
 }

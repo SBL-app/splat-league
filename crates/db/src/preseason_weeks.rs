@@ -94,7 +94,7 @@ pub async fn preseason_weeks(db: &Db, season_id: Uuid, now: jiff::Timestamp) -> 
                join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
                join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
                where m.week_id = $1 and m.preseason_origin = 'proposed'
-               order by sa.preseason_seed nulls last, ta.name"#,
+               order by least(sa.preseason_seed, sb.preseason_seed) nulls last, ta.name"#,
             w.id
         )
         .fetch_all(&mut *conn)

@@ -5,11 +5,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::match_scores::{division_matches, scores};
-use crate::{Db, Organization, Result, SeasonStatus, SqlDate};
+use crate::{Db, DivisionKind, Organization, Result, SeasonStatus, SqlDate};
 
 #[derive(Debug, Clone)]
 pub struct DivisionHead {
     pub id: Uuid,
+    pub kind: DivisionKind,
     pub name: String,
     pub rank: i32,
     pub season_id: Uuid,
@@ -38,7 +39,7 @@ pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<Division
 async fn division_head_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionHead>> {
     Ok(sqlx::query_as!(
         DivisionHead,
-        r#"select d.id, d.name, d.rank, s.id as season_id, s.name as season_name, s.status as "season_status: _"
+        r#"select d.id, d.kind as "kind: _", d.name, d.rank, s.id as season_id, s.name as season_name, s.status as "season_status: _"
            from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
         division_id
     )

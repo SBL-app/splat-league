@@ -339,6 +339,12 @@ async fn compte_pour_le_minimum_de_matchs(db: PgPool) {
             .await
             .unwrap();
     }
-    let rows = splat_db::preseason::preseason_standings(&s.db, season).await.unwrap();
-    assert!(rows.iter().all(|r| r.played == 2), "{rows:?}");
+    // Seuls les matchs joués comptent : 2 sur les 3 exigés.
+    sqlx::query("update seasons set preseason_required = true, preseason_min_matches = 3").execute(&s.db).await.unwrap();
+    let order: Vec<_> = sqlx::query_scalar("select id from season_teams order by id").fetch_all(&s.db).await.unwrap();
+    splat_db::seeding::save_first_seeding(&s.db, season, &order, &[order.len()], None).await.unwrap();
+    let c = splat_db::second_seeding::seeding_comparison(&s.db, season).await.unwrap();
+    for t in c.teams.iter().filter(|t| [a.st, b.st].contains(&t.season_team_id)) {
+        assert_eq!(t.ineligible.as_deref(), Some("2 matchs joués sur 3 requis"));
+    }
 }
