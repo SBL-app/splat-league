@@ -4,7 +4,7 @@
 //! paires sont ensuite retenues par ordre de préférence, chacune seulement si le reste demeure appariable : une
 //! préférence ne peut donc jamais élargir l'écart ni bloquer la semaine. Temps polynomial, même sans solution.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
 #[derive(Debug, Clone)]
@@ -17,6 +17,9 @@ pub struct ProposalInput<T> {
     /// Rencontres déjà faites ou prévues, proposées et libres, dans n'importe quel sens.
     pub met: Vec<(T, T)>,
     /// Un élément par repos déjà pris : une équipe y figure autant de fois qu'elle s'est reposée.
+    ///
+    /// Équipe arrivée en cours de pré-saison : l'appelant la crédite du nombre maximal de repos déjà pris par une
+    /// autre équipe. Sans ce crédit, elle serait la seule candidate au repos dès son arrivée.
     pub rests: Vec<T>,
 }
 
@@ -25,7 +28,7 @@ pub struct ProposalInput<T> {
 pub enum Intention {
     /// Même zone : « confirmer le niveau ».
     ConfirmLevel,
-    /// Zones différentes : « tester la limite ».
+    /// Zones différentes, écart élargi compris : « tester la limite ».
     TestLimit,
 }
 
@@ -55,6 +58,9 @@ pub struct WeekProposal<T> {
     pub matches: Vec<ProposedMatch<T>>,
     /// Équipe au repos, si l'effectif est impair.
     pub rest: Option<T>,
+    /// Second repos anticipé : `rest` s'est déjà plus reposée que d'autres, car aucun appariement n'existait en
+    /// laissant une équipe moins reposée de côté. À signaler au staff.
+    pub early_rest: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -75,6 +81,9 @@ pub enum ProposalError {
 /// - Environ la moitié des matchs entre zones voisines, en commençant par les équipes les plus proches des limites ;
 ///   les autres opposent les plus proches au classement dans une même zone.
 /// - Repos : parmi les équipes qui en ont eu le moins, la moins bien classée qui laisse un appariement possible.
+///   Si aucune ne convient, même en élargissant l'écart, on passe aux équipes qui en ont eu un peu plus, et ainsi de
+///   suite. Le tour de repos prime donc sur l'écart : un écart élargi est préféré à un second repos anticipé.
+/// - `NoValidPairing` seulement si aucun choix de repos ni aucun écart ne convient.
 ///
 /// Les rencontres et repos d'équipes absentes du classement (retirées) sont ignorés.
 // ponytail: en cas d'élargissement, l'écart maximal est minimal mais pas forcément le nombre de matchs élargis ;
@@ -105,40 +114,25 @@ pub fn propose_week<T: Clone + Eq + Hash>(input: &ProposalInput<T>) -> Result<We
         .collect();
     pairs.sort_by_key(|&(a, b, _)| (b - a, a));
 
-    // Effectif impair : le repos est un sommet fictif `n`, relié aux équipes qui se sont le moins reposées.
-    let mut rest_edges = vec![];
-    if n % 2 == 1 {
-        let mut count = vec![0usize; n];
-        for i in input.rests.iter().filter_map(|t| index.get(t)) {
-            count[*i] += 1;
-        }
-        let min = count.iter().min().copied().unwrap_or(0);
-        rest_edges = (0..n).rev().filter(|&i| count[i] == min).map(|i| (i, n, 0)).collect();
+    // Effectif impair : le repos est un sommet fictif `n`, relié aux équipes d'un même niveau de repos. On commence par
+    // les moins reposées ; un effectif pair n'a qu'un niveau, sans repos.
+    let mut count = vec![0usize; n];
+    for &i in input.rests.iter().filter_map(|t| index.get(t)) {
+        count[i] += 1;
     }
+    let levels: BTreeSet<usize> = if n % 2 == 1 { count.iter().copied().collect() } else { BTreeSet::from([0]) };
+    let (matching, max_gap, early_rest) = levels
+        .iter()
+        .enumerate()
+        .find_map(|(k, &level)| {
+            let can_rest: Vec<usize> = (0..n).rev().filter(|&i| n % 2 == 1 && count[i] == level).collect();
+            let (mut matching, max_gap) = narrowest_matching(n, &pairs, &can_rest)?;
+            // La moins bien classée qui laisse un appariement possible.
+            can_rest.iter().any(|&i| matching.fix(i, n));
+            Some((matching, max_gap, k > 0))
+        })
+        .ok_or(ProposalError::NoValidPairing)?;
 
-    let size = n + n % 2;
-    let mut matching = Matching { adj: vec![vec![false; size]; size], mate: vec![None; size], fixed: vec![false; size] };
-    for &(a, b, _) in &rest_edges {
-        matching.connect(a, b);
-    }
-    // Plus petit écart maximal qui permet un appariement complet, une zone d'écart étant toujours admise.
-    let widest = zone[n - 1].max(1);
-    let mut max_gap = 0;
-    while !matching.complete() {
-        max_gap += 1;
-        if max_gap > widest {
-            return Err(ProposalError::NoValidPairing);
-        }
-        for &(a, b, _) in pairs.iter().filter(|&&(.., gap)| gap == max_gap || (max_gap == 1 && gap == 0)) {
-            matching.connect(a, b);
-        }
-    }
-
-    for &(a, b, _) in &rest_edges {
-        if matching.fix(a, b) {
-            break;
-        }
-    }
     // Les zones impaires imposent des matchs entre voisines en plus de ceux choisis ici : on essaie donc plusieurs
     // quotas, et on garde le résultat le moins élargi, puis le plus proche de la moitié.
     let by_distance = pairs.clone();
@@ -175,7 +169,24 @@ pub fn propose_week<T: Clone + Eq + Hash>(input: &ProposalInput<T>) -> Result<We
             matches.push(ProposedMatch { home: ranking[a].clone(), away: ranking[b].clone(), zone_gap: zone[b] - zone[a] });
         }
     }
-    Ok(WeekProposal { matches, rest })
+    Ok(WeekProposal { matches, rest, early_rest })
+}
+
+/// Couplage complet de plus petit écart maximal, et cet écart ; une zone d'écart est toujours admise.
+/// `can_rest` : équipes reliées au sommet fictif du repos (`n`), vide si l'effectif est pair.
+fn narrowest_matching(n: usize, pairs: &[(usize, usize, usize)], can_rest: &[usize]) -> Option<(Matching, usize)> {
+    let size = n + n % 2;
+    let mut matching = Matching { adj: vec![vec![false; size]; size], mate: vec![None; size], fixed: vec![false; size] };
+    for &i in can_rest {
+        matching.connect(i, n);
+    }
+    let widest = pairs.iter().map(|p| p.2).max()?.max(1);
+    (1..=widest).find_map(|max_gap| {
+        for &(a, b, _) in pairs.iter().filter(|&&(.., gap)| gap == max_gap || (max_gap == 1 && gap == 0)) {
+            matching.connect(a, b);
+        }
+        matching.complete().then(|| (matching.clone(), max_gap))
+    })
 }
 
 /// Couplage dans un graphe quelconque (algorithme d'Edmonds).
@@ -323,6 +334,11 @@ mod tests {
         let mut all = i.ranking.clone();
         all.sort();
         assert_eq!(seen, all);
+        // Repos au plus bas niveau, sauf second repos anticipé signalé.
+        let rests = |t: usize| i.rests.iter().filter(|&&r| r == t).count();
+        let min = all.iter().map(|&t| rests(t)).min().unwrap();
+        assert_eq!(w.early_rest, w.rest.is_some_and(|r| rests(r) > min));
+        assert_eq!(w.rest.is_some(), all.len() % 2 == 1);
         for (a, b) in pairs(w) {
             assert!(!i.met.contains(&(a, b)) && !i.met.contains(&(b, a)), "revanche {a}-{b}");
         }
@@ -348,7 +364,7 @@ mod tests {
     #[test]
     fn ecart_minimal_comme_l_enumeration_complete() {
         let mut rng = Rng(221);
-        let (mut strict, mut widened, mut impossible) = (0, 0, 0);
+        let (mut strict, mut widened, mut early, mut impossible) = (0, 0, 0, 0);
         for _ in 0..3000 {
             let sizes: Vec<usize> = (0..2 + rng.below(3)).map(|_| 1 + rng.below(3)).collect();
             let mut i = input(&sizes);
@@ -360,21 +376,34 @@ mod tests {
                         i.met.push((b, a));
                     }
                 }
-                if rng.below(3) == 0 {
-                    i.rests.push(a);
-                }
+                let rests = rng.below(4);
+                i.rests.extend(std::iter::repeat_n(a, rests));
             }
             let zone: Vec<usize> = sizes.iter().enumerate().flat_map(|(z, &s)| vec![z; s]).collect();
-            let fresh: Vec<usize> = (0..n).filter(|t| !i.rests.contains(t)).collect();
-            let can_rest = if fresh.is_empty() { i.ranking.clone() } else { fresh };
-            let expected = brute(&i, &zone, &i.ranking, &can_rest);
+            // Vraie règle : le plus bas niveau de repos qui admet un appariement, puis l'écart minimal à ce niveau.
+            let count = |t: usize| i.rests.iter().filter(|&&r| r == t).count();
+            let expected = (0..4).find_map(|level| {
+                let can_rest: Vec<usize> = (0..n).filter(|&t| count(t) == level).collect();
+                brute(&i, &zone, &i.ranking, &can_rest).map(|gap| (level, gap))
+            });
             match propose_week(&i) {
                 Ok(w) => {
                     check(&i, &w);
-                    assert!(w.rest.is_none_or(|r| can_rest.contains(&r)));
+                    let (level, best) = expected.expect("appariement introuvable par énumération");
+                    assert!(w.rest.is_none_or(|r| count(r) == level), "{i:?}");
                     let gap = w.matches.iter().map(|m| m.zone_gap).max().unwrap();
-                    assert_eq!(gap.max(1), expected.expect("appariement introuvable par énumération").max(1), "{i:?}");
-                    if gap > 1 { widened += 1 } else { strict += 1 }
+                    // 0 et 1 sont également stricts : la fonction n'a pas à préférer 0.
+                    if best <= 1 {
+                        assert!(gap <= 1, "{i:?}")
+                    } else {
+                        assert_eq!(gap, best, "{i:?}")
+                    }
+                    if gap > 1 {
+                        widened += 1
+                    } else {
+                        strict += 1
+                    }
+                    early += usize::from(w.early_rest);
                 }
                 Err(e) => {
                     assert_eq!((e, expected), (ProposalError::NoValidPairing, None), "{i:?}");
@@ -382,7 +411,8 @@ mod tests {
                 }
             }
         }
-        assert!(strict > 100 && widened > 100 && impossible > 100, "{strict} {widened} {impossible}");
+        println!("{strict} stricts, {widened} élargis, {early} repos anticipés, {impossible} impossibles");
+        assert!(strict > 100 && widened > 100 && early > 100 && impossible > 100);
     }
 
     #[test]
@@ -425,17 +455,51 @@ mod tests {
 
     #[test]
     fn repos_a_tour_de_role() {
-        let mut i = input(&[3, 2, 2]);
-        for round in 1..=2 {
-            for _ in 0..7 {
-                i.met.clear();
+        // Second tour : toutes les équipes ont déjà un repos.
+        for already in 0..=1 {
+            let mut i = input(&[5, 5, 5]);
+            i.rests = (0..15).flat_map(|t| vec![t; already]).collect();
+            for _ in 0..8 {
                 let w = propose_week(&i).unwrap();
-                i.rests.push(w.rest.unwrap());
-            }
-            for t in 0..7 {
-                assert_eq!(i.rests.iter().filter(|&&r| r == t).count(), round);
+                check(&i, &w);
+                assert!(!w.early_rest);
+                i.met.extend(pairs(&w));
+                i.rests.extend(w.rest);
             }
         }
+    }
+
+    #[test]
+    fn second_repos_anticipe_plutot_que_semaine_vide() {
+        let mut i = input(&[3]);
+        i.met = vec![(0, 1), (0, 2)];
+        i.rests = vec![0];
+        let w = propose_week(&i).unwrap();
+        assert_eq!((pairs(&w), w.rest, w.early_rest), (vec![(1, 2)], Some(0), true));
+    }
+
+    #[test]
+    fn ecart_elargi_prefere_au_second_repos_anticipe() {
+        // Seule 1 n'a pas eu de repos : 0 doit alors jouer 2, à deux zones d'écart.
+        let mut i = input(&[1, 1, 1]);
+        i.rests = vec![0, 2];
+        let w = propose_week(&i).unwrap();
+        assert_eq!((pairs(&w), w.rest, w.early_rest), (vec![(0, 2)], Some(1), false));
+        assert!(w.matches[0].is_widened());
+        assert_eq!(w.matches[0].intention(), Intention::TestLimit);
+    }
+
+    #[test]
+    fn equipe_tardive_creditee_pas_seule_candidate_au_repos() {
+        // 2 arrive en semaine 3 ; 5 et 6 se sont déjà reposées. Sans crédit, 2 serait la seule candidate ensuite.
+        let mut i = input(&[4, 3]);
+        i.rests = vec![5, 6, 2];
+        assert_eq!(propose_week(&i).unwrap().rest, Some(4));
+        // Tout le monde s'est reposé une fois : la tardive non créditée se repose d'office, la créditée non.
+        i.rests = vec![0, 1, 3, 4, 5, 6];
+        assert_eq!(propose_week(&i).unwrap().rest, Some(2));
+        i.rests.push(2);
+        assert_eq!(propose_week(&i).unwrap().rest, Some(6));
     }
 
     #[test]
@@ -459,6 +523,11 @@ mod tests {
         let mut wide = input(&[13, 13, 13, 13, 12]);
         wide.met = (1..63).map(|b| (0, b)).collect();
         cases.push(wide);
+        // Trois blocs impairs isolés et 63 niveaux de repos : tous sont essayés, sans solution.
+        let mut levels = input(&[13, 13, 13, 12, 12]);
+        levels.met = (0..63).flat_map(|a| (a + 1..63).map(move |b| (a, b))).filter(|(a, b)| a / 21 != b / 21).collect();
+        levels.rests = (0..63).flat_map(|t| vec![t; t]).collect();
+        cases.push(levels);
         let results: Vec<_> = cases
             .iter()
             .map(|i| {
@@ -468,10 +537,15 @@ mod tests {
                 println!("{elapsed:?}");
                 assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
                 assert_eq!(w, propose_week(i), "résultat non déterministe");
+                if let Ok(w) = &w {
+                    check(i, w);
+                }
                 w
             })
             .collect();
+        assert!(results[..3].iter().all(|w| w.as_ref().unwrap().matches.iter().all(|m| !m.is_widened())));
         assert_eq!(results[3], Err(ProposalError::NoValidPairing));
+        assert_eq!(results[5], Err(ProposalError::NoValidPairing));
         assert_eq!(results[4].as_ref().unwrap().matches.iter().filter(|m| m.is_widened()).count(), 1);
     }
 
@@ -488,5 +562,8 @@ mod tests {
         let mut i = input(&[2, 0, 2]);
         i.met = vec![(0, 1), (2, 3), (0, 99)];
         assert!(propose_week(&i).unwrap().matches.iter().all(|m| m.zone_gap == 1));
+        let mut i = input(&[3]);
+        i.rests = vec![99, 2];
+        assert_eq!(propose_week(&i).unwrap().rest, Some(1));
     }
 }
