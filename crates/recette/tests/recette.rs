@@ -87,6 +87,23 @@ async fn refuse_plusieurs_organisations_meme_marquees() {
     .await;
 }
 
+/// Durée invalide : refus avant toute écriture, sur une base vide comme sur une base amorcée.
+#[tokio::test]
+async fn refuse_une_pre_saison_sans_semaine() {
+    avec_base_recette(|db| async move {
+        for n in [0, -1, 17] {
+            let a = r::Amorce { pre_saison: Some(n), premier_lundi: None, ..amorce() };
+            let e = r::amorcer(&db, &a, Timestamp::now()).await.err().expect("refus attendu").to_string();
+            assert!(e.starts_with("--pre-saison"), "{e}");
+        }
+        assert_eq!(compte(&db, "select (select count(*) from organizations) + (select count(*) from users)").await, 0);
+        let rec = r::amorcer(&db, &amorce(), Timestamp::now()).await.unwrap();
+        assert!(r::nouvelle_saison(&rec, 0, Timestamp::now()).await.is_err());
+        assert_eq!(compte(&db, "select count(*) from seasons").await, 1);
+    })
+    .await;
+}
+
 /// L'annulation (appelée par `amorcer` en cas d'échec) remet la base à vide : l'amorçage peut être relancé.
 #[tokio::test]
 async fn annulation_de_l_amorcage() {
@@ -252,10 +269,24 @@ async fn saison_amorcee_avancee_et_jouee() {
         slots::propose_slot(db, m1, me, now + SignedDuration::from_hours(2), now, splat_db::bot_events::Origin::Site)
             .await
             .unwrap();
+        // Un agent libre capitaine à côté du propriétaire : aucune commande n'agit pour cette équipe.
+        sqlx::query("update roster_entries set is_captain = true where season_team_id = $1")
+            .bind(mine)
+            .execute(db)
+            .await
+            .unwrap();
+        let refuse = |action: &str, r: anyhow::Result<()>| {
+            let e = r.expect_err(action).to_string();
+            assert!(e.contains("compte réel"), "{action} : {e}");
+        };
+        let moi = Some("Équipe du proprio");
+        refuse("proposer-creneau", r::proposer_creneau(&rec, m1, 30, moi, now).await);
         r::accepter_creneau(&rec, m1, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::Scheduled);
+        refuse("saisir-score", r::saisir_score(&rec, m1, "2-4", moi, now).await);
         r::saisir_score(&rec, m1, "2-4", None, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::AwaitingValidation);
+        refuse("confirmer-score", r::confirmer_score(&rec, m1, now).await);
         splat_db::scores::confirm_score(db, m1, me, now).await.unwrap();
         assert_eq!(statut(db, m1).await, MatchStatus::Validated);
 
@@ -277,6 +308,19 @@ async fn saison_amorcee_avancee_et_jouee() {
 
         let m2 = match_d1(db, 2, mine, true).await;
         r::proposer_creneau(&rec, m2, 90, None, now).await.unwrap();
+        refuse("accepter-creneau", r::accepter_creneau(&rec, m2, now).await);
+        let adverse: Uuid = sqlx::query_scalar(
+            "select re.user_id from roster_entries re join matches m on re.season_team_id in (m.team_a_id, m.team_b_id)
+             where m.id = $1 and re.season_team_id <> $2 and re.is_captain",
+        )
+        .bind(m2)
+        .bind(mine)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let p = postponements::request_postponement(db, m2, adverse, now).await.unwrap();
+        refuse("accepter-report", r::accepter_report(&rec, m2).await);
+        sqlx::query("delete from postponements where id = $1").bind(p).execute(db).await.unwrap();
         postponements::request_postponement(db, m2, me, now).await.unwrap();
         r::accepter_report(&rec, m2).await.unwrap();
         assert_eq!(compte(db, "select count(*) from postponements where status = 'pending_staff'").await, 1);

@@ -97,6 +97,13 @@ fn prochain_lundi(now: Timestamp) -> Result<Date> {
     Ok(jour.nth_weekday(1, jiff::civil::Weekday::Monday)?)
 }
 
+/// À vérifier avant toute écriture.
+fn verifier_duree(semaines: i32) -> Result<()> {
+    let max = splat_db::preseason::PRESEASON_MAX_ROUNDS;
+    ensure!((1..=max).contains(&semaines), "--pre-saison : durée comprise entre 1 et {max} semaines");
+    Ok(())
+}
+
 /// Saison en inscription. Avec une pré-saison, celle-ci précède immédiatement la saison régulière et aucune division n'est
 /// créée : la validation du second seeding s'en charge.
 async fn creer_saison(
@@ -107,11 +114,9 @@ async fn creer_saison(
     pre_saison: Option<i32>,
     now: Timestamp,
 ) -> Result<Uuid> {
-    let semaines = pre_saison.unwrap_or(0);
-    ensure!((0..=splat_db::preseason::PRESEASON_MAX_ROUNDS).contains(&semaines), "durée de pré-saison invalide");
     let lundi: Date = match premier_lundi {
         Some(l) => l.parse().context("--premier-lundi : date attendue (AAAA-MM-JJ)")?,
-        None => prochain_lundi(now)?.checked_add(semaines.weeks())?,
+        None => prochain_lundi(now)?.checked_add(pre_saison.unwrap_or(0).weeks())?,
     };
     let season = admin::create_season(db, league, nom, &lundi.to_string(), 1).await?.id;
     admin::set_season_status(db, season, SeasonStatus::Registration).await?;
@@ -136,6 +141,7 @@ async fn creer_saison(
 /// la base revient vide et `amorcer` peut être relancé. Les comptes fictifs restent (création idempotente).
 pub async fn amorcer(db: &Db, a: &Amorce, now: Timestamp) -> Result<Recette> {
     verifier_base(db).await?;
+    a.pre_saison.map(verifier_duree).transpose()?;
     let n = sqlx::query_scalar!(r#"select count(*) as "n!" from organizations"#).fetch_one(db).await?;
     ensure!(
         n == 0,
@@ -195,6 +201,7 @@ async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
 /// prochain, où les équipes fictives se réinscrivent avec leur roster actuel. Rien n'est supprimé. Renvoie son nom et
 /// celui des équipes réinscrites. Un échec en cours de route laisse la saison incomplète, à ignorer.
 pub async fn nouvelle_saison(r: &Recette, semaines: i32, now: Timestamp) -> Result<(String, Vec<String>)> {
+    verifier_duree(semaines)?;
     let ligue = sqlx::query!(
         r#"select l.id, (select count(*) from seasons s where s.league_id = l.id) as "saisons!"
            from leagues l where l.organization_id = $1 order by l.created_at limit 1"#,
@@ -216,10 +223,7 @@ pub async fn nouvelle_saison(r: &Recette, semaines: i32, now: Timestamp) -> Resu
     let season = creer_saison(&r.db, ligue.id, &nom, None, Some(semaines), now).await?;
     let mut inscrites = vec![];
     for e in equipes {
-        // Équipe du propriétaire (même si un agent libre en est aussi capitaine) ou sans capitaine : pas à l'outil d'agir.
-        if a_un_capitaine_reel(r, e.season_team_id).await? {
-            continue;
-        }
+        // Équipe du propriétaire ou sans capitaine : pas à l'outil d'agir.
         let Ok(capitaine) = capitaine_fictif(r, e.season_team_id).await else { continue };
         teams::register_team_for_season(&r.db, e.id, season, capitaine, true, now).await.with_context(|| e.name.clone())?;
         inscrites.push(e.name);
@@ -457,14 +461,15 @@ async fn capitaines(r: &Recette, season_team_id: Uuid) -> Result<Vec<(Uuid, Stri
     Ok(rows.into_iter().map(|c| (c.id, c.discord_id)).collect())
 }
 
-/// Premier capitaine fictif de l'équipe : jamais un compte réel.
+/// Premier capitaine d'une équipe fictive : seul passage par lequel l'outil agit pour une équipe. Refuse une équipe dont un
+/// compte réel est capitaine, même si un agent libre l'est aussi.
 async fn capitaine_fictif(r: &Recette, season_team_id: Uuid) -> Result<Uuid> {
-    capitaines(r, season_team_id)
-        .await?
-        .into_iter()
-        .find(|(_, d)| est_fictif(d))
-        .map(|(u, _)| u)
-        .ok_or_else(|| anyhow!("aucun capitaine fictif dans cette équipe : cette action revient au propriétaire"))
+    let capitaines = capitaines(r, season_team_id).await?;
+    ensure!(
+        capitaines.iter().all(|(_, d)| est_fictif(d)),
+        "refus : un compte réel est capitaine de cette équipe, cette action revient au propriétaire"
+    );
+    capitaines.first().map(|(u, _)| *u).context("aucun capitaine dans cette équipe")
 }
 
 async fn a_un_capitaine_reel(r: &Recette, season_team_id: Uuid) -> Result<bool> {
@@ -647,17 +652,11 @@ async fn equipe_pre_saison(r: &Recette, nom: &str) -> Result<Uuid> {
     .ok_or_else(|| anyhow!("aucune équipe « {nom} » dans une saison avec pré-saison"))
 }
 
-/// Capitaine fictif d'une équipe fictive. Refuse une équipe dont un compte réel est capitaine, même si un agent libre l'est
-/// aussi.
-async fn capitaine_equipe_fictive(r: &Recette, season_team_id: Uuid) -> Result<Uuid> {
-    ensure!(!a_un_capitaine_reel(r, season_team_id).await?, "refus : un compte réel est capitaine de cette équipe");
-    capitaine_fictif(r, season_team_id).await
-}
-
-/// L'équipe fictive défie une équipe, fictive ou non, pour un match libre de pré-saison.
+/// L'équipe fictive défie une équipe pour un match libre de pré-saison. L'équipe du propriétaire peut être défiée : le bot
+/// envoie alors un vrai message privé à ses capitaines.
 pub async fn defier(r: &Recette, equipe: &str, adversaire: &str, now: Timestamp) -> Result<()> {
     let (a, b) = (equipe_pre_saison(r, equipe).await?, equipe_pre_saison(r, adversaire).await?);
-    preseason_challenges::create_challenge(&r.db, a, b, capitaine_equipe_fictive(r, a).await?, now).await?;
+    preseason_challenges::create_challenge(&r.db, a, b, capitaine_fictif(r, a).await?, now).await?;
     Ok(())
 }
 
@@ -670,7 +669,7 @@ pub async fn repondre_defi(
     now: Timestamp,
 ) -> Result<Option<Uuid>> {
     let st = equipe_pre_saison(r, equipe).await?;
-    let user = capitaine_equipe_fictive(r, st).await?;
+    let user = capitaine_fictif(r, st).await?;
     let mut recus = preseason_challenges::team_challenges(&r.db, st, now).await?.context("aucune pré-saison en cours")?.pending;
     recus.retain(|c| !c.sent && adversaire.is_none_or(|a| a.trim().to_lowercase() == c.opponent.to_lowercase()));
     let defi = match recus.as_slice() {

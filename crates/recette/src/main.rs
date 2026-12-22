@@ -22,6 +22,7 @@ const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
   confirmer-score --match <id>
   accepter-report --match <id>
   defier --equipe <nom> --adversaire <nom>             (match libre de pré-saison)
+      si l'adversaire est votre équipe, le bot envoie un vrai message privé Discord à ses capitaines
   repondre-defi --equipe <nom> [--adversaire <nom>] [--refuser oui]
   repondre-transfert --joueur <pseudo> [--refuser oui]
   quitter-equipe --joueur <pseudo>

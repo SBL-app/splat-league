@@ -187,14 +187,15 @@ recette                      # affiche l'aide
 | `saisir-score --match <id> --score A-B [--equipe <nom>]` | le capitaine fictif saisit le score (cartes imposées). |
 | `confirmer-score --match <id>` | le capitaine fictif opposé à l'auteur du score le valide. |
 | `accepter-report --match <id>` | le capitaine fictif adverse accepte le report demandé. |
-| `defier --equipe <nom> --adversaire <nom>` | pré-saison : l'équipe fictive défie une équipe, la vôtre comprise, pour un match libre. |
+| `defier --equipe <nom> --adversaire <nom>` | pré-saison : l'équipe fictive défie une équipe, la vôtre comprise, pour un match libre. Si c'est la vôtre, le bot envoie un **vrai message privé** Discord à ses capitaines. |
 | `repondre-defi --equipe <nom> [--adversaire <nom>] [--refuser oui]` | pré-saison : l'équipe fictive accepte (et affiche l'identifiant du match créé) ou refuse le défi reçu. `--adversaire` si elle en a reçu plusieurs. |
 | `repondre-transfert --joueur <pseudo> [--refuser oui]` | le joueur fictif répond à la demande d'ajout ou de transfert. |
 | `quitter-equipe --joueur <pseudo>` | le joueur fictif demande à quitter son équipe. |
 | `rejoindre --invitation <lien> --joueur <pseudo>` | le joueur fictif accepte un lien d'invitation. |
 
 Un score `A-B` donne les manches de l'équipe A puis celles de l'équipe B, dans l'ordre affiché par `matchs`. Une
-équipe en a 4, l'autre de 0 à 3. Sans `--equipe`, l'outil joue le côté sans capitaine réel. Entre deux équipes
+équipe en a 4, l'autre de 0 à 3. Sans `--equipe`, l'outil joue le côté sans capitaine réel. Il refuse
+d'agir pour une équipe dont un compte réel est capitaine, même si un joueur fictif l'est aussi. Entre deux équipes
 fictives, `--equipe` est obligatoire. Les pseudos fictifs sont affichés par `amorcer` : `Alpha1#0011` … `Golf4#0074`
 et `Libre1#0081` … `Libre3#0083`.
 
@@ -204,6 +205,10 @@ produisent donc les mêmes événements que celles du site (`origin = site`) : l
 **Attention au temps** : `avancer --semaine N` franchit la fin de la semaine en cours. Tout match encore à jouer passe
 alors en report automatique, en forfait ou en décision du staff (#93). Terminez les matchs de la semaine avant de
 sauter, sauf celui que le scénario garde exprès pour l'échéance.
+
+**Votre pseudo vieillit aussi** : `avancer` décale la date de validité des pseudos de tous les joueurs des rosters, le
+vôtre compris, pour qu'ils restent valables à la date des matchs. Sur `/moi` et sur votre page publique, « depuis » recule
+donc à chaque avancée. C'est attendu, et propre à la recette.
 
 ## 8. Scénario pas à pas
 
@@ -485,20 +490,25 @@ Sections 2 à 7 faites, choisissez selon votre base :
 1. **[Site]** Cochez la confirmation et « Publier la semaine 1 ».
 2. **Constater** (≤ 1 min) dans Discord : catégorie « <saison> — Pré-saison » et ses trois salons ; annonce « Pré-saison,
    semaine 1 » dans `#matchs-de-la-semaine` ; un fil privé `<A> vs <B> — pré-saison S1` par match, avec les cartes et
-   **sans** bouton de report. Vous n'êtes invité que dans le vôtre (en tant que propriétaire du serveur, vous pouvez
+   **sans** bouton de report. Avec huit équipes, personne n'est au repos ; avec un nombre impair, l'annonce et la page
+   publique nommeraient l'équipe au repos, choisie sans rapport avec le classement. Vous n'êtes invité que dans le vôtre (en tant que propriétaire du serveur, vous pouvez
    ouvrir les autres).
 3. **Constater** : la page publique liste les quatre matchs, sans classement ni intention. L'onglet « 1. Avant les
    matchs » du seeding est figé.
 
 ### 9.7 Match proposé
 
-1. **[Outil]** `recette matchs`, pour les identifiants.
+Un score `A-B` donne les manches de l'équipe A puis de l'équipe B, dans l'ordre affiché par `matchs`. L'équipe A n'est pas
+la mieux classée : regardez l'ordre avant chaque score. Pour qu'Echo gagne 4-2, écrivez `4-2` si Echo est l'équipe A,
+`2-4` sinon.
+
+1. **[Outil]** `recette matchs`, pour les identifiants et l'ordre des équipes.
 2. **[Outil]** `recette proposer-creneau --match <votre match> --dans-minutes 5`. **[Discord]** **Accepter** dans le fil.
    **Constater** : « Match fixé » épinglé.
-3. **[Outil]** `recette saisir-score --match <votre match> --score 4-1`. **[Discord]** **Valider**. **Constater** :
-   résultat dans `#résultats` de la pré-saison et sur la page publique.
-4. **[Outil]** Pour chacun des trois autres matchs : `recette jouer --match <id> --score 4-2`. Faites gagner au moins une
-   équipe de la seconde division contre une de la première, pour avoir un résultat inattendu en 9.11.
+3. **[Outil]** `recette saisir-score --match <votre match> --score <vous gagnez 4-1>` (`4-1` si vous êtes l'équipe
+   A, `1-4` sinon). **[Discord]** **Valider**. **Constater** : résultat dans `#résultats` de la pré-saison et sur la page publique.
+4. **[Outil]** Pour chacun des trois autres matchs : `recette jouer --match <id> --score <4-2 ou 2-4>`. Faites gagner au
+   moins une équipe de la seconde division provisoire contre une de la première, pour avoir un résultat inattendu en 9.11.
 
 ### 9.8 Match libre : refus, défi inverse
 
@@ -509,10 +519,11 @@ Sections 2 à 7 faites, choisissez selon votre base :
    défi « reçu » sur la page de l'équipe et dans « Mon espace ».
 5. **[Site]** **Accepter**. **Constater** : fil `<A> vs <B> — match libre` et annonce « Match libre de pré-saison » ; le
    match est marqué « match libre » sur la page publique.
-6. Jouez-le comme en 9.7 (étapes 2 et 3).
+6. Jouez-le comme en 9.7 (étapes 2 et 3). Dans un match libre, l'équipe A est celle qui a lancé le défi : ici Fictifs
+   Delta, vous êtes donc l'équipe B (`1-4` pour gagner 4-1).
 7. **[Outil]** Entre équipes fictives : `recette defier --equipe "Fictifs Echo" --adversaire "Fictifs Golf"`, puis
    `recette repondre-defi --equipe "Fictifs Golf"`, qui affiche l'identifiant du match, puis
-   `recette jouer --match <id> --score 1-4`.
+   `recette jouer --match <id> --score 1-4`. Echo a lancé le défi, c'est l'équipe A : Golf gagne 4-1.
 
 ### 9.9 Semaine 2 : revanche, échange après publication
 
@@ -527,8 +538,8 @@ Sections 2 à 7 faites, choisissez selon votre base :
 5. **Constater** (≤ 1 min) : l'ancien fil reçoit « Les adversaires de la semaine ont changé », et vous en êtes retiré ;
    l'annonce d'origine ne cite plus les matchs remplacés ; une annonce « changement d'adversaires » et deux nouveaux fils
    apparaissent.
-6. **[Outil]** `recette matchs` : les identifiants des deux matchs échangés ont changé. Jouez les quatre matchs de la
-   semaine 2 comme en 9.7.
+6. **[Outil]** `recette matchs` : les identifiants des deux matchs échangés ont changé, l'ordre A et B a pu changer aussi. Jouez les
+   quatre matchs proposés de la semaine 2 comme en 9.7, en orientant chaque score selon cet ordre.
 
 ### 9.10 Durée modifiée
 
@@ -549,12 +560,15 @@ Sections 2 à 7 faites, choisissez selon votre base :
 
 ### 9.12 Passage à la saison régulière
 
-1. **[Site]** Page de la saison : « Générer le calendrier » des deux divisions, puis « Configuration des semaines » comme en
+1. **[Site]** Les divisions viennent d'être créées : faites maintenant les étapes 3 et 4 de 8.1. Renommez la Division 2
+   (**Constater** : sa catégorie Discord est renommée) et ajoutez-vous comme référent des **deux** divisions, pour être
+   invité dans tous leurs fils (8.4).
+2. **[Site]** Page de la saison : « Générer le calendrier » des deux divisions, puis « Configuration des semaines » comme en
    8.3 (étape 3), puis « Démarrer la saison ».
-2. **[Outil]** `recette avancer --semaine 1`
-3. **Constater** : la semaine 1 régulière est annoncée dans chaque division, avec ses fils. La revanche non jouée est « non
+3. **[Outil]** `recette avancer --semaine 1`
+4. **Constater** : la semaine 1 régulière est annoncée dans chaque division, avec ses fils. La revanche non jouée est « non
    joué » sur la page publique, sans forfait ni report. Aucun nouveau brouillon dans `#staff`.
-4. **Constater** : le classement des divisions démarre à zéro, la pré-saison n'y compte pas.
+5. **Constater** : le classement des divisions démarre à zéro, la pré-saison n'y compte pas.
 
 La suite est la section 8, à partir de 8.4.
 
