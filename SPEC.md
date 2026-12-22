@@ -218,7 +218,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 - Chaque match porte une **intention**, visible du staff seulement : « confirmer le niveau » (même zone) ou « tester la limite » (zones différentes, écart élargi compris).
 - **Pas de revanche** parmi les matchs proposés ; une rencontre libre déjà jouée compte comme une rencontre.
 - Si aucun appariement ne respecte ces règles, l'écart de division est élargi, et le staff en est averti.
-- Nombre impair : une équipe est au **repos**. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un, quitte à élargir l'écart de division. Seule exception : si aucun appariement n'est possible autrement, un second repos est anticipé et le staff en est averti. Un repos ne rapporte rien.
+- Nombre impair : une équipe est au **repos**, choisie sans tenir compte du classement parmi celles qui se sont le moins reposées. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un, quitte à élargir l'écart de division. Seule exception : si aucun appariement n'est possible autrement, un second repos est anticipé et le staff en est averti. Un repos ne rapporte rien.
 - La semaine est d'abord un **brouillon** : généré le lundi 00:00, le staff est prévenu, l'admin échange des adversaires s'il le souhaite, puis **publie**. Rien n'est visible des joueurs avant. La publication exige les cartes de la semaine ; elle ouvre les fils Discord et annonce les matchs.
 - Après publication, l'admin peut encore échanger des adversaires tant que les matchs concernés ne sont **pas planifiés**. Ces matchs sont remplacés : leurs créneaux proposés sont perdus, l'annonce est corrigée, les joueurs des deux équipes sont retirés des anciens fils, de nouveaux fils s'ouvrent. Une personne invitée à la main par le staff reste dans l'ancien fil : le bot ne peut pas lister les membres d'un fil.
 
@@ -255,8 +255,8 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 
 ### Visibilité
 
-- **Public** : matchs publiés, résultats, statistiques (filtre « pré-saison »).
-- **Staff et admin seulement** : seeding, divisions provisoires, Elo, brouillons, intentions. **Aucun classement de pré-saison n'est public**, pour éviter qu'on cherche à le biaiser. L'ordre des deux équipes d'un match proposé (A et B) ne dépend donc pas de leur classement.
+- **Public** : matchs publiés, équipe au repos d'une semaine publiée, résultats, statistiques (filtre « pré-saison »).
+- **Staff et admin seulement** : seeding, divisions provisoires, Elo, brouillons, intentions. **Aucun classement de pré-saison n'est public**, pour éviter qu'on cherche à le biaiser. L'ordre des deux équipes d'un match proposé (A et B) ne dépend donc pas de leur classement, le choix de l'équipe au repos non plus.
 
 ### Données
 

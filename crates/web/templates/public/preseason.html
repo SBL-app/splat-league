@@ -20,7 +20,10 @@
         <td><a href="/matchs/{{ r.id }}">Détail</a></td>
       </tr>
       {% endfor %}
-      {% if w.rows.is_empty() %}<tr><td colspan="6">Aucun match publié.</td></tr>{% endif %}
+      {% if let Some(t) = w.rest %}
+      <tr><td><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></td><td colspan="5">Au repos cette semaine</td></tr>
+      {% endif %}
+      {% if w.rows.is_empty() && w.rest.is_none() %}<tr><td colspan="6">Aucun match publié.</td></tr>{% endif %}
     </tbody>
   {% endcall %}
   <p class="page-division-period">{{ w.period }}</p>

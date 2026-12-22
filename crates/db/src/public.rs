@@ -215,6 +215,8 @@ pub struct ScheduleWeek {
     pub starts_at: Ts,
     pub ends_at: Ts,
     pub matches: Vec<ScheduleMatch>,
+    /// Équipe au repos (pré-saison), une fois la semaine publiée.
+    pub rest: Option<TeamRef>,
 }
 
 #[derive(Debug, Clone)]
@@ -283,8 +285,29 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
     .fetch_all(db)
     .await?
     .into_iter()
-    .map(|w| ScheduleWeek { id: w.id, index: w.index, kind: w.kind, starts_at: w.starts_at, ends_at: w.ends_at, matches: vec![] })
+    .map(|w| ScheduleWeek {
+        id: w.id,
+        index: w.index,
+        kind: w.kind,
+        starts_at: w.starts_at,
+        ends_at: w.ends_at,
+        matches: vec![],
+        rest: None,
+    })
     .collect();
+    let rests = sqlx::query!(
+        "select b.week_id, b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id
+         where w.division_id = $1 and w.published_at is not null",
+        division_id
+    )
+    .fetch_all(db)
+    .await?;
+    for r in rests {
+        let team = team_ref(db, &teams, r.season_team_id).await?;
+        if let Some(w) = weeks.iter_mut().find(|w| w.id == r.week_id) {
+            w.rest = Some(team);
+        }
+    }
     for m in matches {
         let item = ScheduleMatch {
             id: m.id,
