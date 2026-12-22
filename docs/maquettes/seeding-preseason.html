@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maquette du seeding</title>
+<meta name="claude:search" content="Maquette interactive d'un écran de seeding de pré-saison Splatoon : une liste d'équipes ordonnée, coupée en divisions dont on déplace les limites, puis comparée au classement recalculé après les matchs, avec les résultats qui expliquent chaque écart. Fond sombre violet et cyan, équipes fictives.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0a0914;--panel:#151326;--line:#312c52;--ink:#f3f1ff;--soft:#b9b3da;--violet:#a78bfa;--cyan:#4cc9f0;--up:#5be3a5;--down:#ff8fa3}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(900px 500px at 60% -10%,#2a1a5e,transparent),var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1120px;margin:auto;padding:28px 16px 60px}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.05;margin:0 0 8px;font-weight:800}
+p{margin:0 0 14px;color:var(--soft);max-width:68ch}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button:focus-visible,.row:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+button[aria-pressed=true]{background:var(--violet);color:#120a2b;border-color:var(--violet);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.bar span{color:var(--soft)}
+.cols{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px;align-items:start}
+#list{display:flex;flex-direction:column;gap:4px}
+.row{display:grid;grid-template-columns:34px 34px minmax(0,1fr) auto auto;gap:8px;align-items:center;background:var(--panel);border:1px solid transparent;border-radius:10px;padding:4px 8px;min-height:48px;cursor:pointer}
+.row.sel{border-color:var(--cyan)}.row.drag{background:#2b2450}
+.grip{touch-action:none;cursor:grab;color:var(--soft);font-size:20px;text-align:center;line-height:40px;user-select:none}
+.num{font-weight:800;font-size:19px;text-align:right}
+.name{font-weight:600;overflow-wrap:anywhere}.name small{display:block;font-weight:400;font-size:13.5px;color:var(--soft)}
+.move{font-weight:600;font-size:15px;white-space:nowrap}.up{color:var(--up)}.down{color:var(--down)}.same{color:var(--soft)}
+.ud{display:flex;gap:4px}.ud button{padding:0;width:44px}
+.div{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:8px;align-items:center;margin-top:12px;border-top:3px solid var(--violet);padding-top:6px}
+.div:first-child{margin-top:0}
+.div b{font-size:19px}.div b small{font-weight:400;color:var(--soft);font-size:15px}
+.div.cut{touch-action:auto}.div .grip{color:var(--violet)}
+aside{position:sticky;top:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+h2{margin:0 0 4px;font-size:24px;line-height:1.15}h3{font-size:16px;margin:18px 0 6px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.cmp div{border-top:2px solid var(--line);padding-top:6px;color:var(--soft)}.cmp strong{display:block;color:var(--ink);font-size:28px;line-height:1.1}
+ul{list-style:none;margin:0;padding:0}li{padding:7px 0;border-top:1px solid var(--line);font-size:15px}li em{font-style:normal;color:var(--soft);display:block;font-size:14px}
+.tag{font-weight:600}
+@media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr)}aside{position:sticky;top:auto;bottom:8px;max-height:42vh;overflow:auto;box-shadow:0 -8px 30px #000a}}
+@media(max-width:480px){.row{grid-template-columns:28px 26px minmax(0,1fr) auto}.ud{display:none}}
+</style></head><body><main>
+<h1>Seeding de la pré-saison</h1>
+<p>Fais glisser une équipe ou une limite de division par sa poignée ⠿. Clique sur une équipe pour voir ce qui explique son évolution.</p>
+<div class="bar" id="phase"><button data-p="0" aria-pressed="true">1. Avant les matchs</button><button data-p="1" aria-pressed="false">2. Après 4 semaines</button></div>
+<div class="bar" id="base" hidden><span>Ordre affiché :</span><button data-b="1" aria-pressed="true">Classement actuel</button><button data-b="0" aria-pressed="false">Classement prévu</button></div>
+<div class="cols"><div id="list"></div><aside id="side" aria-live="polite"></aside></div>
+<p style="margin-top:24px">Équipes et résultats fictifs. Rien n'est enregistré.</p>
+</main>
+<script>{
+const T=['Encre Noire','Mistral','Les Calamars','Pastèque','Abysses','Turbo Turbot','Néon Kraken','Marée Haute','Splash Mob','Les Bigorneaux','Corail','Oursins','Vague Bleue','Team Palourde','Plankton','Les Bulots','Sel et Poivre','Méduses','Crevettes','Petite Marée'];
+const N=T.length,skill=T.map((_,i)=>1700-i*30);skill[11]=1650;skill[3]=1470;skill[7]=1610;skill[16]=1420;skill[9]=1270;
+let s=11;const rnd=()=>(s=(s*16807)%2147483647)/2147483647,E=d=>1/(1+10**(-d/400));
+const cuts0=[5,10,15];let cuts=[...cuts0],order=T.map((_,i)=>i),phase=0,base=1,sel=11,initial=[...order],initCuts=[...cuts0];
+const divAt=(p,c)=>c.filter(x=>x<=p).length+1;
+const M=[];const met=new Set();
+function game(a,b,w,free){let x=0,y=0;while(x<4&&y<4)rnd()<E((skill[a]-skill[b])*.5)?x++:y++;M.push({a,b,x,y,w,free})}
+for(let w=1;w<=4;w++){const o=[...order];while(o.length>1){const a=o.shift();let c=o.filter(b=>!met.has(a+'-'+b)&&!met.has(b+'-'+a)).slice(0,6);if(!c.length)c=o.slice(0,1);const b=c[Math.floor(rnd()*c.length)];o.splice(o.indexOf(b),1);met.add(a+'-'+b);game(a,b,w,false)}}
+[[11,8,2],[11,4,3],[7,5,3],[16,12,2],[3,6,4],[9,13,3],[7,2,4],[16,14,4]].forEach(([a,b,w])=>game(a,b,w,true));
+function rating(){const p={};initial.forEach((t,i)=>p[t]=1500+(N/2-i)*30);const r={...p};
+ for(let k=0;k<60;k++){const g={},h={};initial.forEach(t=>{g[t]=-(r[t]-p[t])/130**2;h[t]=1/130**2});const c=Math.log(10)/400;
+  M.forEach(m=>{const e=E(r[m.a]-r[m.b]),z=m.x>m.y?1:0,q=c*c*e*(1-e);g[m.a]+=c*(z-e);g[m.b]-=c*(z-e);h[m.a]+=q;h[m.b]+=q});
+  initial.forEach(t=>r[t]+=.6*g[t]/h[t])}
+ return [...initial].sort((a,b)=>r[b]-r[a])}
+let current=[...order];
+const O=n=>n+(n==1?'re':'e'),$=q=>document.querySelector(q),list=$('#list'),row={},div=[];
+T.forEach((n,i)=>{const e=document.createElement('div');e.className='row';e.tabIndex=0;e.innerHTML=`<span class="grip" title="Déplacer">⠿</span><span class="num"></span><span class="name">${n}<small></small></span><span class="move"></span><span class="ud"><button aria-label="Monter ${n}">↑</button><button aria-label="Descendre ${n}">↓</button></span>`;
+ list.append(e);row[i]=e;e.onclick=()=>{sel=i;draw()};e.onkeydown=v=>{if(v.key=='Enter'&&v.target==e){sel=i;draw()}};
+ const[u,d]=e.querySelectorAll('button');u.onclick=v=>{v.stopPropagation();shift(i,-1)};d.onclick=v=>{v.stopPropagation();shift(i,1)};
+ grab(e,y=>{const p=order.indexOf(i);let q=order.filter(t=>t!=i&&mid(row[t])<y).length;if(q!=p){order.splice(p,1);order.splice(q,0,i);draw()}},()=>{sel=i;draw()})});
+for(let k=0;k<4;k++){const e=document.createElement('div');e.className='div'+(k?' cut':'');e.innerHTML=`<span class="grip" title="Déplacer la limite">${k?'⠿':''}</span><b></b>${k?`<span class="ud" style="display:flex"><button aria-label="Monter la limite">↑</button><button aria-label="Descendre la limite">↓</button></span>`:'<span></span>'}`;
+ list.append(e);div.push(e);if(!k)continue;const set=v=>{cuts[k-1]=Math.max((cuts[k-2]??0)+1,Math.min((cuts[k]??N)-1,v));draw()};
+ const[u,d]=e.querySelectorAll('button');u.onclick=()=>set(cuts[k-1]-1);d.onclick=()=>set(cuts[k-1]+1);
+ grab(e,y=>set(order.filter(t=>mid(row[t])<y).length))}
+function mid(e){const r=e.getBoundingClientRect();return r.top+r.height/2}
+function grab(e,move,start){const g=e.querySelector('.grip');g.onpointerdown=v=>{v.preventDefault();g.setPointerCapture(v.pointerId);e.classList.add('drag');start?.();g.onpointermove=w=>move(w.clientY)};g.onpointerup=g.onpointercancel=()=>{g.onpointermove=null;e.classList.remove('drag')}}
+function shift(i,d){const p=order.indexOf(i),q=p+d;if(q<0||q>=N)return;[order[p],order[q]]=[order[q],order[p]];draw()}
+function draw(){if(!phase){initial=[...order];initCuts=[...cuts]}
+ order.forEach((t,p)=>{const e=row[t],i0=initial.indexOf(t),d=i0-current.indexOf(t);e.style.order=p*2+1;e.classList.toggle('sel',t==sel);e.querySelector('.num').textContent=p+1;
+  e.querySelector('small').textContent=phase?`Prévue ${O(i0+1)}, D${divAt(i0,initCuts)}`:'';const m=e.querySelector('.move');
+  m.textContent=!phase?'':d>0?`▲ ${d}`:d<0?`▼ ${-d}`:'=';m.className='move '+(d>0?'up':d<0?'down':'same')});
+ div.forEach((e,k)=>{const a=k?cuts[k-1]:0,b=cuts[k]??N;e.style.order=a*2;e.querySelector('b').innerHTML=`Division ${k+1} <small>${b-a} équipes</small>`});side()}
+function side(){const n=T[sel],i0=initial.indexOf(sel),D=t=>divAt(initial.indexOf(t),initCuts);
+ if(!phase){$('#side').innerHTML=`<h2>${n}</h2><p>Prévue ${O(i0+1)}, en division ${D(sel)}.</p><p>Ce classement sert de point de départ. Il décide des premiers matchs, puis reste en mémoire pour la comparaison.</p>`;return}
+ const c=current.indexOf(sel),ms=M.filter(m=>m.a==sel||m.b==sel).map(m=>{const me=m.a==sel,o=me?m.b:m.a,f=me?m.x:m.y,g=me?m.y:m.x;return{o,f,g,w:m.w,free:m.free,win:f>g,gap:D(sel)-D(o),higher:initial.indexOf(o)<i0}});
+ const why=ms.filter(m=>m.win==m.higher),rest=ms.filter(m=>m.win!=m.higher);
+ const li=m=>`<li><span class="tag ${m.win?'up':'down'}">${m.win?'Victoire':'Défaite'} ${m.f}-${m.g}</span> contre ${T[m.o]}<em>Prévue ${O(initial.indexOf(m.o)+1)}, D${D(m.o)}, maintenant ${O(current.indexOf(m.o)+1)}. Semaine ${m.w}, match ${m.free?'libre':'proposé'}</em></li>`;
+ $('#side').innerHTML=`<h2>${n}</h2><div class="cmp"><div>Prévue<strong>${O(i0+1)}</strong>division ${D(sel)}</div><div>Actuelle<strong>${O(c+1)}</strong>zone division ${divAt(c,cuts)}</div></div><h3>Résultats inattendus (${why.length})</h3><ul>${why.map(li).join('')||'<li>Aucun : les résultats suivent le seeding.</li>'}</ul><h3>Résultats attendus (${rest.length})</h3><ul>${rest.map(li).join('')||'<li>Aucun.</li>'}</ul>`}
+$('#phase').onclick=v=>{const p=v.target.dataset.p;if(p==null||+p==phase)return;if(+p){initial=[...order];initCuts=[...cuts];current=rating();base=1;order=[...current]}else{order=[...initial];cuts=[...initCuts];current=[...initial]}phase=+p;press();draw()};
+$('#base').onclick=v=>{const b=v.target.dataset.b;if(b==null)return;base=+b;order=base?[...current]:[...initial];press();draw()};
+function press(){document.querySelectorAll('[data-p]').forEach(e=>e.ariaPressed=+e.dataset.p==phase);document.querySelectorAll('[data-b]').forEach(e=>e.ariaPressed=+e.dataset.b==base);$('#base').hidden=!phase}
+draw()}</script></body></html>

@@ -1,6 +1,6 @@
 # ADR 0002 — Pré-saison en rondes suisses
 
-- **Statut** : acceptée
+- **Statut** : remplacée par l'ADR 0004 (`0004-preseason-seeding-elo.md`)
 - **Date** : 2026-12-18
 - **Concerne** : SPEC §16, ticket parent #6
 
