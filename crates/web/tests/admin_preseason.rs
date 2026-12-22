@@ -368,7 +368,7 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     // Premier seeding : aucune saison précédente, tout est à placer. Le second attend l'enregistrement.
     let html = c.get(&uri, &c.admin).await.1;
     assert!(html.contains("4 équipes à placer") && html.contains("Rien n'est encore enregistré"));
-    assert!(!html.contains("vue=apres") && !html.contains("Valider les divisions"));
+    assert!(!html.contains("vue=apres") && !html.contains("Enregistrer la répartition"));
     let html = c.post(&uri, &c.admin, &form("avant", &html, &[&[]], "tout-placer")).await.1;
     assert!(html.contains(r#"class="seeding-count">4 équipes"#) && html.contains("data-modified"));
     let (st, _) = c.post(&uri, &c.admin, &form("avant", &html, &[&t], "valider")).await;
@@ -382,35 +382,76 @@ async fn seeding_avant_puis_apres(db: PgPool) {
         .unwrap();
     assert_eq!(seeds, t);
 
-    // Semaine 1 publiée : figé ; l'écran s'ouvre sur le classement actuel.
+    // Semaine 1 publiée : figé ; le classement actuel est montré, sans aucune écriture possible.
     let weeks = format!("/admin/saisons/{season}/pre-saison/semaines");
     for (path, form) in [("", ""), ("/1", &*maps()), ("/1/generer", ""), ("/1/publier", "confirm=1")] {
         assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
-    let html = c.get(&uri, &c.admin).await.1;
+    let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
     assert!(
-        html.contains("Classement actuel") && html.contains("Prévue 1re, D1 · actuelle 1re") && html.contains("Sans résultat")
+        html.contains("Lecture seule : la répartition en divisions s'ouvrira à la publication de la semaine 2")
+            && !html.contains("seeding-form")
+            && !html.contains("à ajouter à la pré-saison")
+            && html.contains("Prévue 1re, D1 · actuelle 1re")
+            && html.contains("Sans résultat")
     );
     assert_eq!(html.matches(r#"seeding-warn">Non éligible : 0 match joué sur 1 requis</small>"#).count(), 4);
     let (st, html) = c.post(&uri, &c.admin, &save).await;
     assert!(st == StatusCode::CONFLICT && html.contains("premier seeding figé"));
 
-    // Équipe tardive : insérée à la place choisie, une seule fois.
-    let late = c.registered(season, "Tardive", 4).await;
-    let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;
-    assert!(html.contains("Insérer dans le seeding") && !html.contains("seeding-form") && html.contains("2e, avant T1"));
+    for op in ["valider", "confirmer", &format!("forcer:{}", t[0])] {
+        let (st, page) = c.post(&uri, &c.admin, &form("apres", r#"name="version" value="""#, &[&t], op)).await;
+        assert!(st == StatusCode::CONFLICT && page.contains("la répartition en divisions s&#39;ouvre à la publication"), "{op}");
+    }
+    let placed: i64 = c.scalar("select count(division_id) from season_teams where season_id = $1", season).await;
+    assert_eq!(placed, 0);
+
+    // Équipe absente du seeding : l'avertissement du brouillon mène à l'écran 1.
+    let ready = c.registered(season, "Prête", 4).await;
+    assert_eq!(c.post(&format!("{weeks}/2/generer"), &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    let page = c.get(&format!("/admin/saisons/{season}/pre-saison"), &c.admin).await.1;
+    assert!(page.contains(&format!(r#"premier seeding : Prête — <a href="{uri}?vue=avant">"#)), "{page}");
+    sqlx::query("delete from season_teams where id = $1").bind(ready).execute(&c.db).await.unwrap();
+
+    // Équipe tardive : l'écran s'ouvre sur l'ajout, sans rien déplier. Insérée à la place choisie, une seule fois.
+    let late = c.registered(season, "Tardive", 3).await;
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(html.contains("Équipes à ajouter à la pré-saison") && !html.contains("seeding-form"));
+    let section = html.split(r#"id="ajouts""#).nth(1).unwrap().split("</section>").next().unwrap();
+    assert!(section.contains("Tardive") && !section.contains("<details"), "rien à déplier");
+    assert!(html.contains("Ajouter à la pré-saison<") && html.contains("2e, avant T1"));
+    assert!(html.find("Équipes à ajouter").unwrap() < html.find(r#"id="liste""#).unwrap(), "en haut de l'écran");
+    let compare = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
+    assert!(compare.contains("1 équipe à ajouter à la pré-saison") && compare.contains("ouvrir le seeding de départ"));
     let insert = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=1:2");
     assert_eq!(c.post(&uri, &c.staff, &insert).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(c.post(&uri, &c.admin, &insert).await.0, StatusCode::SEE_OTHER);
+    let added = format!("{uri}?vue=avant&ajout={late}");
+    assert_eq!(c.post(&uri, &c.admin, &insert).await, (StatusCode::SEE_OTHER, added.clone()));
     assert_eq!(c.post(&uri, &c.admin, &insert).await.0, StatusCode::SEE_OTHER, "double clic");
+    let page = c.get(&added, &c.admin).await.1;
+    assert!(page.contains("2e, Division 1") && page.contains("elle ne jouera pas avant d'en avoir 4"), "{page}");
     let (st, html) = c.post(&uri, &c.admin, &insert.replace("1:2", "2:1")).await;
-    assert!(st == StatusCode::CONFLICT && html.contains("a été inséré"));
+    assert!(st == StatusCode::CONFLICT && html.contains("a été modifié"));
     assert!(position(&html, late) < position(&html, t[1]));
     assert_eq!(c.post(&uri, &c.admin, &insert.replace("1:2", "x")).await.0, StatusCode::BAD_REQUEST);
 
+    // Place corrigée, puis remise.
+    assert!(html.contains("Places encore modifiables") && html.contains("Déplacer à cette place<"));
+    let moved = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=2:3");
+    assert_eq!(c.post(&uri, &c.admin, &moved).await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(position(&html, late) > position(&html, t[3]));
+    let back = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=1:2");
+    assert_eq!(c.post(&uri, &c.admin, &back).await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&uri, &c.admin).await.1;
+    let initial = form("avant", &html, &[], "inserer") + &format!("&equipe={}&position=2:3", t[0]);
+    let (st, page) = c.post(&uri, &c.admin, &initial).await;
+    assert!(st == StatusCode::BAD_REQUEST && page.contains("sa place ne peut plus être modifiée"));
+
     // Résultat inattendu : T3 bat son adversaire de la semaine 1.
     sqlx::query(
-        "with m as (update matches set status = 'validated' where team_a_id = $1 or team_b_id = $1 returning *)
+        "with m as (update matches set status = 'validated' where $1 in (team_a_id, team_b_id)
+                    and week_id = (select id from weeks where kind = 'preseason' and index = 1) returning *)
          insert into games (organization_id, match_id, number, mode, stage, winner)
          select organization_id, id, n, 'SZ', 'scorch-gorge', case when team_a_id = $1 then 'A' else 'B' end
          from m, generate_series(1, 4) n",
@@ -419,7 +460,26 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     .execute(&c.db)
     .await
     .unwrap();
+
+    // Complétée, elle joue la semaine 2, la dernière : sa place se fige et la répartition s'ouvre.
+    let user: Uuid =
+        c.scalar("insert into users (discord_id, discord_username) values ($1::text, 'renfort') returning id", late).await;
+    sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)")
+        .bind(c.org)
+        .bind(season)
+        .bind(late)
+        .bind(user)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    for (path, form) in [("/2", &*maps()), ("/2/generer", ""), ("/2/publier", "confirm=1")] {
+        assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
+    }
+    let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;
+    assert!(!html.contains("Places encore modifiables"));
     let html = c.get(&uri, &c.admin).await.1;
+    assert!(html.contains("Classement actuel") && html.contains("restant à jouer ou à valider : <strong>3</strong>"), "{html}");
+    assert!(html.contains("Ne démarre pas la saison.") && html.contains(r#"id="seeding-dirty""#));
     let detail = html.split(&format!("<section id=\"detail-{}", t[3])).nth(1).unwrap().split("</section>").next().unwrap();
     assert!(detail.contains("Résultats inattendus (1)") && detail.contains("Victoire 4-0") && detail.contains("match proposé"));
     assert!(detail.contains("Semaine 1") && html.contains("place(s) de mieux que prévu"));
@@ -479,7 +539,14 @@ async fn equipe_incomplete_dans_le_premier_seeding(db: PgPool) {
     let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;
     assert!(html.contains("3 joueurs sur 4 : ne jouera pas en l&#39;état"), "{html}");
 
-    // « Après » : à placer, D1 garde son autre équipe ; la forcer dans une division est refusé avant la confirmation.
+    // Classement en lecture seule : elle garde sa place prévue.
+    let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
+    let at = |t: Uuid| html.find(&format!("id=\"e-{t}")).unwrap();
+    assert!(at(a) < at(small) && at(small) < at(b) && html.contains("ne jouera pas en l&#39;état"));
+
+    // Dernière semaine publiée, répartition ouverte : à placer, D1 garde son autre équipe ; la forcer dans une division est refusé avant la confirmation.
+    assert_eq!(c.post(&format!("/admin/saisons/{season}/pre-saison/semaines"), &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    sqlx::query("update weeks set published_at = now() where kind = 'preseason' and index = 2").execute(&c.db).await.unwrap();
     let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
     let rest = html.find(r#"id="reste""#).unwrap();
     let at = |t: Uuid| html.find(&format!("id=\"e-{t}")).unwrap();
@@ -531,7 +598,7 @@ async fn equipe_incomplete_d_une_division_verrouillee(db: PgPool) {
         format!("vue=simple&version={version}&l=division&l={}&l={}&l=division&l={}&l=reste&l={}&op={op}", t[0], t[1], t[2], t[3])
     };
     let (st, html) = c.post(&uri, &c.admin, &form("valider")).await;
-    assert!(st == StatusCode::OK && html.contains("Valider ces divisions ?"), "{html}");
+    assert!(st == StatusCode::OK && html.contains("Enregistrer cette répartition ?"), "{html}");
     assert_eq!(c.post(&uri, &c.admin, &form("confirmer")).await.0, StatusCode::SEE_OTHER);
     let unplaced: Option<Uuid> = c.scalar("select division_id from season_teams where id = $1", t[3]).await;
     assert_eq!(unplaced, None);

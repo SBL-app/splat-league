@@ -423,6 +423,50 @@ async fn equipe_tardive_joue_la_semaine_suivante_sans_etre_au_repos(db: PgPool) 
     assert!(d.rest.is_some_and(|r| !late.contains(&r)), "les équipes tardives jouent");
 }
 
+/// La place d'une équipe insérée après le gel se corrige jusqu'à son premier match visible ; les autres ne bougent plus.
+#[sqlx::test]
+async fn place_d_une_equipe_tardive_modifiable_jusqu_a_son_premier_match(db: PgPool) {
+    let (s, season, t) = seeded(db, &[2, 3], 3).await;
+    let waiting = s.team_with_players(season, "Inscrite avant le gel", None, 4).await.0;
+    draft(&s, season, 1).await;
+    publish_week(&s.db, season, 1, at(S1)).await.unwrap();
+    let late = s.team_with_players(season, "Tardive", None, 4).await.0;
+    let place = async |team: Uuid, d: usize, p: usize| insert_late_team(&s.db, season, team, d, p, None).await;
+    let seeding = async || {
+        let f = first_seeding(&s.db, season).await.unwrap();
+        let movable: Vec<Uuid> = f.order.iter().filter(|t| t.movable()).map(|t| t.season_team_id).collect();
+        (f.order.iter().map(|t| t.season_team_id).collect::<Vec<_>>(), f.division_sizes, movable)
+    };
+    let fixed = async |team: Uuid| matches!(place(team, 1, 1).await, Err(Error::InvalidSetting(_)));
+
+    place(late, 1, 1).await.unwrap();
+    assert_eq!(seeding().await, (vec![late, t[0], t[1], t[2], t[3], t[4]], vec![3, 3], vec![late]));
+    // Vers la division du dessous, dans la même, puis retour. La place se compte sans l'équipe déplacée.
+    place(late, 2, 4).await.unwrap();
+    assert_eq!(seeding().await, (vec![t[0], t[1], t[2], t[3], t[4], late], vec![2, 4], vec![late]));
+    place(late, 2, 1).await.unwrap();
+    assert_eq!(seeding().await, (vec![t[0], t[1], late, t[2], t[3], t[4]], vec![2, 4], vec![late]));
+    assert!(matches!(place(late, 2, 5).await, Err(Error::InvalidSetting(_))), "place inexistante");
+    place(late, 1, 3).await.unwrap();
+    assert_eq!(seeding().await, (vec![t[0], t[1], late, t[2], t[3], t[4]], vec![3, 3], vec![late]));
+    place(waiting, 2, 1).await.unwrap();
+    assert_eq!(seeding().await.2, [late, waiting], "inscrite avant le gel, insérée après");
+
+    // Seeding initial : jamais, même l'équipe au repos, sans match publié.
+    for team in &t {
+        assert!(fixed(*team).await);
+    }
+    // Un match libre compte ; un brouillon, non, jusqu'à sa publication.
+    free_match(&s, 1, waiting, t[0]).await;
+    assert!(fixed(waiting).await);
+    let d = draft(&s, season, 2).await;
+    assert!(d.rest != Some(late));
+    place(late, 1, 1).await.unwrap();
+    publish_week(&s.db, season, 2, at(S1)).await.unwrap();
+    assert!(fixed(late).await);
+    assert_eq!(seeding().await, (vec![late, t[0], t[1], waiting, t[2], t[3], t[4]], vec![3, 4], vec![]));
+}
+
 /// Semaine sans brouillon où un match libre existe déjà.
 async fn week_with_free_match(db: PgPool) -> (Seed, Uuid, Vec<Uuid>, Uuid) {
     let (s, season, t) = seeded(db, &[2, 3], 2).await;

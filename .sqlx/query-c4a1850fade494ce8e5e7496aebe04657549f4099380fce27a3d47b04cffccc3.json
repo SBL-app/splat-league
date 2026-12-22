@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.preseason_rounds as last_week,\n                  (s.preseason_rounds is null or (s.status = 'running' and s.preseason_division_sizes is null)\n                   or exists (select 1 from weeks w join divisions d on d.id = w.division_id\n                              where d.season_id = s.id and d.kind = 'preseason' and w.index = s.preseason_rounds\n                              and w.published_at is not null)) as \"open!\",\n                  (select count(*) from matches m join divisions d on d.id = m.division_id\n                   where d.season_id = s.id and d.kind = 'preseason' and match_visible(m)\n                   and m.status not in ('validated', 'forfeit', 'not_played')) as \"remaining!\"\n           from seasons s where s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_week",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "open!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "remaining!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "c4a1850fade494ce8e5e7496aebe04657549f4099380fce27a3d47b04cffccc3"
+}

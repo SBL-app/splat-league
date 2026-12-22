@@ -12,7 +12,7 @@
 .seeding-layout > * { min-width: 0; }
 .seeding-list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 /* Ni la barre du haut ni celle d'enregistrement ne cachent la ligne visée ou l'élément qui a le focus. */
-.seeding-list li, .seeding-list a, .seeding-list button { scroll-margin-block: calc(var(--topbar-height) + var(--space-4)) 6rem; }
+.seeding-list li, .seeding-list a, .seeding-list button { scroll-margin-block: calc(var(--topbar-height) + var(--space-4)) 8rem; }
 .seeding-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 48px; padding: var(--space-1) var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-control); cursor: pointer; }
 .seeding-row:hover { background: var(--color-surface-hover); }
 .seeding-row.is-selected, .seeding-row:target { border-color: var(--color-border-strong); }
@@ -37,8 +37,11 @@
 .seeding-moves button { width: 44px; height: 44px; padding: 0; }
 /* Une équipe à placer entre par le bas de la liste : rien en dessous. */
 .seeding-rest ~ .seeding-row .seeding-moves button + button { visibility: hidden; }
-.seeding-late { flex-basis: 100%; }
-.seeding-late summary { min-height: 44px; align-content: center; cursor: pointer; color: var(--color-link); }
+.seeding-late { margin-block: var(--space-4); padding: var(--space-3) var(--space-4); border: 2px solid var(--color-accent); border-radius: var(--radius-control); }
+.seeding-late h2 { margin: 0; font-size: 1.125rem; }
+.seeding-late form + form { margin-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.seeding-late small { display: block; color: var(--color-text-muted); }
+.seeding-late small.seeding-warn { color: var(--color-warning); }
 
 .seeding-division { display: flex; align-items: center; gap: var(--space-2); min-height: 52px; margin-top: var(--space-3); padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-accent); }
 .seeding-division:first-child { margin-top: 0; }
@@ -48,6 +51,7 @@
 .seeding-rest { border-top-style: dashed; border-top-color: var(--color-warning); }
 .seeding-save { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-4); padding-block: var(--space-3); background: var(--color-bg); border-top: 1px solid var(--color-border); }
 .seeding-save p { margin: 0 auto 0 0; color: var(--color-warning); font-weight: 600; }
+.seeding-save small { flex-basis: 100%; text-align: right; color: var(--color-text-muted); }
 
 .seeding-detail { position: sticky; top: calc(var(--topbar-height) + var(--space-4)); max-height: calc(100vh - var(--topbar-height) - var(--space-6)); overflow: auto; padding: var(--space-4); background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 /* Une section à la fois : la cible du lien, ou celle choisie par le script. */

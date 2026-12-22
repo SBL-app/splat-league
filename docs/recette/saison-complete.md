@@ -256,7 +256,8 @@ rc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select ki
 1. **[Site]** Placement : votre équipe, **Fictifs Alpha**, **Fictifs Bravo** et **Fictifs Charlie** en Division 1 ;
    **Fictifs Delta**, **Echo**, **Foxtrot** et **Golf** en Division 2. Alpha (transfert) et Bravo (départ) ont
    5 joueurs : il faut qu'ils restent au-dessus du minimum de 4. « Placer toutes les équipes restantes » les répartit
-   en deux divisions ; déplacez-les avec les flèches ou la poignée, puis « Valider les divisions… » et confirmez.
+   en deux divisions ; déplacez-les avec les flèches ou la poignée, puis « Enregistrer la répartition »
+   et confirmez.
 2. **[Site]** Générez le calendrier de chaque division : 3 semaines et 1 de rattrapage, 6 matchs par division.
 3. **[Site]** Semaines : S1 en cartes imposées, **S2 en pick/ban**, S3 et S4 (rattrapage) en cartes imposées.
 4. **[Site]** Démarrez la saison (statut « En cours »).
@@ -493,8 +494,8 @@ Sections 2 à 7 faites, choisissez selon votre base :
    **sans** bouton de report. Avec huit équipes, personne n'est au repos ; avec un nombre impair, l'annonce et la page
    publique nommeraient l'équipe au repos, choisie sans rapport avec le classement. Vous n'êtes invité que dans le vôtre (en tant que propriétaire du serveur, vous pouvez
    ouvrir les autres).
-3. **Constater** : la page publique liste les quatre matchs, sans classement ni intention. L'onglet « 1. Avant les
-   matchs » du seeding est figé.
+3. **Constater** : la page publique liste les quatre matchs, sans classement ni intention. L'onglet « 1. Seeding de
+   départ » est figé et reste l'écran par défaut ; « 2. Répartition en divisions » est en lecture seule.
 
 ### 9.7 Match proposé
 
@@ -551,11 +552,12 @@ la mieux classée : regardez l'ordre avant chaque score. Pour qu'Echo gagne 4-2,
 
 ### 9.11 Second seeding et validation
 
-1. **[Site]** « Seeding et placement ». **Constater** : la liste suit le classement actuel (Elo), avec l'écart au
+1. **[Site]** « Seeding et placement ». **Constater** : la semaine 2, désormais la dernière, est publiée : l'écran s'ouvre
+   sur « 2. Répartition en divisions », avec le nombre de matchs restant à jouer. La liste suit le classement actuel (Elo), avec l'écart au
    classement prévu ; en choisissant une équipe, ses résultats inattendus viennent d'abord, puis les autres, avec
    « match proposé » ou « match libre ». Les boutons « Classement prévu » et « Classement actuel » changent l'ordre.
-2. **[Site]** Ajustez, puis « Valider les divisions… ». **Constater** : la confirmation annonce « Division 1 » et
-   « Division 2 », « sera créée ». Validez.
+2. **[Site]** Ajustez, puis « Enregistrer la répartition ». **Constater** : la confirmation annonce « Division 1 » et
+   « Division 2 », « sera créée ». Confirmez : « Répartition enregistrée. Vous pouvez encore la modifier. »
 3. **Constater** (≤ 1 min) : une catégorie Discord par division ; les équipes placées sur les pages publiques des divisions.
 
 ### 9.12 Passage à la saison régulière

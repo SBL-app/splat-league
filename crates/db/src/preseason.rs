@@ -29,6 +29,9 @@ pub struct CreatedPreseason {
     pub weeks: usize,
 }
 
+/// Début de l'avertissement qui nomme les équipes à ajouter au premier seeding.
+pub const UNSEEDED_WARNING: &str = "sans match, absente(s) du premier seeding";
+
 /// Brouillon généré.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeekDraft {
@@ -322,7 +325,7 @@ impl DraftContext {
         unplaced.sort_by_key(|t| name(t).to_lowercase());
         list(&format!("sans match, moins de {ROSTER_MIN} joueurs"), small_out);
         list(&format!("dans le brouillon avec moins de {ROSTER_MIN} joueurs"), small);
-        list("sans match, absente(s) du premier seeding", unplaced);
+        list(UNSEEDED_WARNING, unplaced);
         list(
             "sans match, prête(s) depuis la génération : refaire le brouillon pour l'inclure",
             self.ranking.iter().copied().filter(|t| !placed.contains(t)).collect(),

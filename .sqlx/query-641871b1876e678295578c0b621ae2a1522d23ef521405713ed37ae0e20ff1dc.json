@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update season_teams set preseason_seed = array_position($2::uuid[], id), preseason_late = preseason_late or (id = $3 and $4)\n         where season_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "641871b1876e678295578c0b621ae2a1522d23ef521405713ed37ae0e20ff1dc"
+}

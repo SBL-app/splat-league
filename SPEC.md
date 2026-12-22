@@ -209,7 +209,8 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 
 - Un seul écran, une seule liste ordonnée de toutes les équipes. On y déplace les **équipes** et les **limites entre divisions** ; chaque division affiche son effectif. Le nombre de divisions et leurs tailles sont libres, et peuvent différer entre les deux seedings.
 - Préremplissage du premier seeding : division puis rang de la saison précédente. Les nouvelles équipes sont listées à part, à placer à la main.
-- Le premier seeding est **figé** à la publication de la première semaine de matchs. Une équipe inscrite ensuite y est insérée à la place choisie par l'admin et joue dès la semaine suivante.
+- Le premier seeding est **figé** à la publication de la première semaine de matchs. Une équipe inscrite ensuite y est ajoutée à la place choisie par l'admin et joue dès la semaine suivante. Cette place reste modifiable jusqu'à la publication du **premier match** de l'équipe (match libre compris, brouillon exclu), puis se fige. Les équipes du seeding initial ne bougent plus.
+- L'écran s'ouvre sur le seeding de départ, équipes à ajouter en tête, jusqu'à la publication de la **dernière semaine** (celle dont le numéro est la durée configurée) ; ensuite, sur la répartition en divisions.
 - Écriture réservée au rôle **admin** (inchangé).
 
 ### Matchs proposés
@@ -243,7 +244,9 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 
 ### Second seeding
 
-- L'écran s'ouvre sur le **classement actuel** (Elo), avec un bouton pour repartir du **classement prévu**.
+- La **répartition en divisions** s'ouvre à la publication de la dernière semaine, même s'il reste des matchs à jouer (leur nombre est affiché). Avant, le classement et les comparaisons sont en lecture seule et le serveur refuse l'écriture. Allonger la durée ensuite la referme, sans effacer ce qui est enregistré. Une équipe hors seeding peut alors être placée directement dans une division. Sans pré-saison, le placement est toujours ouvert.
+- La répartition enregistrée reste modifiable jusqu'à la génération des calendriers ; elle ne démarre pas la saison.
+- L'écran part du **classement actuel** (Elo), avec un bouton pour repartir du **classement prévu**.
 - Pour chaque équipe : place et division prévues, place actuelle, écart. En la sélectionnant : tous ses matchs, avec les **résultats inattendus** d'abord (victoire contre une équipe prévue au-dessus, défaite contre une équipe prévue en dessous), leur score, la semaine et l'origine (proposé ou libre).
 - **Jamais de placement sans validation.** La validation crée les divisions manquantes et y inscrit les équipes. Seule limite dure : le roster minimum.
 
