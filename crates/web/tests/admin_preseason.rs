@@ -1,4 +1,4 @@
-//! Back-office de la pré-saison (#25) : configuration et rondes sur la page de la saison, proposition, éligibilité
+//! Back-office de la pré-saison (#25) : configuration sur la page de la saison, semaines (#225), proposition, éligibilité
 //! et panneau de détail sur l'écran de placement. Base jetable, pas d'appel Discord.
 
 use std::collections::HashMap;
@@ -153,8 +153,13 @@ async fn read(res: Response<Body>) -> (StatusCode, String) {
 /// Dates lointaines : une semaine finie n'accepte plus de brouillon, le test ne doit pas dépendre du jour.
 const CONFIG: &str = "enabled=1&rounds=2&first_monday=2098-12-01&required=1&min_matches=";
 
+/// Cartes imposées d'une semaine, telles que le formulaire les envoie.
+fn maps() -> String {
+    (1..=7).map(|n| format!("mode_{n}=SZ&stage_{n}=scorch-gorge")).collect::<Vec<_>>().join("&")
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn configuration_et_rondes(db: PgPool) {
+async fn configuration_et_semaines(db: PgPool) {
     let c = setup(db).await;
     let (season, _) = c.season(&["Alpha"]).await;
     for name in ["A", "B", "C", "D", "E"] {
@@ -162,11 +167,13 @@ async fn configuration_et_rondes(db: PgPool) {
     }
     let page = format!("/admin/saisons/{season}");
     let config = format!("{page}/pre-saison");
+    let weeks = format!("{config}/semaines");
 
     assert_eq!(c.post(&config, &c.staff, CONFIG).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.post(&format!("/admin/saisons/{}/pre-saison", Uuid::new_v4()), &c.admin, CONFIG).await.0, StatusCode::NOT_FOUND);
     let html = c.get(&page, &c.admin).await.1;
-    assert!(html.contains("Suggéré : 3 pour 5 équipe(s)"), "⌈log₂ 5⌉ = 3");
+    assert!(html.contains(r#"name="rounds" type="number" min="1" max="16" value="4""#), "4 semaines par défaut : {html}");
+    assert!(c.get(&config, &c.admin).await.1.contains("n'est pas activée"));
 
     // Validation : un lundi, avant la saison régulière.
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2098-12-02").await;
@@ -175,61 +182,102 @@ async fn configuration_et_rondes(db: PgPool) {
     assert!(st == StatusCode::BAD_REQUEST && html.contains("nombres entiers"));
     for rounds in ["0", "17", "2147483647"] {
         let (st, html) = c.post(&config, &c.admin, &format!("enabled=1&rounds={rounds}&first_monday=2098-12-01")).await;
-        assert!(st == StatusCode::BAD_REQUEST && html.contains("entre 1 et 16"), "{rounds} rondes");
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("entre 1 et 16"), "{rounds} semaines");
     }
     for min in ["3", "-1"] {
         let (st, html) =
             c.post(&config, &c.admin, &format!("enabled=1&rounds=2&first_monday=2098-12-01&min_matches={min}")).await;
         assert!(st == StatusCode::BAD_REQUEST && html.contains("compris entre 0 et le nombre de semaines"), "minimum {min}");
     }
-    // 2 rondes à partir du 29/12 : la seconde déborderait sur la saison régulière (05/01).
+    // 2 semaines à partir du 29/12 : la seconde déborderait sur la saison régulière (05/01).
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2098-12-29").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("au plus tard au début de la saison régulière"));
-    assert!(c.post(&config, &c.admin, "enabled=1&rounds=1&first_monday=2098-12-29").await.0 == StatusCode::SEE_OTHER);
 
     assert_eq!(c.post(&config, &c.admin, CONFIG).await, (StatusCode::SEE_OTHER, page.clone()));
-    let rounds: i32 = c.scalar("select preseason_rounds from seasons where id = $1", season).await;
-    assert_eq!(rounds, 2);
-    let html = c.get(&page, &c.admin).await.1;
-    assert!(html.contains("Vide : 1 (⌈rondes / 2⌉)") && html.contains("Générer le brouillon de la semaine 1"));
+    assert!(c.get(&page, &c.admin).await.1.contains("Vide : 1 (⌈semaines / 2⌉)"));
 
-    // Semaine 1 : crée le conteneur ; sans premier seeding, le refus est expliqué.
-    let w1 = format!("{page}/pre-saison/rondes/1");
-    let (st, html) = c.post(&w1, &c.admin, "op=generer").await;
+    // Semaines créées à la demande, pour préparer les cartes ; sans premier seeding, le refus est expliqué.
+    assert!(c.get(&config, &c.admin).await.1.contains("Créer les semaines"));
+    assert_eq!(c.post(&weeks, &c.admin, "").await, (StatusCode::SEE_OTHER, config.clone()));
+    assert_eq!(c.get(&config, &c.admin).await.1.matches("À venir").count(), 2);
+    let (st, html) = c.post(&format!("{weeks}/1/generer"), &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("le premier seeding n&#39;est pas enregistré"), "{html}");
     let teams: Vec<Uuid> =
         sqlx::query_scalar("select id from season_teams where season_id = $1").bind(season).fetch_all(&c.db).await.unwrap();
     splat_db::seeding::save_first_seeding(&c.db, season, &teams, &[2, 3]).await.unwrap();
 
-    // Brouillon, refait, puis publié. L'admin seulement.
-    for cookie in [&c.staff, ""] {
-        for op in ["op=generer", "op=publier"] {
-            assert_ne!(c.post(&w1, cookie, op).await, (StatusCode::SEE_OTHER, page.clone()));
-        }
+    // Admin seulement, lecture comprise : intentions et repos sont réservés.
+    let swap = format!("team_a={}&team_b={}", teams[0], teams[4]);
+    for (uri, form) in [
+        (weeks.clone(), ""),
+        (format!("{weeks}/1"), &*maps()),
+        (format!("{weeks}/1/generer"), ""),
+        (format!("{weeks}/1/publier"), "confirm=1"),
+        (format!("{weeks}/1/echanger"), &swap),
+    ] {
+        assert_eq!(c.post(&uri, &c.staff, form).await.0, StatusCode::FORBIDDEN, "{uri}");
+        let (st, to) = c.post(&uri, "", form).await;
+        assert!(st.is_redirection() && to.starts_with("/auth/discord"), "{uri} : {to}");
     }
-    for _ in 0..2 {
-        assert_eq!(c.post(&w1, &c.admin, "op=generer").await, (StatusCode::SEE_OTHER, page.clone()));
+    for uri in [&config, &format!("{weeks}/1")] {
+        assert_eq!(c.get(uri, &c.staff).await.0, StatusCode::FORBIDDEN);
     }
-    let n: i64 =
-        c.scalar("select count(*) from matches m join divisions d on d.id = m.division_id where d.season_id = $1", season).await;
-    assert_eq!(n, 2);
-    let html = c.get(&page, &c.admin).await.1;
-    assert!(html.contains("Refaire le brouillon") && html.contains(r#"value="publier""#) && !html.contains("Publiée."));
-    let (st, html) = c.post(&w1, &c.admin, "op=publier").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("cartes imposées de la semaine non définies"));
-    // Cartes exigées à la publication.
-    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select w.organization_id, w.id, n, 'SZ', 'scorch-gorge' from weeks w, generate_series(1, 7) n where w.kind = 'preseason'")
-        .execute(&c.db).await.unwrap();
-    assert_eq!(c.post(&w1, &c.admin, "op=publier").await, (StatusCode::SEE_OTHER, page.clone()));
-    assert!(c.get(&page, &c.admin).await.1.contains("Publiée."));
-    let (st, html) = c.post(&w1, &c.admin, "op=generer").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà publiée"));
-    let (st, html) = c.post(&format!("{page}/pre-saison/rondes/2"), &c.admin, "op=publier").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("rien à publier"));
-    assert_eq!(c.post(&w1, &c.admin, "op=autre").await.0, StatusCode::BAD_REQUEST);
 
-    // Semaine générée : premier lundi figé, désactivation refusée.
-    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2098-12-08").await;
+    // Brouillon, avec intentions et repos.
+    assert_eq!(c.post(&format!("{weeks}/1/generer"), &c.admin, "").await, (StatusCode::SEE_OTHER, format!("{config}#semaine-1")));
+    let html = c.get(&config, &c.admin).await.1;
+    for e in ["Brouillon</span>", "Au repos", "Refaire le brouillon", "Publier la semaine 1", "à définir"] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert!(html.contains("Confirmer le niveau") || html.contains("Tester la limite"));
+    let (st, html) = c.post(&format!("{weeks}/1/echanger"), &c.admin, "team_a=&team_b=").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("Choisissez les deux équipes"));
+    let (st, html) = c.post(&format!("{weeks}/1/echanger"), &c.admin, &format!("team_a={0}&team_b={0}", teams[0])).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("échange impossible"));
+
+    // Publication : confirmation, puis cartes, imposées seulement.
+    let publish = format!("{weeks}/1/publier");
+    let (st, html) = c.post(&publish, &c.admin, "").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("Cochez la case de confirmation"));
+    let (st, html) = c.post(&publish, &c.admin, "confirm=1").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("cartes imposées de la semaine non définies"));
+    let html = c.get(&format!("{weeks}/1"), &c.admin).await.1;
+    assert!(!html.contains("map_mode") && !html.contains("bans_per_turn") && html.contains("pas de pick/ban"), "{html}");
+    let pickban = format!("{}&map_mode=pickban&game0_stage=scorch-gorge&bans_per_turn=1&pool_all_SZ=1", maps());
+    let (st, html) = c.post(&format!("{weeks}/1"), &c.admin, &pickban).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("pas de pick/ban en pré-saison"));
+    let saved = c.post(&format!("{weeks}/1"), &c.admin, &maps()).await;
+    assert_eq!(saved, (StatusCode::SEE_OTHER, format!("{config}?saved=1")));
+    assert_eq!(c.get(&format!("{weeks}/9"), &c.admin).await.0, StatusCode::NOT_FOUND);
+    let done = c.post(&publish, &c.admin, "confirm=1").await;
+    assert_eq!(done, (StatusCode::SEE_OTHER, format!("{config}?publiee=1#semaine-1")));
+    let html = c.get(&config, &c.admin).await.1;
+    assert!(html.contains("Publiée</span>") && html.contains("À planifier") && !html.contains("Publier la semaine 1"));
+    let (st, html) = c.post(&format!("{weeks}/1/generer"), &c.admin, "").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà publiée"));
+    let (st, html) = c.post(&format!("{weeks}/2/publier"), &c.admin, "confirm=1").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("rien à publier"));
+    assert_eq!(c.post(&format!("{weeks}/1/autre"), &c.admin, "").await.0, StatusCode::NOT_FOUND);
+
+    // Échange après publication, puis refus une fois un match planifié.
+    let (rest, a): (Uuid, Uuid) = sqlx::query_as(
+        "select b.season_team_id, m.team_a_id from preseason_byes b join matches m on m.week_id = b.week_id limit 1",
+    )
+    .fetch_one(&c.db)
+    .await
+    .unwrap();
+    let swap = format!("team_a={a}&team_b={rest}");
+    assert_eq!(c.post(&format!("{weeks}/1/echanger"), &c.admin, &swap).await.0, StatusCode::SEE_OTHER);
+    let resting: Uuid = c.scalar("select season_team_id from preseason_byes where organization_id = $1", c.org).await;
+    assert_eq!(resting, a);
+    sqlx::query("update matches set status = 'scheduled', scheduled_at = '2098-12-03'").execute(&c.db).await.unwrap();
+    let (st, html) = c.post(&format!("{weeks}/1/echanger"), &c.admin, &swap).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà planifié ou joué"));
+
+    // En cours : la durée change, pas le premier lundi ; une semaine publiée ne part pas, la désactivation est refusée.
+    assert_eq!(c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2098-12-01").await.0, StatusCode::SEE_OTHER);
+    assert!(c.get(&config, &c.admin).await.1.contains("Semaine 3"));
+    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2098-12-08").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("le premier lundi ne change plus"));
     let (st, html) = c.post(&config, &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("ne peut plus être désactivée"));
@@ -260,7 +308,10 @@ async fn saison_d_une_autre_organisation(db: PgPool) {
     .unwrap();
     let base = format!("/admin/saisons/{season}");
     assert_eq!(c.post(&format!("{base}/pre-saison"), &c.admin, CONFIG).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(c.post(&format!("{base}/pre-saison/rondes/1"), &c.admin, "op=generer").await.0, StatusCode::NOT_FOUND);
+    for path in ["", "/semaines", "/semaines/1", "/semaines/1/generer"] {
+        assert_eq!(c.post(&format!("{base}/pre-saison{path}"), &c.admin, "").await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(c.get(&format!("{base}/pre-saison"), &c.admin).await.0, StatusCode::NOT_FOUND);
     let st: Uuid = c
         .scalar(
             "with t as (insert into teams (organization_id, name) values ($1, 'X') returning id)
@@ -312,13 +363,9 @@ async fn placement_proposition_eligibilite_et_detail(db: PgPool) {
 
     // Panneau de détail, après création de la pré-saison.
     splat_db::seeding::save_first_seeding(&c.db, season, &teams, &[2, 2]).await.unwrap();
-    splat_db::preseason::create_preseason(&c.db, season).await.unwrap();
-    // Cartes exigées à la publication.
-    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select w.organization_id, w.id, n, 'SZ', 'scorch-gorge' from weeks w, generate_series(1, 7) n where w.kind = 'preseason'")
-        .execute(&c.db).await.unwrap();
-    for op in ["op=generer", "op=publier"] {
-        let (st, _) = c.post(&format!("/admin/saisons/{season}/pre-saison/rondes/1"), &c.admin, op).await;
-        assert_eq!(st, StatusCode::SEE_OTHER);
+    let weeks = format!("/admin/saisons/{season}/pre-saison/semaines");
+    for (path, form) in [("", ""), ("/1", &*maps()), ("/1/generer", ""), ("/1/publier", "confirm=1")] {
+        assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
     let (st, html) = c.get(&format!("{uri}?equipe={}", teams[0]), &c.admin).await;
     assert_eq!(st, StatusCode::OK);

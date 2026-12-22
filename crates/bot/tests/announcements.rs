@@ -414,7 +414,7 @@ async fn brouillon_de_pre_saison_annonce_au_staff_seulement(db: PgPool) {
     assert_eq!(sent.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["900"; 3], "salon staff");
     let text = |i: usize| sent[i].1.content.as_str();
     assert!(text(0).starts_with("<@&800> Pré-saison, semaine 2 : brouillon de 3 match(s)"), "{}", text(0));
-    assert!(text(0).ends_with(&format!("https://ligue.test/admin/saisons/{season}#pre-saison")), "{}", text(0));
+    assert!(text(0).ends_with(&format!("https://ligue.test/admin/saisons/{season}/pre-saison")), "{}", text(0));
     assert!(text(1).contains("aucun match proposé") && text(1).contains("- aucun appariement"), "{}", text(1));
     assert!(text(2).chars().count() < 2000 && text(2).contains("autre(s) avertissement(s)"), "{}", text(2));
     assert!(!text(2).contains("@everyone"), "{}", text(2));

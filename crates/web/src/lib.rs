@@ -15,6 +15,7 @@ mod match_slots;
 mod me;
 pub mod nav;
 mod pages;
+mod preseason_weeks;
 mod public;
 pub mod roles;
 pub mod session;
@@ -124,8 +125,13 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons/{season_id}", get(admin::season))
         .route("/admin/saisons/{season_id}/placement", get(admin::placement).post(admin::placement_post))
         .route("/admin/saisons/{season_id}/placement/eligibilite/{season_team_id}", post(admin::eligibility_post))
-        .route("/admin/saisons/{season_id}/pre-saison", post(admin::preseason_post))
-        .route("/admin/saisons/{season_id}/pre-saison/rondes/{round}", post(admin::preseason_round_post))
+        .route("/admin/saisons/{season_id}/pre-saison", get(preseason_weeks::show).post(admin::preseason_post))
+        .route("/admin/saisons/{season_id}/pre-saison/semaines", post(preseason_weeks::create))
+        .route(
+            "/admin/saisons/{season_id}/pre-saison/semaines/{index}",
+            get(preseason_weeks::maps).post(preseason_weeks::maps_post),
+        )
+        .route("/admin/saisons/{season_id}/pre-saison/semaines/{index}/{action}", post(preseason_weeks::action))
         .route("/admin/saisons/{season_id}/semaines", get(admin::semaines))
         .route("/admin/saisons/{season_id}/semaines/{index}", get(admin::semaine).post(admin::semaine_post))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
