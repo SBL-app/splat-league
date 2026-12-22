@@ -79,7 +79,8 @@ impl Liste {
 
     /// Lit les champs `l`. `None` : forme invalide, équipe inconnue ou répétée. Une équipe absente (inscrite depuis
     /// l'affichage) rejoint celles à placer.
-    fn parse(lines: &[String], all: &[Uuid]) -> Option<Liste> {
+    /// La deuxième valeur donne ces équipes absentes.
+    fn parse(lines: &[String], all: &[Uuid]) -> Option<(Liste, Vec<Uuid>)> {
         let (mut l, mut in_rest, mut seen) = (Liste { order: vec![], sizes: vec![], rest: vec![] }, false, HashSet::new());
         for line in lines {
             match line.as_str() {
@@ -96,8 +97,15 @@ impl Liste {
                 }
             }
         }
-        l.rest.extend(all.iter().filter(|t| !seen.contains(t)));
-        (!l.sizes.is_empty()).then_some(l)
+        let missing: Vec<Uuid> = all.iter().copied().filter(|t| !seen.contains(t)).collect();
+        l.rest.extend(&missing);
+        (!l.sizes.is_empty()).then_some((l, missing))
+    }
+
+    /// Équipes de la division d'index `k` ; vide si elle n'existe pas.
+    fn division(&self, k: usize) -> &[Uuid] {
+        let start: usize = self.sizes.iter().take(k).sum();
+        &self.order[start..start + self.sizes.get(k).copied().unwrap_or(0)]
     }
 
     fn division_of(&self, index: usize) -> usize {
@@ -152,9 +160,10 @@ impl Liste {
         }
     }
 
-    /// Coupe en deux la division la plus grande (la dernière à égalité), ou ajoute une division vide.
-    fn add_division(&mut self) {
-        match (0..self.sizes.len()).max_by_key(|&d| self.sizes[d]) {
+    /// Coupe en deux la division la plus grande (la dernière à égalité), ou ajoute une division vide. Les divisions
+    /// d'index inférieur à `from` gardent leur rang.
+    fn add_division(&mut self, from: usize) {
+        match (from..self.sizes.len()).max_by_key(|&d| self.sizes[d]) {
             Some(d) if self.sizes[d] >= 2 => {
                 let half = self.sizes[d] / 2;
                 self.sizes[d] -= half;
@@ -203,6 +212,12 @@ struct TeamView {
 impl TeamView {
     fn small(&self) -> bool {
         self.roster_size < ROSTER_MIN
+    }
+
+    fn small_label(&self, vue: &Vue) -> String {
+        let n = self.roster_size;
+        let effect = if *vue == Vue::Avant { "ne jouera pas en l'état" } else { "pas plaçable en l'état" };
+        format!("{n} joueur{} sur {ROSTER_MIN} : {effect}", if n > 1 { "s" } else { "" })
     }
 
     fn history(&self) -> String {
@@ -281,6 +296,37 @@ impl Data {
         }
     }
 
+    /// Division d'index `k` dont le calendrier est généré : ses équipes ne changent plus.
+    fn locked(&self, vue: Vue, k: usize) -> bool {
+        vue != Vue::Avant && self.board.divisions.iter().any(|d| d.rank as usize == k + 1 && d.has_schedule)
+    }
+
+    fn any_locked(&self, vue: Vue) -> bool {
+        vue != Vue::Avant && self.board.divisions.iter().any(|d| d.has_schedule)
+    }
+
+    /// Refus si `l` change les équipes d'une division au calendrier généré.
+    fn lock_refusal(&self, vue: Vue, l: &Liste) -> Option<String> {
+        let changed = self.board.divisions.iter().find(|d| {
+            let now: HashSet<Uuid> = l.division(d.rank as usize - 1).iter().copied().collect();
+            vue != Vue::Avant && d.has_schedule && now != d.teams.iter().map(|t| t.season_team_id).collect()
+        })?;
+        Some(format!("{} a déjà un calendrier : ses équipes ne changent plus.", changed.name))
+    }
+
+    /// Une division peut être ajoutée à la liste : elle existe déjà, ou la saison n'a pas commencé.
+    fn can_add(&self, l: &Liste) -> bool {
+        self.not_started() || self.board.divisions.iter().any(|d| d.rank as usize == l.sizes.len() + 1)
+    }
+
+    /// Équipes ayant une place enregistrée dans cette vue.
+    fn has_place(&self, vue: Vue, t: &Uuid) -> bool {
+        match vue {
+            Vue::Avant => self.first.saved && self.first.order.iter().any(|x| x.season_team_id == *t),
+            _ => self.board.divisions.iter().flat_map(|d| &d.teams).any(|x| x.season_team_id == *t),
+        }
+    }
+
     fn placed(&self) -> bool {
         self.board.divisions.iter().any(|d| !d.teams.is_empty())
     }
@@ -293,6 +339,8 @@ impl Data {
     }
 
     fn initial(&self, vue: Vue, base: Base) -> Liste {
+        // Un calendrier existe : tout autre ordre changerait les équipes de sa division.
+        let base = if self.any_locked(vue) { Base::Enregistre } else { base };
         let first = || self.first.order.iter().map(|t| t.season_team_id);
         let groups = match (vue, &self.cmp) {
             (Vue::Avant, _) => {
@@ -354,9 +402,16 @@ impl Data {
     }
 
     /// Ce qui empêcherait la validation, avant de demander confirmation.
-    fn refusal(&self, l: &Liste) -> Option<String> {
+    fn refusal(&self, vue: Vue, l: &Liste) -> Option<String> {
         if self.overview.season.status == SeasonStatus::Draft {
             return Some("La saison est en brouillon : ouvre les inscriptions avant de valider les divisions.".into());
+        }
+        if let Some(e) = self.lock_refusal(vue, l) {
+            return Some(e);
+        }
+        let missing = (1..=l.sizes.len()).find(|r| !self.board.divisions.iter().any(|d| d.rank as usize == *r));
+        if let Some(r) = missing.filter(|_| !self.not_started()) {
+            return Some(format!("La saison a commencé : la division {r} ne peut plus être créée."));
         }
         let small: Vec<&str> = l.order.iter().map(|t| &self.teams[t]).filter(|t| t.small()).map(|t| t.name.as_str()).collect();
         if !small.is_empty() {
@@ -377,8 +432,20 @@ struct Confirmation {
 
 /// Ligne de la liste, dans l'ordre affiché.
 enum Ligne<'a> {
-    Division { index: usize, title: String, size: usize, scheduled: bool },
-    Equipe { place: Option<usize>, team: &'a TeamView },
+    /// `fixed` : la limite ne bouge plus, l'une des deux divisions qu'elle sépare ayant son calendrier.
+    Division {
+        index: usize,
+        title: String,
+        size: usize,
+        scheduled: bool,
+        fixed: bool,
+    },
+    /// `fixed` : dans une division dont le calendrier est généré.
+    Equipe {
+        place: Option<usize>,
+        team: &'a TeamView,
+        fixed: bool,
+    },
     Reste(usize),
 }
 
@@ -399,6 +466,11 @@ struct SeedingPage<'a> {
     /// Affiche un ordre qui n'est pas celui enregistré, à la suite d'un changement de l'admin.
     modified: bool,
     base: Option<Base>,
+    /// Une division a son calendrier : pas de retour à un autre classement.
+    locked: bool,
+    can_add: bool,
+    /// Commande à remettre sous le focus, et donc à l'écran, après un aller-retour : `haut:{id}`, `nom:{id}`…
+    focus: String,
     version: &'a str,
     confirm: Option<Confirmation>,
     saved: bool,
@@ -410,6 +482,15 @@ struct SeedingPage<'a> {
 impl SeedingPage<'_> {
     fn team(&self, id: &Uuid) -> &TeamView {
         &self.data.teams[id]
+    }
+
+    fn focused(&self, op: &str, arg: &impl std::fmt::Display) -> bool {
+        self.focus == format!("{op}:{arg}")
+    }
+
+    fn in_locked_division(&self, t: &Uuid) -> bool {
+        self.data.board.divisions.iter().any(|d| d.has_schedule && d.teams.iter().any(|x| x.season_team_id == *t))
+            && self.vue != Vue::Avant
     }
 
     /// Matchs d'une équipe par groupe : (titre, texte si vide, matchs). Un groupe vide sans texte n'est pas affiché.
@@ -457,6 +538,7 @@ fn teams_label(n: &usize) -> String {
 struct Affichage {
     version: Option<String>,
     posted: bool,
+    focus: String,
     confirm: bool,
     saved: bool,
     error: Option<String>,
@@ -469,15 +551,16 @@ fn show(user: Viewer, data: &Data, vue: Vue, liste: &Liste, a: Affichage) -> Res
     let mut lignes = vec![];
     let mut place = 0;
     for (index, &size) in liste.sizes.iter().enumerate() {
-        let scheduled = vue != Vue::Avant && data.board.divisions.iter().any(|d| d.rank as usize == index + 1 && d.has_schedule);
-        lignes.push(Ligne::Division { index, title: data.title(vue, index), size, scheduled });
+        let scheduled = data.locked(vue, index);
+        let fixed = scheduled || (index > 0 && data.locked(vue, index - 1));
+        lignes.push(Ligne::Division { index, title: data.title(vue, index), size, scheduled, fixed });
         for t in &liste.order[place..place + size] {
             place += 1;
-            lignes.push(Ligne::Equipe { place: Some(place), team: &data.teams[t] });
+            lignes.push(Ligne::Equipe { place: Some(place), team: &data.teams[t], fixed: scheduled });
         }
     }
     lignes.push(Ligne::Reste(liste.rest.len()));
-    lignes.extend(liste.rest.iter().map(|t| Ligne::Equipe { place: None, team: &data.teams[t] }));
+    lignes.extend(liste.rest.iter().map(|t| Ligne::Equipe { place: None, team: &data.teams[t], fixed: false }));
 
     let base = [Base::Actuel, Base::Prevu].into_iter().find(|b| {
         let mut sorted = liste.clone();
@@ -511,6 +594,9 @@ fn show(user: Viewer, data: &Data, vue: Vue, liste: &Liste, a: Affichage) -> Res
         late: vue == Vue::Avant && data.first.frozen_at.is_some() && data.not_started(),
         modified: a.posted && editable && *liste != data.initial(vue, Base::Actuel),
         base,
+        locked: data.any_locked(vue),
+        can_add: data.can_add(liste),
+        focus: a.focus,
         version: a.version.as_deref().unwrap_or(&data.version),
         confirm: a.confirm.then(|| data.confirmation(vue, liste)),
         saved: a.saved,
@@ -626,8 +712,25 @@ pub async fn seeding_post(
         };
         return Ok(show(user, &data, vue, &data.initial(vue, Base::Actuel), refused(e, StatusCode::CONFLICT)));
     }
-    let mut liste = Liste::parse(&f.lines, &data.all).ok_or_else(|| bad("Liste invalide"))?;
+    let (mut liste, missing) = Liste::parse(&f.lines, &data.all).ok_or_else(|| bad("Liste invalide"))?;
     let mut a = Affichage { version: Some(f.version.clone()), posted: true, ..Default::default() };
+    // Formulaire tronqué, ou équipe placée depuis par un autre admin : ne pas la retirer de sa division en silence.
+    let lost: Vec<&str> = missing.iter().filter(|t| data.has_place(vue, t)).map(|t| data.teams[t].name.as_str()).collect();
+    if !lost.is_empty() {
+        let e = format!(
+            "Rien n'a été enregistré : la liste envoyée était incomplète. Équipe(s) déjà placée(s) mais absente(s), remise(s) dans « À placer » : {}.",
+            lost.join(", ")
+        );
+        return Ok(show(user, &data, vue, &liste, refused(e, StatusCode::CONFLICT)));
+    }
+    let before = liste.clone();
+    // Le focus revient sur la flèche utilisée, ou sur le nom de l'équipe.
+    a.focus = match op {
+        "haut" | "bas" => f.op.clone(),
+        "placer" => f.places.first().map(|(t, _)| format!("nom:{t}")).unwrap_or_default(),
+        "retirer" | "forcer" | "annuler" => format!("nom:{arg}"),
+        _ => f.op.clone(),
+    };
     let index = || arg.parse::<usize>().map_err(|_| bad("Division invalide"));
     match op {
         "haut" | "bas" => match arg.strip_prefix("limite-") {
@@ -651,7 +754,7 @@ pub async fn seeding_post(
         }
         "tout-placer" => {
             let fresh = liste.order.is_empty();
-            for t in liste.rest.clone().into_iter().filter(|t| !data.teams[t].small()) {
+            for t in liste.rest.clone().into_iter().filter(|t| vue == Vue::Avant || !data.teams[t].small()) {
                 liste.place(t, usize::MAX);
             }
             if fresh {
@@ -660,7 +763,14 @@ pub async fn seeding_post(
                 liste.sizes = (0..k).map(|d| n / k + usize::from(d < n % k)).collect();
             }
         }
-        "ajouter" => liste.add_division(),
+        "ajouter" if !data.can_add(&liste) => {
+            let e = "La saison a commencé : aucune division ne peut plus être créée.";
+            (a.error, a.status) = (Some(e.into()), StatusCode::BAD_REQUEST);
+        }
+        "ajouter" => {
+            let from = (0..liste.sizes.len()).filter(|k| data.locked(vue, *k)).max().map_or(0, |k| k + 1);
+            liste.add_division(from);
+        }
         "supprimer" => liste.remove_division(index()?),
         "base" if vue == Vue::Apres => data.sort(&mut liste, if arg == "prevu" { Base::Prevu } else { Base::Actuel }),
         "forcer" | "annuler" => {
@@ -670,7 +780,7 @@ pub async fn seeding_post(
                 // Relu pour les motifs ; la liste et l'empreinte de l'admin restent celles de son écran.
                 Ok(()) => {
                     let data = Data::load(&state, &id).await?;
-                    let liste = Liste::parse(&f.lines, &data.all).ok_or_else(|| bad("Liste invalide"))?;
+                    let (liste, _) = Liste::parse(&f.lines, &data.all).ok_or_else(|| bad("Liste invalide"))?;
                     return Ok(show(user, &data, vue, &liste, a));
                 }
                 Err(Error::RosterTooSmall { size, .. }) => {
@@ -681,7 +791,7 @@ pub async fn seeding_post(
             (a.error, a.status) = (Some(e), StatusCode::BAD_REQUEST);
         }
         "modifier" => {}
-        "valider" if vue != Vue::Avant => match data.refusal(&liste) {
+        "valider" if vue != Vue::Avant => match data.refusal(vue, &liste) {
             Some(e) => (a.error, a.status) = (Some(e), StatusCode::BAD_REQUEST),
             None => a.confirm = true,
         },
@@ -705,13 +815,19 @@ pub async fn seeding_post(
                     );
                 }
                 Err(e @ Error::RosterTooSmall { .. }) => {
-                    let e = data.refusal(&liste).unwrap_or_else(|| e.to_string());
+                    let e = data.refusal(vue, &liste).unwrap_or_else(|| e.to_string());
                     (a.error, a.status) = (Some(e), StatusCode::BAD_REQUEST);
                 }
                 Err(e) => (a.error, a.status) = (Some(svc::<()>(Err(e))?.unwrap_err()), StatusCode::BAD_REQUEST),
             }
         }
         _ => return Err(bad("Opération inconnue")),
+    }
+    if liste != before
+        && let Some(e) = data.lock_refusal(vue, &liste)
+    {
+        liste = before;
+        (a.error, a.status) = (Some(e), StatusCode::BAD_REQUEST);
     }
     Ok(show(user, &data, vue, &liste, a))
 }
@@ -753,14 +869,24 @@ mod tests {
             l.move_limit(k, up);
             assert_eq!(l.sizes, expected);
         }
-        l.add_division();
+        l.add_division(0);
         assert_eq!(l.sizes, [2, 1, 1]);
         l.remove_division(1);
         l.remove_division(0);
         assert_eq!(l.sizes, [3, 1]);
         let (mut l, _) = liste(&[1], 0);
-        l.add_division();
+        l.add_division(0);
         assert_eq!(l.sizes, [1, 0]);
+        // Une division vide n'en prend pas à sa voisine par les flèches (même règle dans admin-seeding.js).
+        let (mut l, _) = liste(&[0, 3, 0], 0);
+        for (k, up) in [(1, true), (2, false)] {
+            l.move_limit(k, up);
+            assert_eq!(l.sizes, [0, 3, 0]);
+        }
+        l.move_limit(1, false);
+        assert_eq!(l.sizes, [1, 2, 0]);
+        l.add_division(2);
+        assert_eq!(l.sizes, [1, 2, 0, 0], "les divisions au calendrier généré gardent leur rang");
     }
 
     #[test]
@@ -769,8 +895,8 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let ids: Vec<String> = t.iter().map(Uuid::to_string).collect();
         let lines = s(&["division", &ids[0], "division", &ids[1], &ids[2], "reste", &ids[3]]);
-        assert_eq!(Liste::parse(&lines, &t), Some(l.clone()));
-        assert_eq!(Liste::parse(&lines[..5], &t).unwrap(), l, "équipe absente : à placer");
+        assert_eq!(Liste::parse(&lines, &t), Some((l.clone(), vec![])));
+        assert_eq!(Liste::parse(&lines[..5], &t), Some((l, vec![t[3]])), "équipe absente : à placer, et signalée");
         for bad in [&[][..], &["reste"], &[&ids[0]], &["division", &ids[0], &ids[0]], &["division", "x"], &["reste", "division"]]
         {
             assert_eq!(Liste::parse(&s(bad), &t), None, "{bad:?}");

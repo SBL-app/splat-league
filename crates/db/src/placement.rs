@@ -149,7 +149,8 @@ pub(crate) async fn assign_in_tx(
             return Err(Error::ScheduleExists);
         }
     }
-    let placed: Vec<Uuid> = changes.iter().filter(|(_, to)| to.is_some()).map(|(id, _)| *id).collect();
+    // Toutes les équipes placées, même inchangées : un roster a pu descendre sous le minimum depuis.
+    let placed: Vec<Uuid> = assignments.iter().filter(|(_, to)| to.is_some()).map(|(id, _)| *id).collect();
     if !placed.is_empty() {
         let sizes: HashMap<Uuid, i64> = sqlx::query!(
             r#"select season_team_id, count(*) as "n!" from roster_entries
@@ -168,9 +169,10 @@ pub(crate) async fn assign_in_tx(
             }
         }
     }
-    let unplaced = changes.len() - placed.len();
+    let moved = changes.iter().filter(|(_, to)| to.is_some()).count();
+    let unplaced = changes.len() - moved;
     for (id, to) in changes {
         sqlx::query!("update season_teams set division_id = $2 where id = $1", id, to).execute(&mut *tx).await?;
     }
-    Ok((placed.len(), unplaced))
+    Ok((moved, unplaced))
 }

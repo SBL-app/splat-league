@@ -160,7 +160,22 @@ pub async fn save_first_seeding(
     if frozen(&mut tx, season_id).await? {
         return Err(Error::PreseasonSeedingFrozen);
     }
-    check_version(&mut tx, season_id, expected).await?;
+    let sizes: Vec<i32> = division_sizes.iter().map(|n| *n as i32).collect();
+    let checked = check_version(&mut tx, season_id, expected).await;
+    if matches!(checked, Err(Error::SeedingConflict)) {
+        // Double clic : la base contient déjà cette liste.
+        let saved = sqlx::query!(
+            r#"select preseason_division_sizes as sizes,
+                      array(select st.id from season_teams st where st.season_id = s.id and st.preseason_seed is not null
+                            order by st.preseason_seed) as "order!: Vec<Uuid>"
+               from seasons s where s.id = $1"#,
+            season_id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        return if saved.sizes.as_ref() == Some(&sizes) && saved.order == order { Ok(()) } else { checked };
+    }
+    checked?;
     let known: HashSet<Uuid> = sqlx::query_scalar!("select id from season_teams where season_id = $1", season_id)
         .fetch_all(&mut *tx)
         .await?
@@ -177,7 +192,6 @@ pub async fn save_first_seeding(
     )
     .execute(&mut *tx)
     .await?;
-    let sizes: Vec<i32> = division_sizes.iter().map(|n| *n as i32).collect();
     sqlx::query!("update seasons set preseason_division_sizes = $2 where id = $1", season_id, &sizes).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -205,20 +219,29 @@ pub async fn insert_late_team(
 ) -> Result<()> {
     let mut tx = db.begin().await?;
     ensure_not_started(lock_season(&mut tx, season_id).await?.status)?;
-    check_version(&mut tx, season_id, expected).await?;
+    let conflict = check_version(&mut tx, season_id, expected).await;
     let mut sizes = division_sizes(&mut tx, season_id).await?;
-    let placed = sqlx::query_scalar!(
-        r#"select (preseason_seed is not null) as "placed!" from season_teams where id = $1 and season_id = $2"#,
+    let above: usize = sizes.iter().take(division.saturating_sub(1)).sum();
+    let seed = sqlx::query_scalar!(
+        "select preseason_seed from season_teams where id = $1 and season_id = $2",
         season_team_id,
         season_id
     )
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error::UnknownSeasonTeam(season_team_id))?;
-    if placed {
+    // Double clic : l'équipe est déjà à cette place.
+    let size = division.checked_sub(1).and_then(|d| sizes.get(d)).copied().unwrap_or(0);
+    if matches!(conflict, Err(Error::SeedingConflict))
+        && (1..=size).contains(&position)
+        && seed == Some((above + position) as i32)
+    {
+        return Ok(());
+    }
+    conflict?;
+    if seed.is_some() {
         return Err(Error::InvalidSetting("cette équipe est déjà dans le premier seeding".into()));
     }
-    let above: usize = sizes.iter().take(division.saturating_sub(1)).sum();
     match division.checked_sub(1).and_then(|d| sizes.get_mut(d)) {
         Some(size) if (1..=*size + 1).contains(&position) => *size += 1,
         _ => return Err(Error::InvalidSetting("place hors du premier seeding".into())),

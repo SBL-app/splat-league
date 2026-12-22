@@ -397,7 +397,7 @@ async fn placement_acces_et_rendu(db: PgPool) {
     let (st, html) = c.get(&uri, &c.admin).await;
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Placement des équipes") && html.contains("1. Alpha") && html.contains("À placer"));
-    assert!(html.contains("Placée") && !html.contains("<b>Attend") && html.contains("Roster incomplet : 3 joueur(s)"));
+    assert!(html.contains("Placée") && !html.contains("<b>Attend") && html.contains("3 joueurs sur 4 : pas plaçable"));
     assert!(!html.contains("Avant les matchs"), "un seul seeding sans pré-saison");
     // Division vide signalée, avec sa suppression.
     assert!(html.contains("Supprimer Beta") && html.contains(&format!("/divisions/{}/supprimer", divs[1])));
@@ -438,6 +438,8 @@ async fn placement_action(db: PgPool) {
     // Une opération ne fait que réafficher la liste.
     let (st, html) = send(&format!("bas:{a}"), lines(&[&[a], &[b]], &[small])).await;
     assert!(st == StatusCode::OK && html.contains("data-modified"));
+    let used = html.split(&format!(r#"value="bas:{a}""#)).nth(1).unwrap().split('>').next().unwrap();
+    assert!(used.contains("autofocus") && html.matches(" autofocus").count() == 1, "retour à la flèche utilisée");
     assert!(html.find(&format!("id=\"e-{b}")).unwrap() < html.find(&format!("id=\"e-{a}")).unwrap());
     // Confirmation : divisions créées, laissées vides, équipes sans division.
     let (st, html) = send("valider", lines(&[&[a], &[b]], &[small])).await;
@@ -468,20 +470,62 @@ async fn placement_action(db: PgPool) {
         assert_eq!(send("confirmer", list).await.0, StatusCode::BAD_REQUEST);
     }
     for op in ["", "autre", "enregistrer", "supprimer:x"] {
-        assert_eq!(send(op, lines(&[&[a]], &[])).await.0, StatusCode::BAD_REQUEST, "{op}");
+        assert_eq!(send(op, lines(&[&[a], &[b]], &[])).await.0, StatusCode::BAD_REQUEST, "{op}");
     }
-    assert_eq!(send(&format!("haut:{stranger}"), lines(&[&[a]], &[])).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&format!("haut:{stranger}"), lines(&[&[a], &[b]], &[])).await.0, StatusCode::NOT_FOUND);
 
-    // Division avec calendrier : signalée, refusée ; tous les calendriers générés : lecture seule.
-    c.registered(season, "C", Some(divs[1]), 4).await;
+    // Une équipe placée absente de la liste envoyée : refus, jamais de retrait en silence.
+    let v = version(&c.get(&uri, &c.admin).await.1);
+    for op in ["valider", "confirmer", "ajouter"] {
+        let (st, html) = c.post(&uri, &c.admin, &format!("{}&version={v}&op={op}", lines(&[&[a]], &[small]))).await;
+        assert!(st == StatusCode::CONFLICT && html.contains("était incomplète") && html.contains("« À placer » : B."), "{op}");
+    }
+    assert_eq!(division_of(b).await, Some(divs[1]));
+    // Double clic sur la validation : le second envoi réussit aussi.
+    let form = format!("{}&version={v}&op=confirmer", lines(&[&[b], &[a]], &[small]));
+    for _ in 0..2 {
+        assert_eq!(c.post(&uri, &c.admin, &form).await, (StatusCode::SEE_OTHER, saved.clone()));
+    }
+
+    // Division avec calendrier : ses équipes et ses limites sont fixes, refus avant la confirmation.
+    let e = c.registered(season, "E", Some(divs[1]), 4).await;
     let d = c.registered(season, "D", Some(divs[0]), 4).await;
     let generate = async |d: Uuid| c.post(&format!("/admin/saisons/{season}/divisions/{d}/generer"), &c.admin, "").await.0;
     assert_eq!(generate(divs[1]).await, StatusCode::SEE_OTHER);
     let html = c.get(&uri, &c.admin).await.1;
     assert!(html.contains("calendrier généré") && html.contains("seeding-form"));
-    let form = format!("{}&version={}&op=confirmer", lines(&[&[a, b], &[d]], &[small]), version(&html));
-    let (st, html) = c.post(&uri, &c.admin, &form).await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà un calendrier"));
+    for (op, movable) in [(b, true), (d, true), (small, true), (a, false), (e, false)] {
+        assert_eq!(html.contains(&format!(r#"value="haut:{op}""#)), movable);
+        assert_eq!(html.contains(&format!(r#"value="retirer:{op}""#)), movable);
+    }
+    assert!(!html.contains("haut:limite-1"));
+    let v = version(&html);
+    let send = async |op: &str, list: String| c.post(&uri, &c.admin, &format!("{list}&version={v}&op={op}")).await;
+    let ok = || lines(&[&[b, d], &[a, e]], &[small]);
+    for list in [lines(&[&[b, d, a], &[e]], &[small]), lines(&[&[b, d, a, e]], &[small]), lines(&[&[b], &[d, a, e]], &[small])] {
+        let (st, html) = send("valider", list).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("Beta a déjà un calendrier") && !html.contains("Valider ces"));
+    }
+    for op in [format!("bas:{d}"), format!("retirer:{a}"), "haut:limite-1".into(), "supprimer:1".into(), format!("haut:{small}")]
+    {
+        let (st, html) = send(&op, ok()).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("Beta a déjà un calendrier"), "{op}");
+        assert!(!html.contains("data-modified"), "{op} : la liste reste celle d'avant");
+    }
+    let (st, html) = send("valider", ok()).await;
+    assert!(st == StatusCode::OK && html.contains("Valider ces divisions ?"));
+    let (st, html) = send("ajouter", ok()).await;
+    assert!(st == StatusCode::OK && html.contains("Division 3"));
+
+    // Saison commencée : plus de nouvelle division, ni bouton, ni opération, ni confirmation.
+    c.set_status(season, "running").await;
+    assert!(!c.get(&uri, &c.admin).await.1.contains(r#"value="ajouter""#));
+    for (op, list) in [("ajouter", ok()), ("valider", lines(&[&[b], &[a, e], &[d]], &[small]))] {
+        let (st, html) = send(op, list).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("La saison a commencé") && !html.contains("Valider ces"), "{op}");
+    }
+    c.set_status(season, "registration").await;
+    let form = format!("{}&version={v}&op=confirmer", ok());
     assert_eq!(generate(divs[0]).await, StatusCode::SEE_OTHER);
     let html = c.get(&uri, &c.admin).await.1;
     assert!(html.contains("Lecture seule") && !html.contains("seeding-form"));

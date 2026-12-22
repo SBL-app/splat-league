@@ -158,7 +158,7 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
 /// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
 /// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
 ///
-/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
+/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
 /// crée pas dans une saison en cours. `expected` : voir [`crate::seeding::seeding_version`].
 pub async fn validate_second_seeding(
     db: &Db,
@@ -174,7 +174,10 @@ pub async fn validate_second_seeding(
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
-    check_version(&mut tx, season_id, expected).await?;
+    let conflict = match check_version(&mut tx, season_id, expected).await {
+        Err(e @ Error::SeedingConflict) => Some(e),
+        r => r.map(|()| None)?,
+    };
     let existing =
         sqlx::query!("select rank, id, name from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
             .fetch_all(&mut *tx)
@@ -186,6 +189,9 @@ pub async fn validate_second_seeding(
         let division = match existing.iter().find(|d| d.rank == rank) {
             Some(d) => d.id,
             None => {
+                if let Some(e) = conflict {
+                    return Err(e);
+                }
                 ensure_not_started(season.status)?;
                 create_division_on(&mut tx, &season, &format!("Division {rank}"), rank).await?.id
             }
@@ -194,7 +200,14 @@ pub async fn validate_second_seeding(
         assignments.extend(teams.iter().map(|t| (*t, Some(division))));
         rest = others;
     }
-    let (placed, unplaced) = assign_in_tx(&mut tx, &season, &assignments).await?;
+    let assigned = assign_in_tx(&mut tx, &season, &assignments).await;
+    // Double clic : la base contient déjà ces divisions. Sinon la transaction est abandonnée.
+    if let Some(e) = conflict
+        && !matches!(assigned, Ok((0, 0)))
+    {
+        return Err(e);
+    }
+    let (placed, unplaced) = assigned?;
     tx.commit().await?;
     let used = division_sizes.len() as i32;
     let empty_divisions = existing.into_iter().filter(|d| d.rank > used).map(|d| (d.id, d.name)).collect();

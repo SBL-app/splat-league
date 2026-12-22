@@ -76,7 +76,6 @@
 {% endif %}
 {% if !liste.rest.is_empty() %}<p><a href="#reste">{{ self::teams_label(&liste.rest.len()) }} à placer</a></p>{% endif %}
 
-<div class="seeding-layout">
 {% if editable %}
 <form method="post" action="{{ path }}" id="seeding-form" autocomplete="off" novalidate{% if modified %} data-modified{% endif %}>
   {# Bouton par défaut de la touche Entrée dans un champ « Place ». #}
@@ -84,28 +83,27 @@
   <input type="hidden" name="vue" value="{{ vue.as_str() }}">
   <input type="hidden" name="version" value="{{ version }}">
   <div class="seeding-actions">
-    {% if vue == Vue::Apres %}
+    {% if vue == Vue::Apres && !locked %}
     <span id="ordre">Ordre affiché :</span>
     <button class="btn btn-secondary" name="op" value="base:actuel" aria-pressed="{{ base == Some(Base::Actuel) }}">Classement actuel</button>
     <button class="btn btn-secondary" name="op" value="base:prevu" aria-pressed="{{ base == Some(Base::Prevu) }}">Classement prévu</button>
     {% endif %}
-    {% call ui::button(variant="secondary", name="op", value="ajouter") %}Ajouter une division{% endcall %}
+    {% if can_add %}{% call ui::button(variant="secondary", name="op", value="ajouter") %}Ajouter une division{% endcall %}{% endif %}
     {% if !liste.rest.is_empty() %}{% call ui::button(variant="secondary", name="op", value="tout-placer") %}Placer toutes les équipes restantes{% endcall %}{% endif %}
   </div>
-{% else %}
-<div>
 {% endif %}
+<div class="seeding-layout">
   <ol class="seeding-list" id="liste">
     {% for l in lignes %}
     {% match l %}
-    {% when Ligne::Division with { index, title, size, scheduled } %}
-    <li class="seeding-division" id="limite-{{ index }}" data-limite="{{ index }}" data-title="{{ title }}">
-      {% if editable %}<input type="hidden" name="l" value="division">{% if *index > 0 %}<span class="seeding-grip" aria-hidden="true" title="Déplacer la limite">⠿</span>{% endif %}{% endif %}
+    {% when Ligne::Division with { index, title, size, scheduled, fixed } %}
+    <li class="seeding-division" id="limite-{{ index }}" data-limite="{{ index }}" data-title="{{ title }}"{% if *scheduled %} data-calendrier{% endif %}>
+      {% if editable %}<input type="hidden" name="l" value="division">{% if *index > 0 && !*fixed %}<span class="seeding-grip" aria-hidden="true" title="Déplacer la limite">⠿</span>{% endif %}{% endif %}
       <h2>{{ title }} <small class="seeding-count">{{ self::teams_label(size) }}</small>{% if *scheduled %} {% call badges::status_badge("neutral") %}calendrier généré{% endcall %}{% endif %}</h2>
-      {% if editable && *index > 0 %}
+      {% if editable && *index > 0 && !*fixed %}
       <span class="seeding-moves">
-        <button name="op" value="haut:limite-{{ index }}" formaction="{{ path }}#limite-{{ index }}" aria-label="Monter la limite de {{ title }}">↑</button>
-        <button name="op" value="bas:limite-{{ index }}" formaction="{{ path }}#limite-{{ index }}" aria-label="Descendre la limite de {{ title }}">↓</button>
+        <button name="op" value="haut:limite-{{ index }}" aria-label="Monter la limite de {{ title }}"{% if self.focused("haut", format!("limite-{index}")|ref) %} autofocus{% endif %}>↑</button>
+        <button name="op" value="bas:limite-{{ index }}" aria-label="Descendre la limite de {{ title }}"{% if self.focused("bas", format!("limite-{index}")|ref) %} autofocus{% endif %}>↓</button>
         <button name="op" value="supprimer:{{ index }}" aria-label="Supprimer la limite de {{ title }}" title="Supprimer cette limite">✕</button>
       </span>
       {% endif %}
@@ -115,15 +113,15 @@
       {% if editable %}<input type="hidden" name="l" value="reste">{% endif %}
       <h2>À placer <small class="seeding-count">{{ self::teams_label(n) }}</small></h2>
     </li>
-    {% when Ligne::Equipe with { place, team } %}
+    {% when Ligne::Equipe with { place, team, fixed } %}
     {% let t = team %}
     <li class="seeding-row" id="e-{{ t.id }}" data-id="{{ t.id }}">
-      {% if editable %}<input type="hidden" name="l" value="{{ t.id }}"><span class="seeding-grip" aria-hidden="true" title="Déplacer">⠿</span>{% endif %}
+      {% if editable %}<input type="hidden" name="l" value="{{ t.id }}">{% if !*fixed %}<span class="seeding-grip" aria-hidden="true" title="Déplacer">⠿</span>{% endif %}{% endif %}
       <span class="seeding-num">{% if let Some(p) = place %}{{ p }}{% else %}–{% endif %}</span>
       <span class="seeding-name">
-        <a href="#detail-{{ t.id }}">{{ t.name }}</a>
+        <a href="#detail-{{ t.id }}"{% if self.focused("nom", t.id|ref) %} autofocus{% endif %}>{{ t.name }}</a>
         <small>{% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}Prévue {{ self::nth(c.expected_rank.clone()) }}, D{{ c.expected_division }} · actuelle {{ self::nth(c.current_rank.clone()) }}{% else %}Hors du premier seeding{% endif %}{% else %}{{ t.history() }}{% endif %}</small>
-        {% if t.small() %}<small class="seeding-warn">Roster incomplet : {{ t.roster_size }} joueur(s)</small>
+        {% if t.small() %}<small class="seeding-warn">{{ t.small_label(vue) }}</small>
         {% else if vue == Vue::Apres %}{% if let Some(r) = t.ineligible %}<small class="seeding-warn">Non éligible : {{ r }}</small>{% else if t.forced %}<small>Éligibilité forcée</small>{% endif %}{% endif %}
       </span>
       {% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}
@@ -131,10 +129,10 @@
       {% else if c.current_rank > c.expected_rank %}<span class="seeding-gap seeding-down"><span aria-hidden="true">▼ {{ c.current_rank - c.expected_rank }}</span><span class="seeding-sr">{{ c.current_rank - c.expected_rank }} place(s) de moins que prévu</span></span>
       {% else %}<span class="seeding-gap"><span aria-hidden="true">=</span><span class="seeding-sr">comme prévu</span></span>{% endif %}
       {% endif %}{% endif %}
-      {% if editable %}
+      {% if editable && !*fixed %}
       <span class="seeding-moves">
-        <button name="op" value="haut:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}" aria-label="Monter {{ t.name }}">↑</button>
-        <button name="op" value="bas:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}" aria-label="Descendre {{ t.name }}">↓</button>
+        <button name="op" value="haut:{{ t.id }}" aria-label="Monter {{ t.name }}"{% if self.focused("haut", t.id|ref) %} autofocus{% endif %}>↑</button>
+        <button name="op" value="bas:{{ t.id }}" aria-label="Descendre {{ t.name }}"{% if self.focused("bas", t.id|ref) %} autofocus{% endif %}>↓</button>
       </span>
       {% else if late && place.is_none() %}
       <details class="seeding-late">
@@ -159,18 +157,6 @@
     {% endmatch %}
     {% endfor %}
   </ol>
-  <p id="seeding-live" class="seeding-sr" role="status"></p>
-{% if editable %}
-  <div class="seeding-save">
-    <p id="seeding-dirty"{% if !modified %} hidden{% endif %}>Modifications non enregistrées. <a href="{{ path }}?vue={{ vue.as_str() }}">Annuler</a></p>
-    {% if vue == Vue::Avant %}{% call ui::button(name="op", value="enregistrer") %}Enregistrer le premier seeding{% endcall %}
-    {% else %}{% call ui::button(name="op", value="valider") %}Valider les divisions…{% endcall %}{% endif %}
-  </div>
-</form>
-{% else %}
-</div>
-{% endif %}
-
 <aside class="seeding-detail" id="detail" aria-label="Détail de l'équipe">
   <p class="seeding-hint">Choisis une équipe pour afficher son détail.</p>
   {% for id in data.all %}
@@ -180,15 +166,16 @@
     <h2 id="nom-{{ t.id }}">{{ t.name }}</h2>
     {% if vue == Vue::Apres %}{% include "admin/seeding_detail.html" %}
     {% else %}<p>{{ t.history() }}.</p>{% endif %}
-    <p{% if t.small() %} class="seeding-warn"{% endif %}>Roster : {{ t.roster_size }} joueur(s){% if t.small() %}, {{ splat_core::roster::ROSTER_MIN }} au minimum{% endif %}.</p>
-    {% if editable %}
+    <p{% if t.small() %} class="seeding-warn"{% endif %}>{% if t.small() %}{{ t.small_label(vue) }}{% else %}Roster : {{ t.roster_size }} joueur(s){% endif %}.</p>
+    {% if editable && self.in_locked_division(t.id|ref) %}<p>Calendrier généré : cette équipe ne change plus de division.</p>
+    {% else if editable %}
     <div class="seeding-actions">
-      <label>Place <input form="seeding-form" name="place-{{ t.id }}" type="number" min="1" inputmode="numeric"></label>
-      <button class="btn btn-secondary" form="seeding-form" name="op" value="placer" formaction="{{ path }}#e-{{ t.id }}">Placer</button>
-      <button class="btn btn-ghost" form="seeding-form" name="op" value="retirer:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Remettre à placer</button>
+      <label>Place <input name="place-{{ t.id }}" type="number" min="1" inputmode="numeric"></label>
+      <button class="btn btn-secondary" name="op" value="placer">Placer</button>
+      <button class="btn btn-ghost" name="op" value="retirer:{{ t.id }}">Remettre à placer</button>
       {% if vue == Vue::Apres && data.not_started() %}
-      {% if t.forced %}<button class="btn btn-ghost" form="seeding-form" name="op" value="annuler:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Annuler le forçage</button>
-      {% else if t.ineligible.is_some() && !t.small() %}<button class="btn btn-ghost" form="seeding-form" name="op" value="forcer:{{ t.id }}" formaction="{{ path }}#e-{{ t.id }}">Forcer l'éligibilité</button>{% endif %}
+      {% if t.forced %}<button class="btn btn-ghost" name="op" value="annuler:{{ t.id }}">Annuler le forçage</button>
+      {% else if t.ineligible.is_some() && !t.small() %}<button class="btn btn-ghost" name="op" value="forcer:{{ t.id }}">Forcer l'éligibilité</button>{% endif %}
       {% endif %}
     </div>
     {% endif %}
@@ -196,5 +183,14 @@
   {% endfor %}
 </aside>
 </div>
+<p id="seeding-live" class="seeding-sr" role="status"></p>
+{% if editable %}
+  <div class="seeding-save">
+    <p id="seeding-dirty"{% if !modified %} hidden{% endif %}>Modifications non enregistrées. <a href="{{ path }}?vue={{ vue.as_str() }}">Annuler</a></p>
+    {% if vue == Vue::Avant %}{% call ui::button(name="op", value="enregistrer") %}Enregistrer le premier seeding{% endcall %}
+    {% else %}{% call ui::button(name="op", value="valider") %}Valider les divisions…{% endcall %}{% endif %}
+  </div>
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

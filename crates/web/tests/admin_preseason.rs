@@ -326,7 +326,8 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     let insert = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=1:2");
     assert_eq!(c.post(&uri, &c.staff, &insert).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.post(&uri, &c.admin, &insert).await.0, StatusCode::SEE_OTHER);
-    let (st, html) = c.post(&uri, &c.admin, &insert).await;
+    assert_eq!(c.post(&uri, &c.admin, &insert).await.0, StatusCode::SEE_OTHER, "double clic");
+    let (st, html) = c.post(&uri, &c.admin, &insert.replace("1:2", "2:1")).await;
     assert!(st == StatusCode::CONFLICT && html.contains("a été inséré"));
     assert!(position(&html, late) < position(&html, t[1]));
     assert_eq!(c.post(&uri, &c.admin, &insert.replace("1:2", "x")).await.0, StatusCode::BAD_REQUEST);
@@ -382,4 +383,48 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(placed, [("Division 1".to_string(), 1), ("Division 2".to_string(), 4)]);
+}
+
+/// Une équipe incomplète est acceptée dans le premier seeding, signalée, puis écartée du placement tant qu'elle l'est.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipe_incomplete_dans_le_premier_seeding(db: PgPool) {
+    let c = setup(db).await;
+    let (season, _) = c.season(&[]).await;
+    let (a, b) = (c.registered(season, "A", 4).await, c.registered(season, "B", 4).await);
+    let small = c.registered(season, "Petite", 3).await;
+    let uri = format!("/admin/saisons/{season}/placement");
+    assert_eq!(c.post(&format!("/admin/saisons/{season}/pre-saison"), &c.admin, CONFIG).await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&uri, &c.admin).await.1;
+    let version = |html: &str| html.split(r#"name="version" value=""#).nth(1).unwrap().split('"').next().unwrap().to_string();
+    let save = format!("vue=avant&version={}&l=division&l={a}&l={small}&l=division&l={b}&op=enregistrer", version(&html));
+    assert_eq!(c.post(&uri, &c.admin, &save).await.0, StatusCode::SEE_OTHER);
+    let seed: i32 = c.scalar("select preseason_seed from season_teams where id = $1", small).await;
+    assert_eq!(seed, 2);
+    let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;
+    assert!(html.contains("3 joueurs sur 4 : ne jouera pas en l&#39;état"), "{html}");
+
+    // « Après » : à placer, D1 garde son autre équipe ; la forcer dans une division est refusé avant la confirmation.
+    let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
+    let rest = html.find(r#"id="reste""#).unwrap();
+    let at = |t: Uuid| html.find(&format!("id=\"e-{t}")).unwrap();
+    assert!(at(a) < at(b) && at(b) < rest && rest < at(small));
+    assert!(html.contains("3 joueurs sur 4 : pas plaçable en l&#39;état") && html.matches("1 équipe<").count() == 3);
+    let form = format!("vue=apres&version={}&l=division&l={a}&l={small}&l=division&l={b}&op=valider", version(&html));
+    let (st, page) = c.post(&uri, &c.admin, &form).await;
+    assert!(st == StatusCode::BAD_REQUEST && page.contains("moins de 4 joueurs"));
+
+    // Complétée, elle retrouve sa place prévue.
+    let user: Uuid =
+        c.scalar("insert into users (discord_id, discord_username) values ($1::text, 'renfort') returning id", a).await;
+    sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id) values ($1, $2, $3, $4)")
+        .bind(c.org)
+        .bind(season)
+        .bind(small)
+        .bind(user)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
+    let at = |t: Uuid| html.find(&format!("id=\"e-{t}")).unwrap();
+    assert!(at(a) < at(small) && at(small) < at(b));
 }

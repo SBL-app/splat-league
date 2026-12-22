@@ -35,7 +35,7 @@ if (detail) {
 }
 
 function edit(select) {
-  form.parentElement.classList.add('seeding-on');
+  form.classList.add('seeding-on');
   document.querySelector('.seeding-help')?.classList.add('seeding-on');
   const limits = [...list.querySelectorAll('[data-limite]')];
   const reste = list.querySelector('[data-reste]');
@@ -55,8 +55,14 @@ function edit(select) {
     return s;
   };
 
+  // Une division au calendrier généré garde ses équipes.
+  const slice = (s, k) => s.order.slice(s.sizes.slice(0, k).reduce((a, b) => a + b, 0)).slice(0, s.sizes[k]);
+  const locked = limits.flatMap((l, k) => ('calendrier' in l.dataset ? [[k, new Set(slice(read(), k))]] : []));
+  const allowed = (s) => locked.every(([k, teams]) => s.sizes[k] === teams.size && slice(s, k).every((t) => teams.has(t)));
+
   // `pivot` reste en place dans le DOM : il garde le focus et le pointeur capturé.
   const write = (s, pivot) => {
+    if (!allowed(s)) return;
     const nodes = [];
     let start = 0;
     s.sizes.forEach((n, k) => {
@@ -86,19 +92,20 @@ function edit(select) {
     [order[i], order[j]] = [order[j], order[i]];
     return { ...s, order };
   };
-  // Limite `k` placée après `cut` équipes ; aucune des deux divisions voisines ne se vide.
+  // Limite `k` placée après `cut` équipes ; aucune des deux divisions voisines ne se vide, une division déjà vide peut
+  // le rester. La division 1 n'a pas de limite.
   const setLimit = (s, k, cut) => {
+    if (!k) return s;
     const before = s.sizes.slice(0, k - 1).reduce((a, b) => a + b, 0);
     const total = s.sizes[k - 1] + s.sizes[k];
-    if (total < 2) return s;
-    const n = Math.max(1, Math.min(total - 1, cut - before));
+    const n = Math.max(Math.min(1, s.sizes[k - 1]), Math.min(total - Math.min(1, s.sizes[k]), cut - before));
     return resize(resize(s, k - 1, n - s.sizes[k - 1]), k, total - n - s.sizes[k]);
   };
 
   // ---------- Flèches ----------
   const step = (s, li, up) => {
     const k = Number(li.dataset.limite);
-    if (k) return setLimit(s, k, s.sizes.slice(0, k).reduce((a, b) => a + b, 0) + (up ? -1 : 1));
+    if (li.dataset.limite) return setLimit(s, k, s.sizes.slice(0, k).reduce((a, b) => a + b, 0) + (up ? -1 : 1));
     const i = s.order.indexOf(li);
     if (i >= 0) return s.order[i + (up ? -1 : 1)] ? swap(s, i, i + (up ? -1 : 1)) : s;
     if (!up) return s;
