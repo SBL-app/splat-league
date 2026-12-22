@@ -197,6 +197,21 @@ async fn equipes_ecartees_signalees(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn division_entiere_non_prete(db: PgPool) {
+    // La première, celle du milieu ou la dernière : taille ramenée à 0, le reste joue quand même.
+    let (s, season, t) = seeded(db, &[2, 2, 2], 1).await;
+    for absent in [0..2, 2..4, 4..6] {
+        let teams = &t[absent.clone()];
+        let set_left = "update roster_entries set left_at = case when $2 then now() end where season_team_id = any($1)";
+        sqlx::query(set_left).bind(teams).bind(true).execute(&s.db).await.unwrap();
+        let d = draft(&s, season, 1).await;
+        assert_eq!((d.matches, d.rest, d.warnings.len()), (2, None, 1), "{absent:?} : {:?}", d.warnings);
+        assert!(pairs(&s, season, 1).await.iter().all(|(a, b)| !teams.contains(a) && !teams.contains(b)));
+        sqlx::query(set_left).bind(teams).bind(false).execute(&s.db).await.unwrap();
+    }
+}
+
+#[sqlx::test]
 async fn trop_de_matchs_libres_puis_plus_aucun_appariement(db: PgPool) {
     let (s, season, t) = seeded(db, &[2], 2).await;
     let free = free_match(&s, 1, t[1], t[0]).await;

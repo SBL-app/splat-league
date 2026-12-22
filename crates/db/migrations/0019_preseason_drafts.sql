@@ -4,7 +4,8 @@ SET LOCAL lock_timeout = '5s';
 
 -- Un second repos est permis une fois que toutes les équipes en ont eu un. Aucune donnée n'est touchée. Le code
 -- précédent écarte déjà les équipes reposées dans son appariement : la contrainte n'était qu'un filet.
--- L'unicité (semaine, équipe) reste.
+-- L'unicité (semaine, équipe) reste. Entre cette migration et le redémarrage des services, l'ancien code n'a donc plus
+-- ce filet et pourrait en théorie poser un second repos : accepté, aucune pré-saison n'est en cours en production.
 ALTER TABLE "preseason_byes" DROP CONSTRAINT "preseason_byes_season_team_id_unique";
 
 -- Brouillon généré (même vide, faute d'appariement) : la tâche du bot ne le refait pas après un redémarrage.
