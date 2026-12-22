@@ -52,29 +52,30 @@ pub enum RatingError {
     SelfMatch,
     #[error("score impossible en Bo7 : {0}-{1}")]
     InvalidScore(i32, i32),
-    #[error("limites de divisions provisoires non croissantes ou hors du premier seeding")]
-    InvalidDivisionLimits,
+    #[error("les effectifs des divisions ne correspondent pas au nombre d'équipes")]
+    DivisionSizesMismatch,
 }
 
 /// Elo de chaque équipe, dans l'ordre du classement actuel. `seeding` : premier seeding, meilleure équipe d'abord.
 /// Seuls les matchs `MatchKind::Preseason` comptent ; leur ordre est sans effet.
 ///
-/// `division_limits` : nombre d'équipes placées au-dessus de chaque limite entre divisions provisoires, de haut en bas.
-/// Pour des divisions de 6, 8 et 7 équipes : `[6, 14]`. Vide : une seule division.
+/// `division_sizes` : effectifs des divisions provisoires du premier seeding, de la plus haute à la plus basse ; leur
+/// somme est l'effectif total. Une division vide est ignorée.
 ///
 /// À deux divisions d'écart ou plus, un match où la favorite fait au moins aussi bien que prévu est ignoré : battre
 /// une équipe beaucoup plus faible ne rapporte rien. Les autres résultats comptent entièrement.
 pub fn compute_ratings<T: Clone + Eq + Hash>(
     seeding: &[T],
-    division_limits: &[usize],
+    division_sizes: &[usize],
     matches: &[PlayedMatch<T>],
 ) -> Result<Vec<TeamRating<T>>, RatingError> {
     let seeds = seed_index(seeding)?;
     let teams = seeding.len();
-    if !division_limits.is_sorted_by(|a, b| a < b) || division_limits.iter().any(|&l| l == 0 || l >= teams) {
-        return Err(RatingError::InvalidDivisionLimits);
+    if division_sizes.iter().try_fold(0usize, |sum, &s| sum.checked_add(s)) != Some(teams) {
+        return Err(RatingError::DivisionSizesMismatch);
     }
-    let division = |place: usize| division_limits.partition_point(|&l| l <= place);
+    let sizes = division_sizes.iter().filter(|&&s| s > 0);
+    let division: Vec<usize> = sizes.enumerate().flat_map(|(d, &s)| std::iter::repeat_n(d, s)).collect();
     // Manches cumulées par paire (la mieux classée d'abord). Entiers et ordre fixe : le calcul flottant qui suit est
     // identique au bit près quel que soit l'ordre des matchs.
     let mut games: BTreeMap<(usize, usize), (i64, i64)> = BTreeMap::new();
@@ -83,7 +84,7 @@ pub fn compute_ratings<T: Clone + Eq + Hash>(
         let (pair, won, lost) = if a < b { ((a, b), m.score_a, m.score_b) } else { ((b, a), m.score_b, m.score_a) };
         // Part attendue d'après les points de départ, donc fixe : le calcul reste concave et indépendant de l'ordre.
         let expected = win_probability(start_elo(teams, pair.0) - start_elo(teams, pair.1));
-        let lopsided = division(pair.1) - division(pair.0) >= LOPSIDED_DIVISION_GAP;
+        let lopsided = division[pair.1] - division[pair.0] >= LOPSIDED_DIVISION_GAP;
         if lopsided && f64::from(won) / f64::from(won + lost) >= expected {
             continue;
         }
@@ -233,12 +234,12 @@ mod tests {
     }
 
     fn ratings(n: usize, matches: &[PlayedMatch<usize>]) -> Vec<TeamRating<usize>> {
-        compute_ratings(&seeding(n), &[], matches).unwrap()
+        compute_ratings(&seeding(n), &[n], matches).unwrap()
     }
 
     /// 36 équipes en divisions de 6, 8, 8, 7 et 7.
     fn ratings_in_divisions(matches: &[PlayedMatch<usize>]) -> Vec<TeamRating<usize>> {
-        compute_ratings(&seeding(36), &[6, 14, 22, 29], matches).unwrap()
+        compute_ratings(&seeding(36), &[6, 8, 8, 7, 7], matches).unwrap()
     }
 
     fn by_seed(rows: &[TeamRating<usize>], seed: usize) -> &TeamRating<usize> {
@@ -268,7 +269,7 @@ mod tests {
 
     #[test]
     fn without_match_keeps_the_first_seeding() {
-        let rows = compute_ratings(&["C", "A", "B"], &[], &[]).unwrap();
+        let rows = compute_ratings(&["C", "A", "B"], &[3], &[]).unwrap();
         assert_eq!(
             rows.iter().map(|r| (r.team_id, r.elo, r.seed, r.rank)).collect::<Vec<_>>(),
             [("C", 1522.0, 1, 1), ("A", 1500.0, 2, 2), ("B", 1478.0, 3, 3),]
@@ -364,10 +365,12 @@ mod tests {
     /// Dans de petites divisions, 4-3 peut déjà dépasser la part attendue de la favorite.
     #[test]
     fn lopsided_rule_depends_on_the_expected_share() {
-        let compute = |m| compute_ratings(&seeding(6), &[2, 4], &[m]).unwrap();
+        let compute = |m| compute_ratings(&seeding(6), &[2, 2, 2], &[m]).unwrap();
         assert_eq!(compute(played(1, 5, 4, 3)), ratings(6, &[]));
         assert_ne!(compute(played(1, 5, 3, 4)), ratings(6, &[]));
         assert_ne!(compute(played(1, 4, 4, 0)), ratings(6, &[]), "une seule division d'écart");
+        let with_empty_division = compute_ratings(&seeding(6), &[2, 0, 4], &[played(1, 5, 4, 0)]).unwrap();
+        assert_eq!(with_empty_division, ratings(6, &[played(1, 5, 4, 0)]), "une division vide ne creuse pas l'écart");
     }
 
     #[test]
@@ -398,9 +401,9 @@ mod tests {
 
     #[test]
     fn rejects_invalid_input() {
-        assert_eq!(compute_ratings(&[1, 2, 1], &[], &[]), Err(RatingError::DuplicateTeams));
-        for limits in [&[0][..], &[3], &[2, 1], &[1, 1]] {
-            assert_eq!(compute_ratings(&seeding(3), limits, &[]), Err(RatingError::InvalidDivisionLimits));
+        assert_eq!(compute_ratings(&[1, 2, 1], &[3], &[]), Err(RatingError::DuplicateTeams));
+        for sizes in [&[][..], &[2], &[2, 2], &[usize::MAX, 4]] {
+            assert_eq!(compute_ratings(&seeding(3), sizes, &[]), Err(RatingError::DivisionSizesMismatch));
         }
         for (m, error) in [
             (played(1, 9, 4, 0), RatingError::UnknownTeam),
@@ -410,7 +413,7 @@ mod tests {
             (played(1, 2, 5, 0), RatingError::InvalidScore(5, 0)),
             (played(1, 2, 4, -1), RatingError::InvalidScore(4, -1)),
         ] {
-            assert_eq!(compute_ratings(&seeding(3), &[], std::slice::from_ref(&m)), Err(error.clone()));
+            assert_eq!(compute_ratings(&seeding(3), &[3], std::slice::from_ref(&m)), Err(error.clone()));
             assert_eq!(unexpected_results(&seeding(3), &[m], &1), Err(error));
         }
     }
