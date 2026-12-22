@@ -198,7 +198,8 @@ async fn modification_concurrente_refusee(db: PgPool) {
     assert_eq!(s.count("select count(*) from season_teams where preseason_seed is not null").await, 5);
 }
 
-/// Un roster descendu sous le minimum bloque la validation, même si l'équipe ne change pas de division.
+/// Un roster descendu sous le minimum bloque la validation, même si l'équipe ne change pas de division, sauf dans une
+/// division au calendrier généré.
 #[sqlx::test]
 async fn roster_minimum_de_toutes_les_equipes_placees(db: PgPool) {
     let (s, season, t, ..) = setup(db, &[2, 2]).await;
@@ -213,6 +214,16 @@ async fn roster_minimum_de_toutes_les_equipes_placees(db: PgPool) {
     let r = validate_second_seeding(&s.db, season, &[t[0], t[1], t[2]], &[2, 1], None).await;
     assert!(matches!(r, Err(Error::RosterTooSmall { season_team_id, size: 3 }) if season_team_id == t[0]));
     assert_eq!(s.count("select count(*) from season_teams where division_id is not null").await, 4);
+
+    // Calendrier de D1 généré : son équipe incomplète n'en sort plus, elle ne bloque pas la validation de D2.
+    let d1: Uuid = sqlx::query_scalar("select id from divisions where rank = 1").fetch_one(&s.db).await.unwrap();
+    s.week(d1, 1, "regular").await;
+    let out = validate_second_seeding(&s.db, season, &t[..3], &[2, 1], None).await.unwrap();
+    assert_eq!((out.placed, out.unplaced), (0, 1));
+    // Les autres divisions restent contrôlées.
+    sqlx::query("update roster_entries set left_at = now() where season_team_id = $1").bind(t[2]).execute(&s.db).await.unwrap();
+    let r = validate_second_seeding(&s.db, season, &t, &[2, 2], None).await;
+    assert!(matches!(r, Err(Error::RosterTooSmall { season_team_id, .. }) if season_team_id == t[2]));
 }
 
 /// Une équipe incomplète garde sa place prévue : sans match, elle ne change ni l'ordre ni la zone des autres.

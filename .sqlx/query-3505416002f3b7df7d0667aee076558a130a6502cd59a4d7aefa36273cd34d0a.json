@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct division_id from weeks where division_id = any($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "division_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3505416002f3b7df7d0667aee076558a130a6502cd59a4d7aefa36273cd34d0a"
+}

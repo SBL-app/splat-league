@@ -426,7 +426,7 @@ async fn placement_action(db: PgPool) {
 
     // Saison en brouillon, puis roster trop petit, puis division vide : refus expliqués avant la confirmation.
     let (st, html) = send("valider", lines(&[&[a], &[b]], &[small])).await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("ouvre les inscriptions"));
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("ouvrez les inscriptions"));
     c.set_status(season, "registration").await;
     for op in ["valider", "confirmer"] {
         let (st, html) = send(op, lines(&[&[a, small], &[b]], &[])).await;
@@ -457,7 +457,7 @@ async fn placement_action(db: PgPool) {
     // Un autre admin parti de l'ancien état : refusé, sa liste est conservée, un second envoi l'emporte.
     let list = lines(&[&[a], &[b]], &[small]);
     let (st, html) = send("confirmer", list.clone()).await;
-    assert!(st == StatusCode::CONFLICT && html.contains("modifié entre-temps") && html.contains("Ta liste est conservée"));
+    assert!(st == StatusCode::CONFLICT && html.contains("modifié entre-temps") && html.contains("Votre liste est conservée"));
     assert_eq!(division_of(b).await, Some(divs[0]));
     let form = format!("{list}&version={}&op=confirmer", version(&html));
     assert_eq!(c.post(&uri, &c.admin, &form).await.0, StatusCode::SEE_OTHER);

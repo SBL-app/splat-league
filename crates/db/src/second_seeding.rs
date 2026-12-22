@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use splat_core::preseason::eligibility::EligibilityVerdict;
 use splat_core::preseason::rating::unexpected_results;
-use splat_core::swiss::eligibility::EligibilityVerdict;
 use uuid::Uuid;
 
 use crate::admin::{create_division_on, load_season};
@@ -55,7 +55,7 @@ pub struct ComparedTeam {
 pub struct ComparedMatch {
     pub match_id: Uuid,
     pub week: i32,
-    /// `None` : match créé avant le seeding (rondes suisses).
+    /// `None` : match sans origine enregistrée (colonne facultative).
     pub origin: Option<MatchOrigin>,
     pub status: MatchStatus,
     /// `season_teams.id` ; ses places sont dans [`SeedingComparison::teams`].
@@ -158,7 +158,8 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
 /// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
 /// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
 ///
-/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
+/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées
+/// (sauf dans une division au calendrier généré : elles n'en bougent plus). L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
 /// crée pas dans une saison en cours. `expected` : voir [`crate::seeding::seeding_version`].
 pub async fn validate_second_seeding(
     db: &Db,

@@ -6,15 +6,12 @@
 //! la ligne de la saison (seule) : les écritures d'une même saison sont ainsi sérialisées.
 //!
 //! Contrat : le rôle admin est contrôlé par l'appelant.
-//!
-//! Le classement suisse ([`preseason_standings`]) ne sert plus qu'à la page publique que #227 remplace.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use splat_core::preseason::pairing::{Intention, ProposalError, ProposalInput, WeekProposal, propose_week};
 use splat_core::roster::ROSTER_MIN;
 use splat_core::standings::{PlayedMatch, compute_standings};
-use splat_core::swiss::{SwissResult, SwissStandingRow, compute_swiss_standings};
 use splat_core::time::build_season_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -135,55 +132,6 @@ async fn participants(conn: &mut PgConnection, season_id: Uuid) -> Result<Vec<(U
     .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().map(|r| (r.id, r.team_id)).collect())
-}
-
-/// Ce que les semaines publiées apprennent au classement suisse.
-#[derive(Default)]
-struct History {
-    results: Vec<SwissResult<Uuid>>,
-    /// Équipes apparaissant dans un match ou un repos.
-    teams: HashSet<Uuid>,
-}
-
-async fn history(conn: &mut PgConnection, container: Uuid) -> Result<History> {
-    let ms = division_matches(&mut *conn, container).await?;
-    let score = scores(&mut *conn, &ms).await?;
-    let byes = sqlx::query_scalar!(
-        "select b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id
-         where w.division_id = $1 and w.published_at is not null",
-        container
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut h = History::default();
-    for m in &ms {
-        h.teams.extend([m.team_a_id, m.team_b_id]);
-        h.results.push(match score.get(&m.id) {
-            Some(sc) => SwissResult::Played { team_a: m.team_a_id, team_b: m.team_b_id, score_a: sc.a, score_b: sc.b },
-            // Non validé (en retard, planifié, non joué…) : compte comme non joué, jamais comme une absence.
-            None => SwissResult::NotPlayed { team_a: m.team_a_id, team_b: m.team_b_id },
-        });
-    }
-    for team_id in byes {
-        h.teams.insert(team_id);
-        h.results.push(SwissResult::Bye { team_id });
-    }
-    Ok(h)
-}
-
-fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
-    let mut teams: Vec<Uuid> = ids.iter().copied().chain(h.teams.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
-    teams.sort();
-    compute_swiss_standings(&teams, &h.results).map_err(|e| Error::InvalidSetting(e.to_string()))
-}
-
-/// Classement suisse courant de la pré-saison (semaines publiées).
-pub async fn preseason_standings(db: &Db, season_id: Uuid) -> Result<Vec<SwissStandingRow<Uuid>>> {
-    let mut conn = db.acquire().await?;
-    let container = container_id(&mut conn, season_id).await?.ok_or(Error::PreseasonMissing)?;
-    let ids: Vec<Uuid> = participants(&mut conn, season_id).await?.into_iter().map(|p| p.0).collect();
-    let h = history(&mut conn, container).await?;
-    swiss(&ids, &h)
 }
 
 /// Division et classement final d'une équipe la saison précédente (#6 US 23).
@@ -474,7 +422,14 @@ async fn draft_in_tx(conn: &mut PgConnection, season_id: Uuid, week: &DraftWeek,
     Ok(WeekDraft { matches: proposal.matches.len(), rest: proposal.rest, warnings })
 }
 
+/// Équipes A et B d'un match proposé, sans rapport avec leur classement : cet ordre est public (page du match, annonce),
+/// il ne doit rien apprendre du seeding ni de l'Elo.
+fn neutral_sides(a: Uuid, b: Uuid) -> (Uuid, Uuid) {
+    (a.min(b), a.max(b))
+}
+
 async fn insert_proposed(conn: &mut PgConnection, week: &DraftWeek, a: Uuid, b: Uuid, intent: MatchIntent) -> Result<()> {
+    let (a, b) = neutral_sides(a, b);
     sqlx::query!(
         "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,
                               preseason_origin, preseason_intent)
@@ -675,10 +630,7 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
         if met.iter().any(|p| (p.0, p.1) == (a, b) || (p.1, p.0) == (a, b)) {
             return Err(Error::PreseasonSwap("ces équipes se sont déjà rencontrées, ou vont le faire"));
         }
-        // Comme à la génération : la mieux classée est l'équipe A.
-        let ((rank_a, zone_a), (rank_b, zone_b)) = (standing.zone(a)?, standing.zone(b)?);
-        let (a, b) = if rank_a < rank_b { (a, b) } else { (b, a) };
-        let intent = if zone_a == zone_b { MatchIntent::ConfirmLevel } else { MatchIntent::TestLimit };
+        let intent = if standing.zone(a)?.1 == standing.zone(b)?.1 { MatchIntent::ConfirmLevel } else { MatchIntent::TestLimit };
         if week.published {
             sqlx::query!("delete from matches where id = $1", m.id).execute(&mut *tx).await?;
             insert_proposed(&mut tx, &week, a, b, intent).await?;
@@ -692,6 +644,7 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
             }
             continue;
         }
+        let (a, b) = neutral_sides(a, b);
         sqlx::query!(
             "update matches set team_a_id = $2, team_b_id = $3, preseason_intent = $4 where id = $1",
             m.id,
@@ -751,64 +704,26 @@ pub struct PreseasonConfig {
     /// `AAAA-MM-JJ` : un lundi antérieur au premier lundi de la saison régulière.
     pub first_monday: String,
     pub required: bool,
-    /// `None` : ⌈rondes / 2⌉ si la pré-saison est obligatoire.
+    /// `None` : ⌈semaines / 2⌉ si la pré-saison est obligatoire.
     pub min_matches: Option<i32>,
 }
 
-/// Une semaine du conteneur, vue du back-office.
-#[derive(Debug, Clone)]
-pub struct PreseasonRound {
-    pub index: i32,
-    pub starts_at: crate::Ts,
-    /// Brouillon généré (même vide) ou semaine publiée.
-    pub drafted: bool,
-    pub published: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct PreseasonAdmin {
-    pub config: Option<PreseasonConfig>,
-    /// Équipes inscrites : base du nombre de rondes suggéré.
-    pub team_count: usize,
-    /// Vide tant que le conteneur n'est pas créé.
-    pub rounds: Vec<PreseasonRound>,
-}
-
-/// Lecture du back-office de la saison. Lecture seule.
-pub async fn preseason_admin(db: &Db, season_id: Uuid) -> Result<PreseasonAdmin> {
-    let mut conn = db.acquire().await?;
+/// Configuration enregistrée ; `None` : pas de pré-saison.
+pub async fn preseason_config(db: &Db, season_id: Uuid) -> Result<Option<PreseasonConfig>> {
     let s = sqlx::query!(
-        r#"select preseason_rounds, preseason_first_monday::text as "first_monday", preseason_required, preseason_min_matches,
-                  (select count(*) from season_teams st where st.season_id = s.id) as "teams!"
-           from seasons s where id = $1"#,
+        r#"select preseason_rounds, preseason_first_monday::text as "first_monday", preseason_required, preseason_min_matches
+           from seasons where id = $1"#,
         season_id
     )
-    .fetch_optional(&mut *conn)
+    .fetch_optional(db)
     .await?
     .ok_or(Error::SeasonNotFound)?;
-    let rounds = sqlx::query!(
-        r#"select w.index, w.starts_at as "starts_at: crate::Ts",
-                  (w.drafted_at is not null or w.published_at is not null) as "drafted!",
-                  (w.published_at is not null) as "published!"
-           from weeks w join divisions d on d.id = w.division_id
-           where d.season_id = $1 and d.kind = 'preseason' order by w.index"#,
-        season_id
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(PreseasonAdmin {
-        config: s.preseason_rounds.zip(s.first_monday).map(|(rounds, first_monday)| PreseasonConfig {
-            rounds,
-            first_monday,
-            required: s.preseason_required,
-            min_matches: s.preseason_min_matches,
-        }),
-        team_count: s.teams as usize,
-        rounds: rounds
-            .into_iter()
-            .map(|r| PreseasonRound { index: r.index, starts_at: r.starts_at, drafted: r.drafted, published: r.published })
-            .collect(),
-    })
+    Ok(s.preseason_rounds.zip(s.first_monday).map(|(rounds, first_monday)| PreseasonConfig {
+        rounds,
+        first_monday,
+        required: s.preseason_required,
+        min_matches: s.preseason_min_matches,
+    }))
 }
 
 /// Durée proposée par défaut, en semaines (SPEC §16).

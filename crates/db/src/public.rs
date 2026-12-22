@@ -6,16 +6,16 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use splat_core::score::Score;
 use splat_core::standings::StandingRow;
-use splat_core::swiss::SwissStandingRow;
 use splat_core::{Game, Side};
 use uuid::Uuid;
 
 use crate::match_scores::{division_matches, games_of, scores};
 use crate::players::{NameEntry, player_profile};
-use crate::preseason::preseason_standings;
 use crate::standings::{DivisionLink, StandingLine, division_standings};
 use crate::teams::{RosterMember, team_roster};
-use crate::{Db, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts};
+use crate::{
+    Db, DivisionKind, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts,
+};
 
 #[derive(Debug, Clone)]
 pub struct TeamName {
@@ -203,6 +203,8 @@ pub struct ScheduleMatch {
     pub score: Option<Score>,
     /// Reporté : joué (ou à jouer) dans une autre semaine que celle d'origine.
     pub postponed: bool,
+    /// Match libre de pré-saison.
+    pub free: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -213,13 +215,14 @@ pub struct ScheduleWeek {
     pub starts_at: Ts,
     pub ends_at: Ts,
     pub matches: Vec<ScheduleMatch>,
-    /// Équipe exemptée de la ronde (pré-saison seulement).
-    pub bye: Option<TeamRef>,
+    /// Équipe au repos (pré-saison), une fois la semaine publiée.
+    pub rest: Option<TeamRef>,
 }
 
 #[derive(Debug, Clone)]
 pub struct DivisionSchedule {
     pub division_id: Uuid,
+    pub kind: DivisionKind,
     pub division_name: String,
     pub season_id: Uuid,
     pub season_name: String,
@@ -265,13 +268,15 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
     let mut conn = db.acquire().await?;
     let matches = division_matches(&mut conn, division_id).await?;
     let by_id = scores(&mut conn, &matches).await?;
-    let originals: HashMap<Uuid, Uuid> =
-        sqlx::query!("select id, original_week_id from matches where division_id = $1", division_id)
-            .fetch_all(db)
-            .await?
-            .into_iter()
-            .map(|r| (r.id, r.original_week_id))
-            .collect();
+    let origins: HashMap<Uuid, (Uuid, bool)> = sqlx::query!(
+        r#"select id, original_week_id, preseason_origin is not distinct from 'free' as "free!" from matches where division_id = $1"#,
+        division_id
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, (r.original_week_id, r.free)))
+    .collect();
     let mut weeks: Vec<ScheduleWeek> = sqlx::query!(
         r#"select id, index, kind as "kind: WeekKind", starts_at as "starts_at: Ts", ends_at as "ends_at: Ts"
            from weeks where division_id = $1 order by index"#,
@@ -287,20 +292,20 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
         starts_at: w.starts_at,
         ends_at: w.ends_at,
         matches: vec![],
-        bye: None,
+        rest: None,
     })
     .collect();
-    let byes = sqlx::query!(
+    let rests = sqlx::query!(
         "select b.week_id, b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id
          where w.division_id = $1 and w.published_at is not null",
         division_id
     )
     .fetch_all(db)
     .await?;
-    for b in byes {
-        let team = team_ref(db, &teams, b.season_team_id).await?;
-        if let Some(w) = weeks.iter_mut().find(|w| w.id == b.week_id) {
-            w.bye = Some(team);
+    for r in rests {
+        let team = team_ref(db, &teams, r.season_team_id).await?;
+        if let Some(w) = weeks.iter_mut().find(|w| w.id == r.week_id) {
+            w.rest = Some(team);
         }
     }
     for m in matches {
@@ -312,7 +317,8 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
             team_b: team_ref(db, &teams, m.team_b_id).await?,
             scheduled_at: m.scheduled_at,
             score: by_id.get(&m.id).copied(),
-            postponed: originals.get(&m.id) != Some(&m.week_id),
+            postponed: origins.get(&m.id).is_some_and(|o| o.0 != m.week_id),
+            free: origins.get(&m.id).is_some_and(|o| o.1),
         };
         if let Some(w) = weeks.iter_mut().find(|w| w.id == m.week_id) {
             w.matches.push(item);
@@ -320,60 +326,12 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
     }
     Ok(Some(DivisionSchedule {
         division_id,
+        kind: head.kind,
         division_name: head.name,
         season_id: head.season_id,
         season_name: head.season_name,
         weeks,
     }))
-}
-
-#[derive(Debug, Clone)]
-pub struct SwissLine {
-    pub row: SwissStandingRow<Uuid>,
-    pub team_name: String,
-    /// Équipe (permanente) ; `row.team_id` est l'inscription de la saison.
-    pub team_id: Uuid,
-}
-
-#[derive(Debug, Clone)]
-pub struct PreseasonStandings {
-    pub season_id: Uuid,
-    pub season_name: String,
-    pub rows: Vec<SwissLine>,
-}
-
-/// Classement suisse public d'un conteneur de pré-saison ; `None` si `division_id` n'en est pas un (ou saison en
-/// brouillon).
-pub async fn preseason_page(db: &Db, division_id: Uuid) -> Result<Option<PreseasonStandings>> {
-    let Some(s) = sqlx::query!(
-        "select s.id, s.name from divisions d join seasons s on s.id = d.season_id
-         where d.id = $1 and d.kind = 'preseason' and s.status <> 'draft'",
-        division_id
-    )
-    .fetch_optional(db)
-    .await?
-    else {
-        return Ok(None);
-    };
-    let rows = preseason_standings(db, s.id).await?;
-    let ids: Vec<Uuid> = rows.iter().map(|r| r.team_id).collect();
-    let names: HashMap<Uuid, (Uuid, String)> = sqlx::query!(
-        "select st.id, t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.id = any($1)",
-        &ids
-    )
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, (r.team_id, r.name)))
-    .collect();
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let (team_id, team_name) = names.get(&row.team_id).cloned().unwrap_or_default();
-            SwissLine { row, team_name, team_id }
-        })
-        .collect();
-    Ok(Some(PreseasonStandings { season_id: s.id, season_name: s.name, rows }))
 }
 
 #[derive(Debug, Clone)]

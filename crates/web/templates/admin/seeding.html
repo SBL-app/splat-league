@@ -65,11 +65,11 @@
 <p class="seeding-notice">Lecture seule : {% if vue == Vue::Avant %}la saison a commencé{% else %}la saison est terminée ou les calendriers sont générés{% endif %}.</p>
 {% else %}
 <p class="seeding-help">
-  <span class="seeding-js">Fais glisser une équipe ou une limite de division par sa poignée ⠿, ou utilise les flèches.</span>
-  <noscript>Utilise les flèches pour déplacer une équipe ou une limite de division.</noscript>
+  <span class="seeding-js">Faites glisser une équipe ou une limite de division par sa poignée ⠿, ou utilisez les flèches.</span>
+  <noscript>Utilisez les flèches pour déplacer une équipe ou une limite de division.</noscript>
   {% match vue %}
   {% when Vue::Avant %}Ce classement est le point de départ de l'Elo et décide des premiers matchs. Il sera figé à la publication de la première semaine.{% if !data.first.saved %} <strong>Rien n'est encore enregistré</strong> : la liste est préremplie d'après la saison précédente.{% endif %}
-  {% when Vue::Apres %}Choisis une équipe pour voir ce qui explique son évolution.
+  {% when Vue::Apres %}Choisissez une équipe pour voir ce qui explique son évolution.
   {% when Vue::Simple %}{% if !data.placed() %}<strong>Rien n'est encore enregistré</strong> : la liste est préremplie d'après la saison précédente.{% endif %}
   {% endmatch %}
 </p>
@@ -122,7 +122,7 @@
       <span class="seeding-name">
         <a href="#detail-{{ t.id }}"{% if self.focused("nom", t.id|ref) %} autofocus{% endif %}>{{ t.name }}</a>
         <small>{% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}Prévue {{ self::nth(c.expected_rank.clone()) }}, D{{ c.expected_division }} · actuelle {{ self::nth(c.current_rank.clone()) }}{% else %}Hors du premier seeding{% endif %}{% else %}{{ t.history() }}{% endif %}</small>
-        {% if t.small() %}<small class="seeding-warn">{{ t.small_label(vue) }}</small>
+        {% if t.small() %}<small class="seeding-warn">{{ self.small_label(t) }}</small>
         {% else if vue == Vue::Apres %}{% if let Some(r) = t.ineligible %}<small class="seeding-warn">Non éligible : {{ r }}</small>{% else if t.forced %}<small>Éligibilité forcée</small>{% endif %}{% endif %}
       </span>
       {% if vue == Vue::Apres %}{% if let Some(c) = t.cmp %}
@@ -159,7 +159,7 @@
     {% endfor %}
   </ol>
 <aside class="seeding-detail" id="detail" aria-label="Détail de l'équipe">
-  <p class="seeding-hint">Choisis une équipe pour afficher son détail.</p>
+  <p class="seeding-hint">Choisissez une équipe pour afficher son détail.</p>
   {% for id in data.all %}
   {% let t = self.team(id) %}
   <section id="detail-{{ t.id }}" tabindex="-1" aria-labelledby="nom-{{ t.id }}">
@@ -167,7 +167,7 @@
     <h2 id="nom-{{ t.id }}">{{ t.name }}</h2>
     {% if vue == Vue::Apres %}{% include "admin/seeding_detail.html" %}
     {% else %}<p>{{ t.history() }}.</p>{% endif %}
-    <p{% if t.small() %} class="seeding-warn"{% endif %}>{% if t.small() %}{{ t.small_label(vue) }}{% else %}Roster : {{ t.roster_size }} joueur(s){% endif %}.</p>
+    <p{% if t.small() %} class="seeding-warn"{% endif %}>{% if t.small() %}{{ self.small_label(t) }}{% else %}Roster : {{ t.roster_size }} joueur(s){% endif %}.</p>
     {% if editable && self.in_locked_division(t.id|ref) %}<p>Calendrier généré : cette équipe ne change plus de division.</p>
     {% else if editable %}
     <div class="seeding-actions">

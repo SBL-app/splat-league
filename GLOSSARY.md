@@ -12,7 +12,7 @@ Vocabulaire du projet. Les termes du modèle de base (Division, Semaine, Match, 
 
 ## Pré-saison
 
-Règles : `SPEC.md` §16. Le code suit encore les anciennes règles (rondes suisses, `crates/core/src/swiss/`) tant que les tickets de l'ADR 0004 ne sont pas livrés.
+Règles : `SPEC.md` §16.
 
 - **Pré-saison** : phase optionnelle avant la saison régulière, où les matchs confirment ou contredisent le niveau estimé des équipes.
 - **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`. Les matchs de pré-saison n'y comptent pas.
@@ -25,7 +25,7 @@ Règles : `SPEC.md` §16. Le code suit encore les anciennes règles (rondes suis
 - **Défi** : proposition de match libre d'une équipe à une autre, en attente jusqu'à ce qu'elle soit acceptée, refusée ou annulée.
 - **Intention** : raison d'un match proposé, « confirmer le niveau » ou « tester la limite ». Réservée au staff.
 - **Résultat inattendu** : victoire contre une équipe prévue au-dessus, ou défaite contre une équipe prévue en dessous.
-- **Repos** : semaine sans match proposé quand le nombre d'équipes est impair. Ne rapporte rien. Remplace le « bye ».
+- **Repos** : semaine sans match proposé quand le nombre d'équipes est impair. Ne rapporte rien.
 - **Match non joué** : match de pré-saison non joué à l'échéance ; sans forfait, report, sanction ni effet sur l'Elo. `DeadlineOutcome::NotPlayed` (`crates/core/src/postpone.rs`).
 - **Éligibilité** : droit d'une équipe à être placée en saison régulière (inscrite, roster d'au moins 4 joueurs, minimum de matchs joués si la pré-saison est obligatoire).
 - **Forçage d'éligibilité** : décision de l'admin qui contourne le minimum de matchs d'une équipe, mais pas le roster minimum ni l'inscription.

@@ -504,3 +504,35 @@ async fn equipe_incomplete_dans_le_premier_seeding(db: PgPool) {
     let at = |t: Uuid| html.find(&format!("id=\"e-{t}")).unwrap();
     assert!(at(a) < at(small) && at(small) < at(b));
 }
+
+/// Division au calendrier généré : son équipe passée sous 4 joueurs n'empêche plus de valider les autres divisions.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn equipe_incomplete_d_une_division_verrouillee(db: PgPool) {
+    let c = setup(db).await;
+    let (season, d) = c.season(&["Division 1", "Division 2"]).await;
+    let mut t = vec![];
+    for i in 0..4 {
+        t.push(c.registered(season, &format!("T{i}"), 4).await);
+    }
+    splat_db::second_seeding::validate_second_seeding(&c.db, season, &t, &[2, 2], None).await.unwrap();
+    splat_db::season::generate_division_schedule(&c.db, d[0]).await.unwrap();
+    sqlx::query(
+        "update roster_entries set left_at = now() where id = (select id from roster_entries where season_team_id = $1 limit 1)",
+    )
+    .bind(t[0])
+    .execute(&c.db)
+    .await
+    .unwrap();
+    let uri = format!("/admin/saisons/{season}/placement");
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(html.contains("reste dans sa division, calendrier généré") && !html.contains("pas plaçable"), "{html}");
+    let version = html.split(r#"name="version" value=""#).nth(1).unwrap().split('"').next().unwrap();
+    let form = |op: &str| {
+        format!("vue=simple&version={version}&l=division&l={}&l={}&l=division&l={}&l=reste&l={}&op={op}", t[0], t[1], t[2], t[3])
+    };
+    let (st, html) = c.post(&uri, &c.admin, &form("valider")).await;
+    assert!(st == StatusCode::OK && html.contains("Valider ces divisions ?"), "{html}");
+    assert_eq!(c.post(&uri, &c.admin, &form("confirmer")).await.0, StatusCode::SEE_OTHER);
+    let unplaced: Option<Uuid> = c.scalar("select division_id from season_teams where id = $1", t[3]).await;
+    assert_eq!(unplaced, None);
+}

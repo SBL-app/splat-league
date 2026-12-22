@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select d.id, d.name, d.rank, s.id as season_id, s.name as season_name, s.status as \"season_status: _\"\n           from divisions d join seasons s on s.id = d.season_id where d.id = $1",
+  "query": "select d.id, d.kind as \"kind: _\", d.name, d.rank, s.id as season_id, s.name as season_name, s.status as \"season_status: _\"\n           from divisions d join seasons s on s.id = d.season_id where d.id = $1",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,27 @@
       },
       {
         "ordinal": 1,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "division_kind",
+            "kind": {
+              "Enum": [
+                "division",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +47,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "rank",
         "type_info": "Int4",
         "origin": {
@@ -37,7 +58,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "season_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +69,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "season_name",
         "type_info": "Text",
         "origin": {
@@ -59,7 +80,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "season_status: _",
         "type_info": {
           "Custom": {
@@ -93,8 +114,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "cef0ceec561f3bf68a8b40cd96700d9d34dec9a8ae945010e0f94beffe96e35e"
+  "hash": "36e46825cc8a79cadd4b25619750535c985fe48ea1167e52ee9cd5ab1f95d9b3"
 }

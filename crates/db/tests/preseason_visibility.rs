@@ -94,19 +94,15 @@ async fn check_each<T>(w: &World, family: &str, read: impl AsyncFn(Uuid) -> Opti
 async fn pages_publiques(db: PgPool) {
     let w = world(db, "scheduled").await;
     let db = &w.s.db;
-    let rest = "insert into preseason_byes (organization_id, week_id, season_team_id) values ($1, $2, $3)";
-    sqlx::query(rest).bind(w.s.org).bind(w.week).bind(w.team_a).execute(db).await.unwrap();
     let schedule = async || splat_db::public::division_schedule(db, w.container).await.unwrap().unwrap().weeks.remove(0);
     check(&w, "calendrier", async || schedule().await.matches.iter().map(|m| m.id).collect()).await;
-    check_each(&w, "page de match", async |m| splat_db::public::match_page(db, m).await.unwrap()).await;
-
-    let byes = async || {
-        let p = splat_db::public::preseason_page(db, w.container).await.unwrap().unwrap();
-        (schedule().await.bye.is_some(), p.rows.iter().map(|r| r.row.byes).sum::<i32>())
-    };
-    assert_eq!(byes().await, (false, 0), "le repos d'un brouillon est caché, au calendrier comme au classement");
+    let rest = "insert into preseason_byes (organization_id, week_id, season_team_id) values ($1, $2, $3)";
+    sqlx::query(rest).bind(w.s.org).bind(w.week).bind(w.team_a).execute(db).await.unwrap();
+    assert!(schedule().await.rest.is_none(), "le repos d'un brouillon est caché");
     w.s.publish(w.week).await;
-    assert_eq!(byes().await, (true, 1));
+    assert_eq!(schedule().await.rest.map(|t| t.season_team_id), Some(w.team_a));
+    sqlx::query("update weeks set published_at = null").execute(db).await.unwrap();
+    check_each(&w, "page de match", async |m| splat_db::public::match_page(db, m).await.unwrap()).await;
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

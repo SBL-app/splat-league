@@ -18,7 +18,7 @@ use serde::Deserialize;
 use splat_core::roster::ROSTER_MIN;
 use splat_db::admin::SeasonOverview;
 use splat_db::placement::{PlacementBoard, placement_board};
-use splat_db::preseason::{PreviousPlacement, preseason_admin};
+use splat_db::preseason::{PreviousPlacement, preseason_config};
 use splat_db::preseason_placement::set_preseason_eligibility_override;
 use splat_db::second_seeding::{ComparedMatch, ComparedTeam, SeedingComparison, seeding_comparison, validate_second_seeding};
 use splat_db::seeding::{FirstSeeding, check_split, first_seeding, insert_late_team, save_first_seeding, seeding_version};
@@ -214,12 +214,6 @@ impl TeamView {
         self.roster_size < ROSTER_MIN
     }
 
-    fn small_label(&self, vue: &Vue) -> String {
-        let n = self.roster_size;
-        let effect = if *vue == Vue::Avant { "ne jouera pas en l'état" } else { "pas plaçable en l'état" };
-        format!("{n} joueur{} sur {ROSTER_MIN} : {effect}", if n > 1 { "s" } else { "" })
-    }
-
     fn history(&self) -> String {
         match (&self.previous, &self.older) {
             (Some(p), _) => format!("Saison précédente : {}, {}", p.division_name, nth(p.rank as usize)),
@@ -237,7 +231,7 @@ impl Data {
         let version = seeding_version(db, sid).await?;
         let board = svc(placement_board(db, sid).await)?.map_err(not_found)?;
         let first = svc(first_seeding(db, sid).await)?.map_err(not_found)?;
-        let preseason = preseason_admin(db, sid).await?.config.is_some();
+        let preseason = preseason_config(db, sid).await?.is_some();
         let cmp = if first.saved { Some(svc(seeding_comparison(db, sid).await)?.map_err(not_found)?) } else { None };
         let older: HashMap<Uuid, String> = (board.divisions.iter().flat_map(|d| &d.teams).chain(&board.unplaced))
             .filter_map(|t| Some((t.season_team_id, t.previous_division.as_ref()?)))
@@ -299,6 +293,11 @@ impl Data {
     /// Division d'index `k` dont le calendrier est généré : ses équipes ne changent plus.
     fn locked(&self, vue: Vue, k: usize) -> bool {
         vue != Vue::Avant && self.board.divisions.iter().any(|d| d.rank as usize == k + 1 && d.has_schedule)
+    }
+
+    /// Équipe d'une division au calendrier généré : elle n'en bouge plus, même sous le roster minimum.
+    fn in_locked_division(&self, vue: Vue, t: &Uuid) -> bool {
+        vue != Vue::Avant && self.board.divisions.iter().any(|d| d.has_schedule && d.teams.iter().any(|x| x.season_team_id == *t))
     }
 
     fn any_locked(&self, vue: Vue) -> bool {
@@ -404,7 +403,7 @@ impl Data {
     /// Ce qui empêcherait la validation, avant de demander confirmation.
     fn refusal(&self, vue: Vue, l: &Liste) -> Option<String> {
         if self.overview.season.status == SeasonStatus::Draft {
-            return Some("La saison est en brouillon : ouvre les inscriptions avant de valider les divisions.".into());
+            return Some("La saison est en brouillon : ouvrez les inscriptions avant de valider les divisions.".into());
         }
         if let Some(e) = self.lock_refusal(vue, l) {
             return Some(e);
@@ -413,7 +412,8 @@ impl Data {
         if let Some(r) = missing.filter(|_| !self.not_started()) {
             return Some(format!("La saison a commencé : la division {r} ne peut plus être créée."));
         }
-        let small: Vec<&str> = l.order.iter().map(|t| &self.teams[t]).filter(|t| t.small()).map(|t| t.name.as_str()).collect();
+        let blocking = |t: &&TeamView| t.small() && !self.in_locked_division(vue, &t.id);
+        let small: Vec<&str> = l.order.iter().map(|t| &self.teams[t]).filter(blocking).map(|t| t.name.as_str()).collect();
         if !small.is_empty() {
             return Some(format!("Roster de moins de {ROSTER_MIN} joueurs, à remettre « à placer » : {}.", small.join(", ")));
         }
@@ -489,8 +489,17 @@ impl SeedingPage<'_> {
     }
 
     fn in_locked_division(&self, t: &Uuid) -> bool {
-        self.data.board.divisions.iter().any(|d| d.has_schedule && d.teams.iter().any(|x| x.season_team_id == *t))
-            && self.vue != Vue::Avant
+        self.data.in_locked_division(self.vue, t)
+    }
+
+    fn small_label(&self, t: &TeamView) -> String {
+        let n = t.roster_size;
+        let effect = match self.vue {
+            Vue::Avant => "ne jouera pas en l'état",
+            _ if self.in_locked_division(&t.id) => "reste dans sa division, calendrier généré",
+            _ => "pas plaçable en l'état",
+        };
+        format!("{n} joueur{} sur {ROSTER_MIN} : {effect}", if n > 1 { "s" } else { "" })
     }
 
     /// Matchs d'une équipe par groupe : (titre, texte si vide, matchs). Un groupe vide sans texte n'est pas affiché.
@@ -695,7 +704,7 @@ pub async fn seeding_post(
         let e = svc::<()>(Err(e))?.unwrap_err();
         let a = if conflict {
             refused(
-                format!("Rien n'a été inséré : {e}. Voici la version à jour, choisis à nouveau la place."),
+                format!("Rien n'a été inséré : {e}. Voici la version à jour, choisissez à nouveau la place."),
                 StatusCode::CONFLICT,
             )
         } else {
@@ -809,7 +818,7 @@ pub async fn seeding_post(
                 Err(e @ Error::SeedingConflict) => {
                     a = refused(
                         format!(
-                            "Rien n'a été enregistré : {e}. Ta liste est conservée ci-dessous : l'enregistrer à nouveau remplacera l'autre version."
+                            "Rien n'a été enregistré : {e}. Votre liste est conservée ci-dessous : l'enregistrer à nouveau remplacera l'autre version."
                         ),
                         StatusCode::CONFLICT,
                     );
