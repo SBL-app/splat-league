@@ -134,7 +134,8 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
 
 /// Valide le second seeding (ou l'unique seeding d'une saison sans pré-saison) : la liste `order`, coupée selon
 /// `division_sizes`, remplit les divisions de rang 1, 2, 3… Celles qui manquent sont créées (« Division N ») ; les
-/// équipes de la saison absentes de `order` repassent « à placer ». Tout ou rien.
+/// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
+/// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
 ///
 /// Mêmes droits et limites que [`crate::placement::assign_season_teams`] : saison en inscription ou en cours, division
 /// sans calendrier, roster minimum. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
@@ -152,19 +153,16 @@ pub async fn validate_second_seeding(
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
-    let existing: HashMap<i32, Uuid> =
-        sqlx::query!("select rank, id from divisions where season_id = $1 and kind = 'division'", season_id)
+    let existing =
+        sqlx::query!("select rank, id, name from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
             .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .map(|d| (d.rank, d.id))
-            .collect();
+            .await?;
     let all = sqlx::query_scalar!("select id from season_teams where season_id = $1", season_id).fetch_all(&mut *tx).await?;
     let mut assignments: Vec<(Uuid, Option<Uuid>)> = all.into_iter().filter(|t| !order.contains(t)).map(|t| (t, None)).collect();
     let mut rest = order;
     for (rank, &size) in (1..).zip(division_sizes) {
-        let division = match existing.get(&rank) {
-            Some(id) => *id,
+        let division = match existing.iter().find(|d| d.rank == rank) {
+            Some(d) => d.id,
             None => {
                 ensure_not_started(season.status)?;
                 create_division_on(&mut tx, &season, &format!("Division {rank}"), rank).await?.id
@@ -176,5 +174,7 @@ pub async fn validate_second_seeding(
     }
     let (placed, unplaced) = assign_in_tx(&mut tx, &season, &assignments).await?;
     tx.commit().await?;
-    Ok(PlacementOutcome { placed, unplaced })
+    let used = division_sizes.len() as i32;
+    let empty_divisions = existing.into_iter().filter(|d| d.rank > used).map(|d| (d.id, d.name)).collect();
+    Ok(PlacementOutcome { placed, unplaced, empty_divisions })
 }

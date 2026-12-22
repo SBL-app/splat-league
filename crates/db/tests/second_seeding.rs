@@ -100,14 +100,14 @@ async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     assert!(s.events().await.is_empty());
 
     let out = validate(&[t[3], t[1], t[0], t[2]], &[1, 3]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 4, unplaced: 0 });
+    assert_eq!(out, PlacementOutcome { placed: 4, unplaced: 0, ..Default::default() });
     assert_eq!(placement().await, [(t[0], Some(2)), (t[1], Some(2)), (t[2], Some(2)), (t[3], Some(1)), (small, None)]);
     assert_eq!(s.count("select count(*) from divisions where kind = 'division' and name = 'Division 2'").await, 1);
     assert_eq!(s.events().await.len(), 1, "salons de la nouvelle division seulement");
 
     // Absente de la liste : remise « à placer ». Rejouer ne recrée rien.
     let out = validate(&[t[3], t[1], t[0]], &[1, 2]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1 });
+    assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1, ..Default::default() });
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 2);
 
     // Limites d'`assign_season_teams` : calendrier généré, statut de la saison.
@@ -122,11 +122,33 @@ async fn validation_cree_les_divisions_manquantes(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn divisions_en_trop_signalees_et_conservees(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[3, 3]).await;
+    let mut divisions = vec![];
+    for rank in 1..=4 {
+        divisions.push(s.division(season, rank).await);
+    }
+    // D4 a une équipe avant la validation : elle est vidée, pas supprimée.
+    sqlx::query("update season_teams set division_id = $2 where id = $1")
+        .bind(t[0])
+        .bind(divisions[3])
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let out = validate_second_seeding(&s.db, season, &t, &[3, 3]).await.unwrap();
+    assert_eq!((out.placed, out.unplaced), (6, 0));
+    assert_eq!(out.empty_divisions, [(divisions[2], "D3".to_string()), (divisions[3], "D4".to_string())]);
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 4);
+    let left = "select count(*) from season_teams st join divisions d on d.id = st.division_id where d.rank > 2";
+    assert_eq!(s.count(left).await, 0);
+}
+
+#[sqlx::test]
 async fn sans_pre_saison(db: PgPool) {
     let s = Seed::new(db).await;
     let season = s.season("S1", "registration", "2027-02-01").await;
     let a = s.team_with_players(season, "A", None, 4).await.0;
     assert!(matches!(seeding_comparison(&s.db, season).await, Err(Error::PreseasonSeedingMissing)));
     let out = validate_second_seeding(&s.db, season, &[a], &[1]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0 });
+    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
 }

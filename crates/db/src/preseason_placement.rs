@@ -22,13 +22,16 @@ use crate::preseason::{History, container_id, history, preseason_standings, prev
 use crate::teams::{RosterMember, team_roster};
 use crate::{Db, Error, Result, SeasonStatus, SqlDate};
 
-/// Effet d'un appel à [`validate_season_placement`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Effet d'un appel à [`validate_season_placement`] ou [`crate::second_seeding::validate_second_seeding`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlacementOutcome {
     /// Équipes placées (ou déplacées) dans une division.
     pub placed: usize,
     /// Équipes remises « à placer ».
     pub unplaced: usize,
+    /// Second seeding seulement : divisions (id, nom) hors du nouveau découpage, par rang. Vides mais conservées : à
+    /// supprimer à la main, une saison ne démarre pas avec une division vide.
+    pub empty_divisions: Vec<(Uuid, String)>,
 }
 
 /// Minimum de matchs : 0 si la pré-saison n'est pas obligatoire, ⌈semaines / 2⌉ si aucun n'est configuré.
@@ -120,7 +123,7 @@ pub async fn validate_season_placement(
     }
     let (placed, unplaced) = assign_in_tx(&mut tx, &season, assignments).await?;
     tx.commit().await?;
-    Ok(PlacementOutcome { placed, unplaced })
+    Ok(PlacementOutcome { placed, unplaced, ..Default::default() })
 }
 
 /// Forçage d'éligibilité par l'admin (#6 US 19) : contourne le minimum de matchs, pas le roster minimum.
