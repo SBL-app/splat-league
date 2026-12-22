@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,\n                                  preseason_origin, preseason_intent)\n             values ($1, $2, $3, $3, $4, $5, 'preseason', 'unscheduled', $6, $7)",
+  "query": "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,\n                              preseason_origin, preseason_intent)\n         values ($1, $2, $3, $3, $4, $5, 'preseason', 'unscheduled', $6, $7)",
   "describe": {
     "columns": [],
     "parameters": {
@@ -36,5 +36,5 @@
     },
     "nullable": []
   },
-  "hash": "e75537ecdef0e8868c8d34d8ab1ca83aec758631a2a159dde1fe5870b854bb5a"
+  "hash": "2bef7d19a8a116ef1b6786d047aee18622cca0dbdbc37697dab227ce6b2f3f27"
 }

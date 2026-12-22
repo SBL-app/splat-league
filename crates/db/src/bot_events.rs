@@ -31,6 +31,8 @@ pub const KINDS: &[&str] = &[
     "challenge.created",
     "challenge.accepted",
     "preseason.draft_ready",
+    "preseason.deadline_changed",
+    "match.replaced",
 ];
 
 /// D'où vient une action de capitaine : le bot a déjà écrit dans le fil, le gestionnaire de l'événement ne le refait pas.

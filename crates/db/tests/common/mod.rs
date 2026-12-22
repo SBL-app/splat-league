@@ -203,6 +203,18 @@ impl Seed {
             .unwrap();
     }
 
+    /// Cartes imposées des semaines de pré-saison existantes, exigées à la publication.
+    pub async fn preseason_maps(&self) {
+        sqlx::query(
+            "insert into week_games (organization_id, week_id, number, mode, stage)
+             select w.organization_id, w.id, n, 'SZ', 'scorch-gorge' from weeks w, generate_series(1, 7) n
+             where w.kind = 'preseason' on conflict do nothing",
+        )
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
     pub async fn game(&self, m: Uuid, number: i32, mode: &str, stage: &str, winner: &str) {
         sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1, $2, $3, $4, $5, $6)")
             .bind(self.org)

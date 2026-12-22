@@ -166,6 +166,7 @@ async fn match_non_joue_a_l_echeance_passe_non_joue_sans_sanction(db: sqlx::PgPo
     seed(&s, season).await;
     create_preseason(&s.db, season).await.unwrap();
     generate_week_draft(&s.db, season, 1, at(SEMAINE_1)).await.unwrap();
+    s.preseason_maps().await;
     publish_week(&s.db, season, 1, at(SEMAINE_1)).await.unwrap();
     let r1 = round_matches(&s, 1).await;
     // Le second est planifié, le premier non.

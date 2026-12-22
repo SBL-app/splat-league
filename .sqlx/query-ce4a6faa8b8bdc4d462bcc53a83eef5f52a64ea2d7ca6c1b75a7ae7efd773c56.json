@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select w.id, w.organization_id, w.index, w.starts_at as \"starts_at: Ts\", w.ends_at as \"ends_at: Ts\",\n                  (w.drafted_at is not null) as \"drafted!\", (w.published_at is not null) as \"published!\", w.ends_at < $2 as \"over!\",\n                  (select count(*) from week_games g where g.week_id = w.id) = 7 as \"maps_ready!\",\n                  (select count(*) from matches m where m.week_id = w.id and m.preseason_origin = 'free') as \"free!\",\n                  b.season_team_id as \"rest_id?\", t.name as \"rest_name?\"\n           from weeks w\n           left join preseason_byes b on b.week_id = w.id\n           left join season_teams st on st.id = b.season_team_id left join teams t on t.id = st.team_id\n           where w.division_id = $1 order by w.index",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "starts_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ends_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "drafted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "published!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "over!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "maps_ready!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "free!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "rest_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_byes",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "rest_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "ce4a6faa8b8bdc4d462bcc53a83eef5f52a64ea2d7ca6c1b75a7ae7efd773c56"
+}

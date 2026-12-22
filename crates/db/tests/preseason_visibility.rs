@@ -153,10 +153,13 @@ async fn fils_discord(db: PgPool) {
         week_start::current_match_threads(db, at(NOW)).await.unwrap().iter().map(|t| t.0).collect()
     })
     .await;
-    check(&w, "matchs de la semaine", async || {
-        week_start::week_matches(db, w.week).await.unwrap().iter().map(|m| m.match_id).collect()
-    })
-    .await;
+    // Annonce de la semaine : jamais le match libre, annoncé à son acceptation.
+    let announced =
+        async || -> Vec<Uuid> { week_start::week_matches(db, w.week).await.unwrap().iter().map(|m| m.match_id).collect() };
+    assert!(announced().await.is_empty(), "brouillon");
+    w.s.publish(w.week).await;
+    assert_eq!(announced().await, [w.draft]);
+    sqlx::query("update weeks set published_at = null").execute(db).await.unwrap();
     check_each(&w, "fil d'un match", async |m| week_start::match_thread(db, m).await.unwrap()).await;
     check_each(&w, "invités d'un fil", async |m| week_start::match_thread_members(db, m).await.unwrap().pop()).await;
     check_each(&w, "annonce d'un résultat", async |m| splat_db::notices::match_notice(db, m).await.unwrap()).await;

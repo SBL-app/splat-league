@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set nudge_sent_at = null where id = any($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2d14469c9577ef47d0732f3d200bcab5c8e1481274af89b94ff0cb230c9c67bb"
+}

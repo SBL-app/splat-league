@@ -4,8 +4,9 @@ use uuid::Uuid;
 
 use crate::{Db, MapMode, MatchStatus, Result, Ts, WeekKind};
 
-/// Semaine en cours d'une division (pas la pré-saison) d'une saison en cours : pas encore annoncée, ou annoncée
-/// avec un match sans fil (tour de playoffs créé après l'annonce). Une semaine finie n'est jamais rattrapée : un
+/// Semaine en cours d'une division d'une saison en cours, ou semaine de pré-saison publiée et pas finie : pas encore
+/// annoncée, ou annoncée avec un match sans fil (tour de playoffs créé après l'annonce, adversaires échangés). Les
+/// matchs libres ont leur propre annonce (`challenge.accepted`). Une semaine finie n'est jamais rattrapée : un
 /// déploiement en pleine saison (ou un bot arrêté une semaine) n'annonce pas après coup les semaines passées.
 #[derive(Debug, Clone)]
 pub struct WeekToAnnounce {
@@ -20,6 +21,8 @@ pub struct WeekToAnnounce {
     /// Fuseau IANA de l'organisation, pour les dates des messages.
     pub timezone: String,
     pub map_mode: MapMode,
+    /// Équipe sans match cette semaine (pré-saison, effectif impair).
+    pub rest: Option<String>,
 }
 
 /// De la plus ancienne à la plus récente.
@@ -28,14 +31,19 @@ pub async fn weeks_to_announce(db: &Db, now: jiff::Timestamp) -> Result<Vec<Week
         WeekToAnnounce,
         r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", w.starts_at as "starts_at: Ts",
                   w.ends_at as "ends_at: Ts", d.weekly_channel_id,
-                  (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _"
+                  (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _",
+                  (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id
+                   join teams t on t.id = st.team_id where b.week_id = w.id limit 1) as rest
            from weeks w
            join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = w.organization_id
-           where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1 and w.ends_at >= $1
+           where w.ends_at >= $1
+             and case d.kind when 'division' then s.status = 'running' and w.starts_at <= $1
+                             else s.status in ('registration', 'running') and w.published_at is not null end
              and (w.announced_at is null
-                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null and match_visible(m)))
+                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null and match_visible(m)
+                                                        and m.preseason_origin is distinct from 'free'))
            order by w.starts_at, w.division_id"#,
         crate::ts(now) as _
     )
@@ -63,7 +71,7 @@ pub struct WeekMatch {
     pub postponable: bool,
 }
 
-/// Matchs actuellement rattachés à la semaine, reportés compris.
+/// Matchs actuellement rattachés à la semaine, reportés compris, matchs libres exclus.
 pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
     Ok(sqlx::query_as!(
         WeekMatch,
@@ -73,7 +81,7 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
            from matches m join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
-           where m.week_id = $1 and match_visible(m)
+           where m.week_id = $1 and match_visible(m) and m.preseason_origin is distinct from 'free'
            order by m.scheduled_at nulls last, ta.name, m.id"#,
         week_id
     )
@@ -82,12 +90,27 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
 }
 
 /// Enregistre le fil avant tout message : un crash ensuite ne recrée jamais le fil.
-/// Sans effet si le match a déjà un fil.
-pub async fn set_match_thread(db: &Db, match_id: Uuid, thread_id: &str) -> Result<()> {
-    sqlx::query!("update matches set discord_thread_id = $2 where id = $1 and discord_thread_id is null", match_id, thread_id)
-        .execute(db)
-        .await?;
-    Ok(())
+/// `false`, sans effet, si le match a déjà un fil ou a disparu (adversaires échangés entre-temps).
+pub async fn set_match_thread(db: &Db, match_id: Uuid, thread_id: &str) -> Result<bool> {
+    let done = sqlx::query!(
+        "update matches set discord_thread_id = $2 where id = $1 and discord_thread_id is null",
+        match_id,
+        thread_id
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Identifiants Discord de tous les joueurs passés par ces équipes, partis compris : ceux qu'un fil a pu accueillir.
+pub async fn all_time_members(db: &Db, season_team_ids: &[Uuid]) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar!(
+        "select distinct u.discord_id from roster_entries r join users u on u.id = r.user_id
+         where r.season_team_id = any($1) order by u.discord_id",
+        season_team_ids
+    )
+    .fetch_all(db)
+    .await?)
 }
 
 /// Identifiants Discord à mettre dans le fil d'un match : roster actif des deux équipes, puis référents de la division.

@@ -9,7 +9,7 @@
 //!
 //! Le classement suisse ([`preseason_standings`]) ne sert plus qu'aux écrans que #224 et #227 remplacent.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use splat_core::preseason::pairing::{Intention, ProposalError, ProposalInput, WeekProposal, propose_week};
 use splat_core::roster::ROSTER_MIN;
@@ -22,8 +22,9 @@ use uuid::Uuid;
 use crate::admin::load_organization;
 use crate::bot_events::enqueue_bot_event;
 use crate::match_scores::{division_matches, scores};
-use crate::seeding::{current_standing, team_names};
-use crate::{Db, Error, MatchIntent, MatchKind, MatchOrigin, Result, SeasonStatus, SqlDate, ts};
+use crate::seeding::{Standing, current_standing, team_names};
+use crate::week_config::week_config_on;
+use crate::{Db, Error, MatchIntent, MatchKind, MatchOrigin, MatchStatus, Result, SeasonStatus, SqlDate, ts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CreatedPreseason {
@@ -254,13 +255,13 @@ fn ensure_open(s: &SeasonCfg) -> Result<()> {
 }
 
 /// Semaine de pré-saison à modifier, saison verrouillée.
-struct DraftWeek {
-    organization_id: Uuid,
-    container: Uuid,
-    id: Uuid,
-    index: i32,
-    drafted: bool,
-    published: bool,
+pub(crate) struct DraftWeek {
+    pub organization_id: Uuid,
+    pub container: Uuid,
+    pub id: Uuid,
+    pub index: i32,
+    pub drafted: bool,
+    pub published: bool,
 }
 
 /// Verrouille la saison puis lit la semaine. Refuse une saison terminée et une semaine finie.
@@ -334,6 +335,93 @@ async fn rests(conn: &mut PgConnection, week: &DraftWeek, teams: &[Uuid], now: j
     Ok(credited_rests(teams, &weeks, week.index))
 }
 
+/// Ce qui décide des avertissements d'un brouillon, matchs mis à part.
+struct DraftContext {
+    standing: Standing,
+    names: HashMap<Uuid, String>,
+    /// Équipes d'au moins `ROSTER_MIN` joueurs.
+    ready: HashSet<Uuid>,
+    /// Équipes prêtes et placées, la mieux classée d'abord.
+    ranking: Vec<Uuid>,
+    met: Vec<(Uuid, Uuid, bool)>,
+    rests: Vec<Uuid>,
+}
+
+impl DraftContext {
+    async fn load(conn: &mut PgConnection, season_id: Uuid, week: &DraftWeek, now: jiff::Timestamp) -> Result<Self> {
+        let standing = current_standing(conn, season_id).await?;
+        let names = team_names(conn, season_id).await?;
+        let ready: HashSet<Uuid> = participants(conn, season_id).await?.into_iter().map(|p| p.0).collect();
+        let ranking: Vec<Uuid> = standing.ratings.iter().map(|r| r.team_id).filter(|t| ready.contains(t)).collect();
+        let met = met(conn, week, now).await?;
+        let rests = rests(conn, week, &ranking, now).await?;
+        Ok(DraftContext { standing, names, ready, ranking, met, rests })
+    }
+
+    /// Équipes sans match, écarts élargis, revanches d'un match libre, second repos anticipé.
+    fn warnings(&self, matches: &[(Uuid, Uuid)], rest: Option<Uuid>) -> Result<Vec<String>> {
+        let name = |id: &Uuid| self.names.get(id).map_or("?", String::as_str);
+        let placed: HashSet<Uuid> = matches.iter().flat_map(|m| [m.0, m.1]).chain(rest).collect();
+        let mut warnings = vec![];
+        let mut list = |label: &str, teams: Vec<Uuid>| {
+            if !teams.is_empty() {
+                warnings.push(format!("{label} : {}", teams.iter().map(name).collect::<Vec<_>>().join(", ")));
+            }
+        };
+        let (small, small_out): (Vec<Uuid>, Vec<Uuid>) =
+            self.standing.ratings.iter().map(|r| r.team_id).filter(|t| !self.ready.contains(t)).partition(|t| placed.contains(t));
+        let mut unplaced: Vec<Uuid> = self.ready.iter().copied().filter(|t| self.standing.zone(*t).is_err()).collect();
+        unplaced.sort_by_key(|t| name(t).to_lowercase());
+        list(&format!("sans match, moins de {ROSTER_MIN} joueurs"), small_out);
+        list(&format!("dans le brouillon avec moins de {ROSTER_MIN} joueurs"), small);
+        list("sans match, absente(s) du premier seeding", unplaced);
+        list(
+            "sans match, prête(s) depuis la génération : refaire le brouillon pour l'inclure",
+            self.ranking.iter().copied().filter(|t| !placed.contains(t)).collect(),
+        );
+        // Comme à l'appariement : une zone sans aucune équipe prête ne compte pas dans l'écart.
+        let zones: BTreeSet<usize> =
+            self.ranking.iter().chain(&placed).map(|t| Ok(self.standing.zone(*t)?.1)).collect::<Result<_>>()?;
+        for &(a, b) in matches {
+            let teams = format!("{} – {}", name(&a), name(&b));
+            let (za, zb) = (self.standing.zone(a)?.1, self.standing.zone(b)?.1);
+            if zones.range(za.min(zb)..za.max(zb)).count() > 1 {
+                warnings.push(format!("écart de division élargi : {teams}"));
+            }
+            if self.met.iter().any(|x| (x.0, x.1) == (a, b) || (x.1, x.0) == (a, b)) {
+                warnings.push(format!("revanche d'un match libre : {teams}"));
+            }
+        }
+        let rested = |t: &Uuid| self.rests.iter().filter(|r| *r == t).count();
+        if let Some(rest) = rest.filter(|r| self.ranking.iter().any(|t| rested(t) < rested(r))) {
+            warnings.push(format!("second repos anticipé : {}", name(&rest)));
+        }
+        Ok(warnings)
+    }
+}
+
+/// Avertissements du brouillon enregistré, échanges compris. Brouillon vide ou classement incalculable (seeding absent,
+/// score invalide) : la raison est le seul avertissement.
+pub(crate) async fn draft_warnings(
+    conn: &mut PgConnection,
+    season_id: Uuid,
+    week: &DraftWeek,
+    matches: &[(Uuid, Uuid)],
+    rest: Option<Uuid>,
+    now: jiff::Timestamp,
+) -> Result<Vec<String>> {
+    let warnings = if matches.is_empty() {
+        propose(conn, season_id, week, now).await.map(|_| vec![])
+    } else {
+        DraftContext::load(conn, season_id, week, now).await.and_then(|c| c.warnings(matches, rest))
+    };
+    match warnings {
+        Err(e @ Error::Sqlx(_)) => Err(e),
+        Err(e) => Ok(vec![e.to_string()]),
+        ok => ok,
+    }
+}
+
 /// Matchs proposés d'après le classement actuel, et ce que le staff doit savoir.
 async fn propose(
     conn: &mut PgConnection,
@@ -341,38 +429,14 @@ async fn propose(
     week: &DraftWeek,
     now: jiff::Timestamp,
 ) -> Result<(WeekProposal<Uuid>, Vec<String>)> {
-    let standing = current_standing(conn, season_id).await?;
-    let names = team_names(conn, season_id).await?;
-    let name = |id: &Uuid| names.get(id).map_or("?", String::as_str);
-    let list = |ids: Vec<Uuid>| ids.iter().map(name).collect::<Vec<_>>().join(", ");
-    let ready: HashSet<Uuid> = participants(conn, season_id).await?.into_iter().map(|p| p.0).collect();
-    let mut warnings = vec![];
-
+    let c = DraftContext::load(conn, season_id, week, now).await?;
     // Les zones se comptent sur le classement entier : une équipe écartée laisse sa zone plus petite.
-    let mut division_sizes = standing.division_sizes.clone();
-    let mut ranking = vec![];
-    let mut small = vec![];
-    for r in &standing.ratings {
-        if ready.contains(&r.team_id) {
-            ranking.push(r.team_id);
-        } else {
-            division_sizes[standing.zone(r.team_id)?.1] -= 1;
-            small.push(r.team_id);
-        }
+    let mut division_sizes = c.standing.division_sizes.clone();
+    for r in c.standing.ratings.iter().filter(|r| !c.ready.contains(&r.team_id)) {
+        division_sizes[c.standing.zone(r.team_id)?.1] -= 1;
     }
-    if !small.is_empty() {
-        warnings.push(format!("sans match, moins de {ROSTER_MIN} joueurs : {}", list(small)));
-    }
-    let mut unplaced: Vec<Uuid> = ready.iter().copied().filter(|t| standing.zone(*t).is_err()).collect();
-    unplaced.sort_by_key(|t| name(t).to_lowercase());
-    if !unplaced.is_empty() {
-        warnings.push(format!("sans match, absente(s) du premier seeding : {}", list(unplaced)));
-    }
-
-    let met = met(conn, week, now).await?;
-    let rests = rests(conn, week, &ranking, now).await?;
-    let pairs = |free: bool| met.iter().filter(|m| free || !m.2).map(|m| (m.0, m.1)).collect();
-    let mut input = ProposalInput { ranking, division_sizes, met: pairs(true), rests };
+    let pairs = |free: bool| c.met.iter().filter(|m| free || !m.2).map(|m| (m.0, m.1)).collect();
+    let mut input = ProposalInput { ranking: c.ranking.clone(), division_sizes, met: pairs(true), rests: c.rests.clone() };
     let proposal = match propose_week(&input) {
         // Trop de rencontres libres : seules les revanches entre matchs proposés restent interdites.
         Err(ProposalError::NoValidPairing) => {
@@ -381,18 +445,8 @@ async fn propose(
         }
         r => r?,
     };
-    for m in &proposal.matches {
-        let teams = format!("{} – {}", name(&m.home), name(&m.away));
-        if m.is_widened() {
-            warnings.push(format!("écart de division élargi : {teams}"));
-        }
-        if met.iter().any(|x| (x.0, x.1) == (m.home, m.away) || (x.1, x.0) == (m.home, m.away)) {
-            warnings.push(format!("revanche d'un match libre : {teams}"));
-        }
-    }
-    if let Some(rest) = proposal.rest.filter(|_| proposal.early_rest) {
-        warnings.push(format!("second repos anticipé : {}", name(&rest)));
-    }
+    let matches: Vec<(Uuid, Uuid)> = proposal.matches.iter().map(|m| (m.home, m.away)).collect();
+    let warnings = c.warnings(&matches, proposal.rest)?;
     Ok((proposal, warnings))
 }
 
@@ -404,20 +458,7 @@ async fn draft_in_tx(conn: &mut PgConnection, season_id: Uuid, week: &DraftWeek,
         .await?;
     sqlx::query!("delete from preseason_byes where week_id = $1", week.id).execute(&mut *conn).await?;
     for m in &proposal.matches {
-        sqlx::query!(
-            "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,
-                                  preseason_origin, preseason_intent)
-             values ($1, $2, $3, $3, $4, $5, 'preseason', 'unscheduled', $6, $7)",
-            week.organization_id,
-            week.container,
-            week.id,
-            m.home,
-            m.away,
-            MatchOrigin::Proposed as _,
-            intent(m.intention()) as _
-        )
-        .execute(&mut *conn)
-        .await?;
+        insert_proposed(conn, week, m.home, m.away, intent(m.intention())).await?;
     }
     if let Some(rest) = proposal.rest {
         sqlx::query!(
@@ -431,6 +472,24 @@ async fn draft_in_tx(conn: &mut PgConnection, season_id: Uuid, week: &DraftWeek,
     }
     mark_drafted(conn, week.id, now).await?;
     Ok(WeekDraft { matches: proposal.matches.len(), rest: proposal.rest, warnings })
+}
+
+async fn insert_proposed(conn: &mut PgConnection, week: &DraftWeek, a: Uuid, b: Uuid, intent: MatchIntent) -> Result<()> {
+    sqlx::query!(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status,
+                              preseason_origin, preseason_intent)
+         values ($1, $2, $3, $3, $4, $5, 'preseason', 'unscheduled', $6, $7)",
+        week.organization_id,
+        week.container,
+        week.id,
+        a,
+        b,
+        MatchOrigin::Proposed as _,
+        intent as _
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 fn intent(i: Intention) -> MatchIntent {
@@ -554,17 +613,20 @@ pub async fn due_week_drafts(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid,
     Ok(rows.into_iter().map(|r| (r.season_id, r.index)).collect())
 }
 
-/// Échange deux équipes d'un brouillon : chacune prend la place de l'autre (match ou repos). L'intention des matchs
-/// touchés est recalculée. Refusé si une équipe n'est pas dans le brouillon, si elles se rencontrent déjà, si l'échange
-/// crée une revanche (match proposé ou libre), et une fois la semaine publiée.
+/// Échange deux équipes d'une semaine : chacune prend la place de l'autre (match ou repos). L'intention des matchs
+/// touchés est recalculée. Refusé si une équipe n'a pas de place dans la semaine, si elles se rencontrent déjà, ou si
+/// l'échange crée une revanche (match proposé ou libre).
+///
+/// Semaine publiée : refusé si un des matchs touchés est planifié ou joué. Chaque match touché est supprimé et recréé :
+/// ses créneaux disparaissent, et ni l'ancien fil Discord ni ses boutons ne mènent au nouveau match. Un match qui avait
+/// un fil enfile `match.replaced` `{thread_id, team_a_id, team_b_id}` (retrait des joueurs) ; `week-start` ouvre les nouveaux fils.
 pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, now: jiff::Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let week = lock_week(&mut tx, season_id, index, now).await?;
-    if week.published {
-        return Err(Error::PreseasonWeekPublished);
-    }
+    // Verrou : un créneau accepté au même moment passe avant (match planifié, échange refusé) ou trouve le match disparu.
     let matches = sqlx::query!(
-        "select id, team_a_id, team_b_id from matches where week_id = $1 and preseason_origin = 'proposed'",
+        r#"select id, team_a_id, team_b_id, status as "status: MatchStatus", discord_thread_id
+           from matches where week_id = $1 and preseason_origin = 'proposed' order by id for update"#,
         week.id
     )
     .fetch_all(&mut *tx)
@@ -596,6 +658,9 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
         if (a, b) == (m.team_a_id, m.team_b_id) {
             continue;
         }
+        if week.published && m.status != MatchStatus::Unscheduled {
+            return Err(Error::PreseasonSwap("un des matchs concernés est déjà planifié ou joué"));
+        }
         if met.iter().any(|p| (p.0, p.1) == (a, b) || (p.1, p.0) == (a, b)) {
             return Err(Error::PreseasonSwap("ces équipes se sont déjà rencontrées, ou vont le faire"));
         }
@@ -603,6 +668,15 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
         let ((rank_a, zone_a), (rank_b, zone_b)) = (standing.zone(a)?, standing.zone(b)?);
         let (a, b) = if rank_a < rank_b { (a, b) } else { (b, a) };
         let intent = if zone_a == zone_b { MatchIntent::ConfirmLevel } else { MatchIntent::TestLimit };
+        if week.published {
+            sqlx::query!("delete from matches where id = $1", m.id).execute(&mut *tx).await?;
+            insert_proposed(&mut tx, &week, a, b, intent).await?;
+            if let Some(thread) = &m.discord_thread_id {
+                let payload = serde_json::json!({ "thread_id": thread, "team_a_id": m.team_a_id, "team_b_id": m.team_b_id });
+                enqueue_bot_event(&mut tx, week.organization_id, "match.replaced", &payload).await?;
+            }
+            continue;
+        }
         sqlx::query!(
             "update matches set team_a_id = $2, team_b_id = $3, preseason_intent = $4 where id = $1",
             m.id,
@@ -622,7 +696,8 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
     Ok(())
 }
 
-/// Publie le brouillon : ses matchs deviennent visibles des joueurs. La première publication fige le premier seeding.
+/// Publie le brouillon : ses matchs deviennent visibles des joueurs, `week-start` ouvre leurs fils et les annonce.
+/// Refusé sans cartes imposées. La première publication fige le premier seeding.
 /// `false` si la semaine était déjà publiée (double envoi) : rien ne change.
 pub async fn publish_week(db: &Db, season_id: Uuid, index: i32, now: jiff::Timestamp) -> Result<bool> {
     let mut tx = db.begin().await?;
@@ -638,6 +713,9 @@ pub async fn publish_week(db: &Db, season_id: Uuid, index: i32, now: jiff::Times
     .await?;
     if !ready {
         return Err(Error::PreseasonDraftEmpty);
+    }
+    if week_config_on(&mut tx, week.id).await?.is_none() {
+        return Err(Error::PreseasonMapsMissing);
     }
     sqlx::query!("update weeks set published_at = $2 where id = $1", week.id, ts(now) as crate::Ts).execute(&mut *tx).await?;
     sqlx::query!(
@@ -718,13 +796,20 @@ pub async fn preseason_admin(db: &Db, season_id: Uuid) -> Result<PreseasonAdmin>
     })
 }
 
-/// Plafond du nombre de rondes : ⌈log₂ N⌉ suggéré, 16 rondes suffisent à 65 536 équipes.
+/// Durée proposée par défaut, en semaines (SPEC §16).
+pub const PRESEASON_DEFAULT_WEEKS: i32 = 4;
+/// Plafond de la durée, en semaines.
 pub const PRESEASON_MAX_ROUNDS: i32 = 16;
 
-/// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en inscription. Dès qu'un
-/// match existe, proposé ou libre, le nombre de rondes et le premier lundi sont figés ; avant, un conteneur vide est supprimé pour être
-/// recréé à la génération de la ronde 1.
-pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&PreseasonConfig>) -> Result<()> {
+/// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en
+/// inscription. Dès qu'un match existe, proposé ou libre, la pré-saison ne se désactive plus et son premier lundi est
+/// figé ; la durée reste modifiable (voir [`resize`]).
+pub async fn set_preseason_config(
+    db: &Db,
+    season_id: Uuid,
+    config: Option<&PreseasonConfig>,
+    now: jiff::Timestamp,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     let s = lock_season(&mut tx, season_id).await?;
     if !matches!(s.status, SeasonStatus::Draft | SeasonStatus::Registration) {
@@ -733,7 +818,9 @@ pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&Pres
     let invalid = |m: &str| Err(Error::InvalidSetting(m.into()));
     if let Some(c) = config {
         if !(1..=PRESEASON_MAX_ROUNDS).contains(&c.rounds) {
-            return Err(Error::InvalidSetting(format!("nombre de rondes compris entre 1 et {PRESEASON_MAX_ROUNDS}")));
+            return Err(Error::InvalidSetting(format!(
+                "durée de la pré-saison comprise entre 1 et {PRESEASON_MAX_ROUNDS} semaines"
+            )));
         }
         let regular = s.first_monday.to_jiff();
         match c.first_monday.parse::<jiff::civil::Date>() {
@@ -747,7 +834,7 @@ pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&Pres
             Ok(_) => {}
         }
         if c.min_matches.is_some_and(|m| !(0..=c.rounds).contains(&m)) {
-            return invalid("le minimum de matchs est compris entre 0 et le nombre de rondes");
+            return invalid("le minimum de matchs est compris entre 0 et le nombre de semaines");
         }
     }
     let unchanged =
@@ -761,13 +848,16 @@ pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&Pres
         )
         .fetch_one(&mut *tx)
         .await?;
-        if used && config.is_none() {
-            return invalid("une semaine ou un match libre existe déjà : la pré-saison ne peut plus être désactivée");
+        match config {
+            None if used => {
+                return invalid("une semaine ou un match libre existe déjà : la pré-saison ne peut plus être désactivée");
+            }
+            None => _ = sqlx::query!("delete from divisions where id = $1", container).execute(&mut *tx).await?,
+            Some(c) if used && s.preseason_first_monday.as_ref() != Some(&c.first_monday) => {
+                return invalid("une semaine ou un match libre existe déjà : le premier lundi ne change plus");
+            }
+            Some(c) => resize(&mut tx, s.organization_id, container, c, used, now).await?,
         }
-        if used {
-            return invalid("une semaine ou un match libre existe déjà : nombre de rondes et premier lundi ne changent plus");
-        }
-        sqlx::query!("delete from divisions where id = $1", container).execute(&mut *tx).await?;
     }
     sqlx::query!(
         "update seasons set preseason_rounds = $2, preseason_first_monday = $3::text::date, preseason_required = $4,
@@ -790,6 +880,99 @@ pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&Pres
         sqlx::query!("update season_teams set preseason_seed = null where season_id = $1", season_id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Aligne les semaines du conteneur sur la configuration ; les cartes déjà définies sont gardées. `used` : un match ou un
+/// repos existe, le premier lundi n'a alors pas changé.
+///
+/// Une semaine retirée perd son brouillon ; refusé si elle est publiée, commencée ou porte un match libre. L'échéance
+/// des matchs libres suit la nouvelle fin : refusé si l'un d'eux est planifié après, ses créneaux ouverts plus tardifs
+/// sont retirés, et `preseason.deadline_changed` `{match_id}` prévient le fil de chaque match à jouer.
+async fn resize(
+    conn: &mut PgConnection,
+    organization_id: Uuid,
+    container: Uuid,
+    c: &PreseasonConfig,
+    used: bool,
+    now: jiff::Timestamp,
+) -> Result<()> {
+    let org = load_organization(conn, organization_id).await?;
+    let bounds =
+        build_season_weeks(&c.first_monday, c.rounds, 0, &org.timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
+    let end = bounds.last().expect("au moins une semaine").ends_at;
+    if used {
+        let removed = sqlx::query!(
+            r#"select w.index, (w.published_at is not null) as "published!", w.starts_at <= $3 as "started!",
+                      exists (select 1 from matches m where m.week_id = w.id and m.preseason_origin = 'free') as "free!"
+               from weeks w where w.division_id = $1 and w.index > $2 order by w.index"#,
+            container,
+            c.rounds,
+            ts(now) as crate::Ts
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        for w in removed {
+            let reason = match (w.published, w.free, w.started) {
+                (true, ..) => "est publiée",
+                (_, true, _) => "porte un match libre",
+                (.., true) => "a déjà commencé",
+                _ => continue,
+            };
+            return Err(Error::InvalidSetting(format!("la semaine {} {reason} : elle ne peut plus être retirée", w.index)));
+        }
+        // Verrou des matchs avant leurs créneaux, comme `slots`.
+        let open = sqlx::query!(
+            r#"select id, discord_thread_id, coalesce(scheduled_at > $2, false) as "late!" from matches
+               where division_id = $1 and preseason_origin = 'free' and status in ('unscheduled', 'scheduled', 'in_progress')
+               order by id for update"#,
+            container,
+            ts(end) as crate::Ts
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        if open.iter().any(|m| m.late) {
+            return Err(Error::InvalidSetting("un match libre est planifié après la nouvelle fin de la pré-saison".into()));
+        }
+        let ids: Vec<Uuid> = open.iter().map(|m| m.id).collect();
+        sqlx::query!(
+            "update slot_proposals set status = 'withdrawn' where match_id = any($1) and status = 'open' and starts_at > $2",
+            &ids,
+            ts(end) as crate::Ts
+        )
+        .execute(&mut *conn)
+        .await?;
+        // Nouvelle dernière semaine : la relance du jeudi est à refaire.
+        sqlx::query!("update matches set nudge_sent_at = null where id = any($1)", &ids).execute(&mut *conn).await?;
+        for m in open.iter().filter(|m| m.discord_thread_id.is_some()) {
+            let payload = serde_json::json!({ "match_id": m.id });
+            enqueue_bot_event(conn, organization_id, "preseason.deadline_changed", &payload).await?;
+        }
+        sqlx::query!(
+            "delete from matches m using weeks w where w.id = m.week_id and w.division_id = $1 and w.index > $2",
+            container,
+            c.rounds
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query!("delete from weeks where division_id = $1 and index > $2", container, c.rounds).execute(&mut *conn).await?;
+    for b in bounds {
+        // Semaine déplacée : son brouillon, vide, reste à générer.
+        sqlx::query!(
+            "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)
+             values ($1, $2, $3, $4, $5, 'preseason')
+             on conflict (division_id, index) do update set starts_at = excluded.starts_at, ends_at = excluded.ends_at, drafted_at = null
+             where weeks.starts_at <> excluded.starts_at",
+            organization_id,
+            container,
+            b.index,
+            ts(b.starts_at) as _,
+            ts(b.ends_at) as _
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
 }
 

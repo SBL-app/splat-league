@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
+use splat_bot::divisions::GuildChannels;
 use splat_bot::jobs::week_start::{ThreadGateway, announce_due, sync_members};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
 use sqlx::PgPool;
@@ -60,6 +61,27 @@ impl ThreadGateway for Fake {
         anyhow::ensure!(self.absent != Some(user_id), "Unknown Member");
         self.log.lock().unwrap().members.push((thread_id.into(), user_id.into()));
         Ok(())
+    }
+    async fn remove_member(&self, _: &str, _: &str) -> anyhow::Result<()> {
+        unreachable!()
+    }
+}
+
+/// Saison régulière : ses salons viennent de `division.created`, jamais d'ici.
+struct NoChannels;
+
+impl GuildChannels for NoChannels {
+    async fn create_category(&self, _: &str, _: &str) -> anyhow::Result<String> {
+        unreachable!()
+    }
+    async fn create_text(&self, _: &str, _: &str, _: &str) -> anyhow::Result<String> {
+        unreachable!()
+    }
+    async fn exists(&self, _: &str) -> anyhow::Result<bool> {
+        unreachable!()
+    }
+    async fn rename(&self, _: &str, _: &str) -> anyhow::Result<()> {
+        unreachable!()
     }
 }
 
@@ -159,7 +181,7 @@ async fn world(db: PgPool) -> W {
 }
 
 async fn announce(w: &W, fake: &Fake, now: &str) -> usize {
-    announce_due(&w.db, fake, "https://ligue.test", at(now)).await.unwrap()
+    announce_due(&w.db, fake, &NoChannels, "https://ligue.test", at(now)).await.unwrap()
 }
 
 fn members(fake: &Fake) -> Vec<String> {

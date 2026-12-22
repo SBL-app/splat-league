@@ -18,6 +18,7 @@ pub mod match_thread;
 pub mod messages;
 pub mod pickban;
 pub mod postponements;
+pub mod preseason;
 pub mod scores;
 pub mod slots;
 
@@ -33,6 +34,7 @@ pub fn event_registry(db: &Db, http: std::sync::Arc<serenity::Http>, site_url: &
     scores::register(&mut handlers, env.clone());
     postponements::register(&mut handlers, env.clone());
     slots::register(&mut handlers, env.clone());
+    preseason::register(&mut handlers, env.clone());
     challenges::register(&mut handlers, env, channels);
     handlers
 }

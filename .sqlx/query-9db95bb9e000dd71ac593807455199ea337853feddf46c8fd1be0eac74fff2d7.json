@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select 1 from matches m join weeks w on w.id = m.week_id join divisions d on d.id = w.division_id\n           where d.season_id = $1 and d.kind = $3 and w.index = $2\n           and m.status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit')) as \"locked!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        {
+          "Custom": {
+            "name": "division_kind",
+            "kind": {
+              "Enum": [
+                "division",
+                "preseason"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9db95bb9e000dd71ac593807455199ea337853feddf46c8fd1be0eac74fff2d7"
+}

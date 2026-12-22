@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from matches m using weeks w where w.id = m.week_id and w.division_id = $1 and w.index > $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82b6ba75d38f0655e0e66f73d6f8efa919a146f8594b61f38d9a7eb8718619a3"
+}

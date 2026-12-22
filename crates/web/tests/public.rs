@@ -389,6 +389,9 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
     let now: jiff::Timestamp = "2026-12-08T12:00:00Z".parse().unwrap();
     let container = create_preseason(&w.db, season_id).await.unwrap().division_id;
 
+    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select organization_id, id, n, 'SZ', 'scorch-gorge' from weeks, generate_series(1, 7) n where division_id = $1")
+        .bind(container).execute(&w.db).await.unwrap();
+
     let (_, html) = w.get(&format!("/divisions/{container}")).await;
     assert!(html.contains("Ronde pas encore publiée."), "{html}");
     let empty = html;
