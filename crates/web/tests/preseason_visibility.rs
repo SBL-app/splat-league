@@ -1,5 +1,6 @@
 //! Données réservées de la pré-saison (SPEC §16) : ni seeding, ni Elo, ni brouillon, ni intention sur aucune page
-//! publique, de joueur, de capitaine ou de staff non admin. Aucune ne contient de classement de pré-saison.
+//! publique, de joueur, de capitaine ou de staff non admin. Aucune ne contient de classement de pré-saison, et deux
+//! seedings inverses donnent les mêmes pages.
 #[path = "../../db/tests/common/mod.rs"]
 mod common;
 
@@ -21,12 +22,35 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Acces {
-    /// Page publique, ou d'un membre de l'équipe.
-    Joueur,
+    Public,
+    /// Page d'un compte connecté : le visiteur est envoyé à la connexion.
+    Connecte,
+    /// Page des membres de l'équipe.
+    Membre,
+    /// Réinscription d'une équipe déjà inscrite : ses membres sont envoyés vers sa page.
+    Reinscription,
+    /// Ancienne adresse : redirection permanente.
+    Ancienne,
     Staff,
     Admin,
 }
 use Acces::*;
+
+impl Acces {
+    fn attendu(self, viewer: &str) -> StatusCode {
+        let connexion = viewer == "visiteur";
+        match self {
+            Public => StatusCode::OK,
+            Ancienne => StatusCode::MOVED_PERMANENTLY,
+            _ if connexion => StatusCode::SEE_OTHER,
+            Connecte => StatusCode::OK,
+            Membre if viewer != "staff" => StatusCode::OK,
+            Reinscription if viewer != "staff" => StatusCode::SEE_OTHER,
+            Staff if viewer == "staff" => StatusCode::OK,
+            _ => StatusCode::FORBIDDEN,
+        }
+    }
+}
 
 /// Routes GET sans données de saison : fichiers statiques, connexion, supervision.
 const HORS_SUJET: [&str; 9] = [
@@ -41,11 +65,10 @@ const HORS_SUJET: [&str; 9] = [
     "/img/{file}",
 ];
 
-/// Routes GET déclarées dans `router` : une nouvelle page doit être ajoutée à ce test.
+/// Routes GET déclarées dans `router` et `legacy::routes` : une nouvelle page doit être ajoutée à ce test.
 fn routes_get() -> BTreeSet<String> {
-    let source: String = include_str!("../src/lib.rs").split_whitespace().collect();
-    let router = source.split("pubfnrouter").nth(1).unwrap().split("asyncfnfont").next().unwrap();
-    let routes = router.split(".route(\"").skip(1).filter_map(|r| {
+    let source: String = [include_str!("../src/lib.rs"), include_str!("../src/legacy.rs")].concat().split_whitespace().collect();
+    let routes = source.split(".route(\"").skip(1).filter_map(|r| {
         let (path, handlers) = r.split_once('"')?;
         handlers.starts_with(",get(").then(|| path.to_string())
     });
@@ -75,15 +98,43 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
         captains.push(users[0]);
         players.push(users[1]);
     }
-    splat_db::seeding::save_first_seeding(&s.db, season, &teams, &[2, 3], None).await.unwrap();
-    generate_week_draft(&s.db, season, 1, now).await.unwrap();
-    publish_week(&s.db, season, 1, now).await.unwrap();
-    let published: Vec<Uuid> = sqlx::query_scalar("select id from matches order by id").fetch_all(&s.db).await.unwrap();
-    // Un résultat, un match libre à jouer et un défi en attente.
-    for n in 1..=4 {
-        s.game(published[0], n, "SZ", "scorch-gorge", "B").await;
+    // Équipes 1 à 4 dans l'ordre des identifiants : l'équipe 0 est la première candidate au repos. Leurs matchs libres ne
+    // laissent alors que 1 – 2 et 3 – 4 comme appariement, quel que soit le seeding.
+    let mut order: Vec<usize> = (0..5).collect();
+    order.sort_by_key(|&i| teams[i]);
+    teams = order.iter().map(|&i| teams[i]).collect();
+    captains = order.iter().map(|&i| captains[i]).collect();
+    players = order.iter().map(|&i| players[i]).collect();
+    for (a, b) in [(1, 3), (1, 4), (2, 3), (2, 4)] {
+        let c = create_challenge(&s.db, teams[a], teams[b], captains[a], now).await.unwrap();
+        accept_challenge(&s.db, c, captains[b], now).await.unwrap();
     }
-    sqlx::query("update matches set status = 'validated' where id = $1").bind(published[0]).execute(&s.db).await.unwrap();
+    // Publie la semaine 1 sous le seeding donné, en repartant d'un état vierge. Identifiants (déduits des deux
+    // équipes) et dates de création fixes : seul le contenu des pages peut différer.
+    let publish = async |seeding: &[Uuid], sizes: &[usize]| -> Vec<Uuid> {
+        for sql in [
+            "delete from matches where preseason_origin = 'proposed'",
+            "delete from preseason_byes",
+            "update weeks set published_at = null, drafted_at = null where kind = 'preseason'",
+            "update seasons set preseason_seeding_frozen_at = null",
+        ] {
+            sqlx::query(sql).execute(&s.db).await.unwrap();
+        }
+        splat_db::seeding::save_first_seeding(&s.db, season, seeding, sizes, None).await.unwrap();
+        generate_week_draft(&s.db, season, 1, now).await.unwrap();
+        publish_week(&s.db, season, 1, now).await.unwrap();
+        sqlx::query_scalar(
+            "update matches set id = md5(least(team_a_id, team_b_id)::text || greatest(team_a_id, team_b_id)::text)::uuid,
+                    created_at = '2020-01-01'
+             where preseason_origin = 'proposed' returning id",
+        )
+        .fetch_all(&s.db)
+        .await
+        .unwrap()
+    };
+    let mut published = publish(&teams, &[2, 3]).await;
+    published.sort();
+    // Un match libre à jouer et un défi en attente.
     let c = create_challenge(&s.db, teams[0], teams[4], captains[0], now).await.unwrap();
     let free = accept_challenge(&s.db, c, captains[4], now).await.unwrap();
     create_challenge(&s.db, teams[1], teams[0], captains[1], now).await.unwrap();
@@ -93,32 +144,51 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
         sqlx::query_scalar("select team_id from season_teams where id = $1").bind(teams[0]).fetch_one(&s.db).await.unwrap();
 
     let mut pages: Vec<(&str, String, Acces)> = vec![
-        ("/", "/".into(), Joueur),
-        ("/saisons", "/saisons".into(), Joueur),
-        ("/saisons/{season_id}", format!("/saisons/{season}"), Joueur),
-        ("/divisions/{division_id}", format!("/divisions/{container}"), Joueur),
-        ("/divisions/{division_id}", format!("/divisions/{division}"), Joueur),
-        ("/equipes", "/equipes".into(), Joueur),
-        ("/equipes/{team_id}", format!("/equipes/{team}"), Joueur),
-        ("/joueurs/{user_id}", format!("/joueurs/{}", captains[0]), Joueur),
-        ("/moi", "/moi".into(), Joueur),
-        ("/mon-equipe/nouvelle", "/mon-equipe/nouvelle".into(), Joueur),
-        ("/mon-equipe/reinscription/{team_id}", format!("/mon-equipe/reinscription/{team}"), Joueur),
-        ("/mon-equipe/inscription/{id}", format!("/mon-equipe/inscription/{}", teams[0]), Joueur),
-        ("/invitations/{token}", format!("/invitations/{invite}"), Joueur),
+        ("/", "/".into(), Public),
+        ("/saisons", "/saisons".into(), Public),
+        ("/saisons/{season_id}", format!("/saisons/{season}"), Public),
+        ("/divisions/{division_id}", format!("/divisions/{container}"), Public),
+        ("/divisions/{division_id}", format!("/divisions/{division}"), Public),
+        ("/equipes", "/equipes".into(), Public),
+        ("/equipes/{team_id}", format!("/equipes/{team}"), Public),
+        ("/joueurs/{user_id}", format!("/joueurs/{}", captains[0]), Public),
+        ("/moi", "/moi".into(), Connecte),
+        ("/mon-equipe/nouvelle", "/mon-equipe/nouvelle".into(), Connecte),
+        ("/mon-equipe/reinscription/{team_id}", format!("/mon-equipe/reinscription/{team}"), Reinscription),
+        ("/mon-equipe/inscription/{id}", format!("/mon-equipe/inscription/{}", teams[0]), Membre),
+        ("/invitations/{token}", format!("/invitations/{invite}"), Connecte),
         ("/admin", "/admin".into(), Staff),
         ("/admin/a-traiter", "/admin/a-traiter".into(), Staff),
         ("/admin/organisation", "/admin/organisation".into(), Admin),
         ("/admin/saisons", "/admin/saisons".into(), Admin),
     ];
     for m in published.iter().chain([&free]) {
-        pages.push(("/matchs/{match_id}", format!("/matchs/{m}"), Joueur));
+        pages.push(("/matchs/{match_id}", format!("/matchs/{m}"), Public));
         pages.push(("/admin/a-traiter/{match_id}", format!("/admin/a-traiter/{m}"), Staff));
         pages.push(("/admin/a-traiter/{match_id}/parties", format!("/admin/a-traiter/{m}/parties"), Staff));
     }
     for path in ["", "/placement", "/pre-saison", "/pre-saison/semaines/{index}", "/semaines", "/semaines/{index}", "/cloture"] {
         let route: &str = Box::leak(format!("/admin/saisons/{{season_id}}{path}").into_boxed_str());
         pages.push((route, format!("/admin/saisons/{season}{}", path.replace("{index}", "1")), Admin));
+    }
+    for path in ["/seasons", "/events", "/teams"] {
+        pages.push((path, path.into(), Ancienne));
+    }
+    pages.push(("/event/{id}", "/event/1".into(), Ancienne));
+    for (entity, route, id) in [
+        ("season", "/season/{id}", season),
+        ("division", "/division/{id}", container),
+        ("team", "/team/{id}", team),
+        ("user", "/player/{id}", captains[0]),
+    ] {
+        sqlx::query("insert into legacy_ids (organization_id, entity, legacy_id, new_id) values ($1, $2, 1, $3)")
+            .bind(s.org)
+            .bind(entity)
+            .bind(id)
+            .execute(&s.db)
+            .await
+            .unwrap();
+        pages.push((route, route.replace("{id}", "1"), Ancienne));
     }
     let tested: BTreeSet<String> = pages.iter().map(|p| p.0.to_string()).collect();
     assert_eq!(tested, routes_get(), "chaque page du site doit figurer dans ce test");
@@ -162,15 +232,32 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
         out
     };
 
+    // Aucune page ne change d'un caractère d'un état à l'autre.
+    let same = |before: &[(&str, String, Acces, StatusCode, String)], after: &[(&str, String, Acces, StatusCode, String)]| {
+        for (a, b) in before.iter().zip(after) {
+            assert_eq!((a.0, &a.1, a.3), (b.0, &b.1, b.3));
+            assert!(a.4 == b.4, "{} {} dépend du seeding, de l'Elo ou du brouillon", a.0, a.1);
+        }
+    };
+
+    // Même semaine publiée sous le seeding inverse : ni l'ordre des équipes, ni le repos ne disent rien du classement.
+    let premier = all().await;
+    let mut inverse = teams.clone();
+    inverse.reverse();
+    let mut republished = publish(&inverse, &[3, 2]).await;
+    republished.sort();
+    assert_eq!(republished, published, "le scénario impose les mêmes rencontres");
+    same(&premier, &all().await);
+
+    // Un résultat.
+    for n in 1..=4 {
+        s.game(published[0], n, "SZ", "scorch-gorge", "B").await;
+    }
+    sqlx::query("update matches set status = 'validated' where id = $1").bind(published[0]).execute(&s.db).await.unwrap();
+
     let before = all().await;
     for (viewer, uri, acces, status, html) in &before {
-        let ok = *status == StatusCode::OK;
-        match acces {
-            // Sans saison à rejoindre, la réinscription n'a pas de page.
-            Joueur => assert!(ok || *viewer != "capitaine" || uri.contains("reinscription"), "{viewer} {uri} : {status}"),
-            Staff => assert_eq!(ok, *viewer == "staff", "{viewer} {uri} : {status}"),
-            Admin => assert!(!ok, "{viewer} {uri} : {status}"),
-        }
+        assert_eq!(*status, acces.attendu(viewer), "{viewer} {uri}");
         let html = html.to_lowercase();
         for secret in [
             "seeding",
@@ -183,7 +270,6 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
             "provisoire",
             "classement actuel",
             "classement prévu",
-            "au repos",
         ] {
             assert!(!html.contains(secret), "« {secret} » : {viewer} {uri}");
         }
@@ -191,6 +277,7 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
     }
     let preseason = &before.iter().find(|p| p.1 == format!("/divisions/{container}")).unwrap().4;
     assert!(published.iter().chain([&free]).all(|m| preseason.contains(&format!("/matchs/{m}"))), "{preseason}");
+    assert_eq!(preseason.matches("Au repos cette semaine").count(), 1, "semaine publiée seulement");
     assert!(preseason.contains("0 – 4") && preseason.contains("match libre") && !preseason.to_lowercase().contains("classement"));
 
     // Autre seeding, donc autre Elo, et brouillon de la semaine 2 avec un échange : aucune page ne change d'un caractère.
@@ -211,10 +298,7 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
     .unwrap();
     let _ = swap_teams(&s.db, season, 2, drafts[0].1, drafts[1].1, now).await;
     assert_ne!(elos().await, elos_before);
-    for (a, b) in before.iter().zip(all().await) {
-        assert_eq!((a.0, &a.1, a.3), (b.0, &b.1, b.3));
-        assert!(a.4 == b.4, "{} {} dépend du seeding, de l'Elo ou du brouillon", a.0, a.1);
-    }
+    same(&before, &all().await);
 
     for (viewer, cookie) in &viewers {
         for (id, ..) in &drafts {

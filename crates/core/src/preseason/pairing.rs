@@ -80,7 +80,8 @@ pub enum ProposalError {
 /// - Écart maximal d'une zone, élargi du strict nécessaire si aucun appariement complet n'existe.
 /// - Environ la moitié des matchs entre zones voisines, en commençant par les équipes les plus proches des limites ;
 ///   les autres opposent les plus proches au classement dans une même zone.
-/// - Repos : parmi les équipes qui en ont eu le moins, la moins bien classée qui laisse un appariement possible.
+/// - Repos : parmi les équipes qui en ont eu le moins, la première par identifiant qui laisse un appariement possible à
+///   l'écart minimal. Jamais par classement : l'équipe au repos est publique, elle ne doit rien dire de son niveau.
 ///   Si aucune ne convient, même en élargissant l'écart, on passe aux équipes qui en ont eu un peu plus, et ainsi de
 ///   suite. Le tour de repos prime donc sur l'écart : un écart élargi est préféré à un second repos anticipé.
 /// - `NoValidPairing` seulement si aucun choix de repos ni aucun écart ne convient.
@@ -88,7 +89,7 @@ pub enum ProposalError {
 /// Les rencontres et repos d'équipes absentes du classement (retirées) sont ignorés.
 // ponytail: en cas d'élargissement, l'écart maximal est minimal mais pas forcément le nombre de matchs élargis ;
 // il faudrait un couplage pondéré, à envisager si le staff voit trop d'avertissements.
-pub fn propose_week<T: Clone + Eq + Hash>(input: &ProposalInput<T>) -> Result<WeekProposal<T>, ProposalError> {
+pub fn propose_week<T: Clone + Ord + Hash>(input: &ProposalInput<T>) -> Result<WeekProposal<T>, ProposalError> {
     let ranking = &input.ranking;
     let n = ranking.len();
     if n < 2 {
@@ -125,9 +126,10 @@ pub fn propose_week<T: Clone + Eq + Hash>(input: &ProposalInput<T>) -> Result<We
         .iter()
         .enumerate()
         .find_map(|(k, &level)| {
-            let can_rest: Vec<usize> = (0..n).rev().filter(|&i| n % 2 == 1 && count[i] == level).collect();
+            let mut can_rest: Vec<usize> = (0..n).filter(|&i| n % 2 == 1 && count[i] == level).collect();
+            can_rest.sort_by_key(|&i| &ranking[i]);
             let (mut matching, max_gap) = narrowest_matching(n, &pairs, &can_rest)?;
-            // La moins bien classée qui laisse un appariement possible.
+            // La première par identifiant qui laisse un appariement possible.
             can_rest.iter().any(|&i| matching.fix(i, n));
             Some((matching, max_gap, k > 0))
         })
@@ -470,6 +472,16 @@ mod tests {
     }
 
     #[test]
+    fn repos_sans_rapport_avec_le_classement() {
+        let mut i = input(&[3, 4]);
+        i.rests = vec![0];
+        for k in 0..7 {
+            i.ranking.rotate_left(k);
+            assert_eq!(propose_week(&i).unwrap().rest, Some(1), "{:?}", i.ranking);
+        }
+    }
+
+    #[test]
     fn second_repos_anticipe_plutot_que_semaine_vide() {
         let mut i = input(&[3]);
         i.met = vec![(0, 1), (0, 2)];
@@ -494,12 +506,12 @@ mod tests {
         // 2 arrive en semaine 3 ; 5 et 6 se sont déjà reposées. Sans crédit, 2 serait la seule candidate ensuite.
         let mut i = input(&[4, 3]);
         i.rests = vec![5, 6, 2];
-        assert_eq!(propose_week(&i).unwrap().rest, Some(4));
+        assert_eq!(propose_week(&i).unwrap().rest, Some(0));
         // Tout le monde s'est reposé une fois : la tardive non créditée se repose d'office, la créditée non.
         i.rests = vec![0, 1, 3, 4, 5, 6];
         assert_eq!(propose_week(&i).unwrap().rest, Some(2));
         i.rests.push(2);
-        assert_eq!(propose_week(&i).unwrap().rest, Some(6));
+        assert_eq!(propose_week(&i).unwrap().rest, Some(0));
     }
 
     #[test]
@@ -563,7 +575,7 @@ mod tests {
         i.met = vec![(0, 1), (2, 3), (0, 99)];
         assert!(propose_week(&i).unwrap().matches.iter().all(|m| m.zone_gap == 1));
         let mut i = input(&[3]);
-        i.rests = vec![99, 2];
+        i.rests = vec![99, 0];
         assert_eq!(propose_week(&i).unwrap().rest, Some(1));
     }
 }

@@ -10,7 +10,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::public::{
-    DivisionSchedule, HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage,
+    DivisionSchedule, HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, TeamRef,
     division_schedule, home_summary, match_page, player_page, season_page, team_page, teams_directory,
 };
 use splat_db::standings::{
@@ -230,6 +230,8 @@ struct ScheduleWeekView {
     period: String,
     current: bool,
     rows: Vec<ScheduleRow>,
+    /// Équipe au repos (pré-saison).
+    rest: Option<TeamRef>,
 }
 
 /// Ligne de classement avec son rang en `i32` (attendu par `rank_badge`).
@@ -274,6 +276,7 @@ fn schedule_weeks(schedule: DivisionSchedule, tz: &TimeZone) -> Vec<ScheduleWeek
             period: format!("du {} au {}", fmt_date(&w.starts_at, tz), fmt_date(&w.ends_at, tz)),
             current: w.starts_at.to_jiff() <= now && now <= w.ends_at.to_jiff(),
             rows: w.matches.into_iter().map(|m| schedule_row(m, tz)).collect(),
+            rest: w.rest,
         })
         .collect()
 }
@@ -306,7 +309,7 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
 
 // ---------- Pré-saison ----------
 
-/// Matchs publiés, matchs libres et résultats. Aucun classement (SPEC §16).
+/// Matchs publiés, équipe au repos, matchs libres et résultats. Aucun classement (SPEC §16).
 #[derive(Template)]
 #[template(path = "public/preseason.html")]
 struct Preseason {

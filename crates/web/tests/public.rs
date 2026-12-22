@@ -437,6 +437,7 @@ async fn pre_saison_matchs_et_resultats_sans_classement(db: PgPool) {
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
     }
+    assert_eq!(html.matches("Au repos cette semaine").count(), 2, "une équipe par semaine publiée");
     assert!(!html.to_lowercase().contains("classement") && !html.contains(">Rang<"), "{html}");
     assert!(!html.contains("SECRET-DISCORD") && !html.contains(">Points<"));
 
