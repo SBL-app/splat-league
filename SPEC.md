@@ -223,7 +223,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 
 ### Matchs libres
 
-- Un capitaine défie n'importe quelle équipe de la pré-saison ; un capitaine adverse accepte. **Aucune limite** de nombre, de niveau ni de revanche, aucune validation du staff.
+- Un capitaine défie n'importe quelle équipe de la pré-saison ; un capitaine adverse accepte. **Aucune limite** de nombre, de niveau ni de revanche, aucune validation du staff. Après un refus, la même équipe attend **24 h** avant de redéfier la même adversaire (l'inverse reste possible) ; un défi relancé dans les 24 h après une annulation ne renvoie pas de message privé.
 - Même déroulé qu'un match proposé : créneau, fil Discord, score validé par l'adversaire. Il compte autant pour l'Elo et pour le minimum de matchs.
 - Échéance : fin de la pré-saison.
 

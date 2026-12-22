@@ -175,6 +175,8 @@ pub enum Error {
     ChallengeRosterTooSmall(String),
     #[error("un défi est déjà en attente entre ces deux équipes")]
     ChallengeExists,
+    #[error("cette équipe a refusé votre défi : vous pourrez la défier à nouveau à partir du {0}")]
+    ChallengeCooldown(String),
     #[error("défi introuvable")]
     ChallengeNotFound,
     #[error("ce défi n'est plus en attente")]

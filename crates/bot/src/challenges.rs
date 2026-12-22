@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use jiff::tz::TimeZone;
 use splat_db::bot_events::{BotEventRow, event_message, set_event_message};
 use splat_db::notices::team_target;
@@ -37,7 +38,9 @@ pub async fn handle_created<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> any
 }
 
 /// `challenge.accepted` `{match_id}` : fil privé du match, puis annonce dans `#matchs-de-la-semaine` de la pré-saison
-/// (salons créés au besoin). Rejeu : le fil n'est jamais recréé, son premier message et l'annonce sont gardés en base.
+/// (salons créés au besoin). Rejeu : fil, premier message et annonce déjà enregistrés en base ne sont pas refaits (au moins
+/// une fois : un crash entre l'appel Discord et l'enregistrement peut en doubler un). Sans salons possibles, l'événement
+/// échoue puis est abandonné à `MAX_ATTEMPTS` : le match reste jouable sur le site, sans fil.
 pub async fn handle_accepted<M: ThreadGateway, C: GuildChannels>(
     env: &Env<M>,
     channels: &C,
@@ -49,7 +52,9 @@ pub async fn handle_accepted<M: ThreadGateway, C: GuildChannels>(
         return Ok(());
     }
     if m.weekly_channel_id.is_none() {
-        ensure_channels(&env.db, channels, m.division_id).await?;
+        ensure_channels(&env.db, channels, m.division_id)
+            .await
+            .context("salons de la pré-saison impossibles à créer : match libre sans fil")?;
         m.weekly_channel_id = free_match_notice(&env.db, match_id).await?.and_then(|m| m.weekly_channel_id);
     }
     let Some(channel) = &m.weekly_channel_id else { anyhow::bail!("la pré-saison n'a pas de salon #matchs-de-la-semaine") };

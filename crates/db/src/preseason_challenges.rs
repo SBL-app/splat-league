@@ -2,17 +2,23 @@
 //!
 //! L'acceptation crée le match (`preseason_origin = 'free'`) dans la semaine de pré-saison en cours, dont il garde les
 //! cartes ; son échéance est la fin de la pré-saison. Verrous : la saison (`for no key update`, compatible avec les
-//! clés étrangères des mouvements de roster), puis les deux inscriptions en ordre d'id.
+//! clés étrangères des mouvements de roster), le conteneur de pré-saison (idem), puis les deux inscriptions en ordre d'id.
 
-use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use splat_core::roster::ROSTER_MIN;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::admin::load_organization;
 use crate::bot_events::enqueue_bot_event;
 use crate::teams::{assert_captain, lock_season_teams, roster_size};
 use crate::week_config::week_config_on;
 use crate::{ChallengeStatus, Db, Error, MatchStatus, Result, Ts, ts};
+
+/// Contre le harcèlement par message privé : après un refus, l'équipe refusée attend ce délai avant de redéfier la même
+/// adversaire ; après une annulation, un nouveau défi dans ce délai ne renvoie pas de message.
+const QUIET_PERIOD: SignedDuration = SignedDuration::from_hours(24);
 
 /// Semaine de pré-saison en cours et fin de la pré-saison.
 struct Current {
@@ -58,6 +64,7 @@ async fn check_teams(conn: &mut PgConnection, challenger: Uuid, challenged: Uuid
     }
     sqlx::query!("select id from seasons where id = $1 for no key update", a.season_id).fetch_one(&mut *conn).await?;
     let current = current_week(conn, a.season_id, now).await?.ok_or(Error::PreseasonNotInProgress)?;
+    sqlx::query!("select id from divisions where id = $1 for no key update", current.division_id).fetch_one(&mut *conn).await?;
     lock_season_teams(conn, &[a.id, b.id]).await?;
     for t in [a, b] {
         if roster_size(conn, t.id).await? < ROSTER_MIN {
@@ -67,11 +74,35 @@ async fn check_teams(conn: &mut PgConnection, challenger: Uuid, challenged: Uuid
     Ok((a.organization_id, current))
 }
 
-/// Un capitaine de `challenger` défie `challenged`. Enfile `challenge.created` `{challenge_id}`.
+/// Un capitaine de `challenger` défie `challenged`. Refusé pendant [`QUIET_PERIOD`] après un refus de `challenged`
+/// (qui peut, elle, défier). Enfile `challenge.created` `{challenge_id}`, sauf si `challenger` a déjà lancé puis annulé
+/// un défi à la même équipe dans ce délai.
 pub async fn create_challenge(db: &Db, challenger: Uuid, challenged: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     assert_captain(&mut tx, by_user_id, challenger).await?;
     let (org, _) = check_teams(&mut tx, challenger, challenged, now).await?;
+    let since = now - QUIET_PERIOD;
+    let recent = sqlx::query!(
+        r#"select max(decided_at) filter (where status = 'declined' and decided_at > $3) as "declined_at: Ts",
+                  count(*) filter (where status = 'cancelled' and created_at > $3) > 0 as "cancelled!"
+           from preseason_challenges where challenger_id = $1 and challenged_id = $2"#,
+        challenger,
+        challenged,
+        ts(since) as _
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(at) = recent.declined_at {
+        let tz = TimeZone::get(&load_organization(&mut tx, org).await?.timezone).unwrap_or(TimeZone::UTC);
+        let until = (at.to_jiff() + QUIET_PERIOD).to_zoned_datetime(tz);
+        return Err(Error::ChallengeCooldown(format!(
+            "{:02}/{:02} à {:02}:{:02}",
+            until.day(),
+            until.month(),
+            until.hour(),
+            until.minute()
+        )));
+    }
     let id = sqlx::query_scalar!(
         "insert into preseason_challenges (organization_id, challenger_id, challenged_id, created_by, created_at)
          values ($1, $2, $3, $4, $5) returning id",
@@ -87,7 +118,9 @@ pub async fn create_challenge(db: &Db, challenger: Uuid, challenged: Uuid, by_us
         Some(d) if d.constraint() == Some("preseason_challenges_pending_pair") => Error::ChallengeExists,
         _ => e.into(),
     })?;
-    enqueue_bot_event(&mut tx, org, "challenge.created", &serde_json::json!({ "challenge_id": id })).await?;
+    if !recent.cancelled {
+        enqueue_bot_event(&mut tx, org, "challenge.created", &serde_json::json!({ "challenge_id": id })).await?;
+    }
     tx.commit().await?;
     Ok(id)
 }
@@ -99,6 +132,15 @@ async fn challenge_teams(conn: &mut PgConnection, id: Uuid) -> Result<(Uuid, Uui
         .await?
         .ok_or(Error::ChallengeNotFound)?;
     Ok((c.challenger_id, c.challenged_id))
+}
+
+/// `season_team_id` est l'une des deux équipes du défi (faux aussi pour un défi inconnu).
+pub async fn challenge_involves(db: &Db, id: Uuid, season_team_id: Uuid) -> Result<bool> {
+    match challenge_teams(&mut *db.acquire().await?, id).await {
+        Ok((a, b)) => Ok(season_team_id == a || season_team_id == b),
+        Err(Error::ChallengeNotFound) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Tranche un défi en attente. La garde sur le statut rend l'opération atomique : le second de deux clics simultanés

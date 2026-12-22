@@ -355,7 +355,17 @@ async fn defi_envoye_accepte_refuse_annule(db: PgPool) {
     let id = challenge().await;
     assert_eq!(c.post(&format!("{poulpes}/defis/{id}/refuser"), Some(BOB), "").await, anchor(&poulpes));
 
+    // Redéfier après un refus : 24 h d'attente, avec l'heure de déblocage.
+    let (st, html) = c.post(&format!("{calmars}/defis"), Some(ALICE), &format!("opponent={poulpes_id}")).await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("à nouveau à partir du"), "{html}");
+    sqlx::query("update preseason_challenges set decided_at = decided_at - interval '1 day'").execute(&c.db).await.unwrap();
+
     let id = challenge().await;
+    // Le chemin doit désigner une des deux équipes du défi, même pour un capitaine légitime.
+    let elsewhere = format!("/mon-equipe/inscription/{}/defis/{id}", Uuid::new_v4());
+    for action in ["accepter", "refuser"] {
+        assert_eq!(c.post(&format!("{elsewhere}/{action}"), Some(BOB), "").await.0, StatusCode::NOT_FOUND);
+    }
     let (_, html) = c.get(&poulpes, Some(BOB)).await;
     assert!(html.contains(&format!("/defis/{id}/accepter")) && html.contains(&format!("/defis/{id}/refuser")), "{html}");
     let (st, page) = c.post(&format!("{poulpes}/defis/{id}/accepter"), Some(BOB), "").await;

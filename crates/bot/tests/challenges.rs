@@ -6,14 +6,16 @@ use std::sync::{Arc, Mutex};
 
 use common::{Seed, at};
 use splat_bot::announcements::Env;
-use splat_bot::challenges::{handle_accepted, handle_created};
+use splat_bot::challenges::{handle_accepted, handle_created, register};
 use splat_bot::divisions::GuildChannels;
+use splat_bot::events::{Registry, process_batch};
 use splat_bot::jobs::reminders::send_nudges;
 use splat_bot::jobs::week_start::ThreadGateway;
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
-use splat_db::bot_events::{BotEventRow, claim_bot_events};
+use splat_db::bot_events::{BotEventRow, MAX_ATTEMPTS, Origin, claim_bot_events};
 use splat_db::preseason::create_preseason;
 use splat_db::preseason_challenges::{accept_challenge, cancel_challenge, create_challenge};
+use splat_db::slots::propose_slot;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -25,6 +27,8 @@ struct Log {
     channels: Vec<String>,
     /// Le prochain `post_message` échoue (panne Discord).
     fail_next_post: bool,
+    /// Serveur Discord introuvable : aucun salon ne peut être créé.
+    no_guild: bool,
 }
 
 #[derive(Clone, Default)]
@@ -72,7 +76,9 @@ impl ThreadGateway for Fake {
 
 impl GuildChannels for Fake {
     async fn create_category(&self, _: &str, name: &str) -> anyhow::Result<String> {
-        self.0.lock().unwrap().channels.push(name.into());
+        let mut log = self.0.lock().unwrap();
+        anyhow::ensure!(!log.no_guild, "Unknown Guild");
+        log.channels.push(name.into());
         Ok("700".into())
     }
     async fn create_text(&self, _: &str, _: &str, name: &str) -> anyhow::Result<String> {
@@ -194,4 +200,29 @@ async fn fil_et_annonce_une_seule_fois_meme_apres_une_panne(db: sqlx::PgPool) {
     let log = w.fake.0.lock().unwrap();
     let nudge = log.posts.last().unwrap();
     assert!(nudge.0 == "901" && nudge.1.contains("non joué") && !nudge.1.contains("forfait"), "{}", nudge.1);
+}
+
+/// Sans salons possibles : échec explicite, abandon à `MAX_ATTEMPTS`, match toujours planifiable.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn sans_serveur_discord_echec_borne_et_match_jouable(db: sqlx::PgPool) {
+    let w = world(db).await;
+    let m = accept_challenge(&w.s.db, w.challenge().await, w.caps[1], at(NOW)).await.unwrap();
+    w.fake.0.lock().unwrap().no_guild = true;
+    let W { s, fake, env, caps, .. } = w;
+    let mut handlers = Registry::new();
+    register(&mut handlers, Arc::new(env), Arc::new(fake.clone()));
+    let (_stop, rx) = tokio::sync::watch::channel(false);
+    for _ in 0..MAX_ATTEMPTS + 2 {
+        process_batch(&s.db, &handlers, &rx).await.unwrap();
+        sqlx::query("update bot_events set available_at = now() - interval '1 second'").execute(&s.db).await.unwrap();
+    }
+    let (attempts, failed, error): (i32, bool, String) =
+        sqlx::query_as("select attempts, failed_at is not null, last_error from bot_events where kind = 'challenge.accepted'")
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+    assert_eq!((attempts, failed), (MAX_ATTEMPTS, true));
+    assert!(error.contains("salons de la pré-saison impossibles à créer") && error.contains("Unknown Guild"), "{error}");
+    assert!(fake.0.lock().unwrap().threads.is_empty());
+    propose_slot(&s.db, m, caps[0], at("2027-01-20T20:00:00Z"), at(NOW), Origin::Site).await.unwrap();
 }

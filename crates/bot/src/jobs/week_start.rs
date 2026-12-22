@@ -122,7 +122,7 @@ async fn announce_week<G: ThreadGateway>(
     Ok(true)
 }
 
-/// Ouvre le fil d'un match : fil enregistré dès sa création (jamais recréé), membres, premier message, créneaux déjà
+/// Ouvre le fil d'un match : fil enregistré dès sa création, membres, premier message, créneaux déjà
 /// proposés. `existing` : fil créé par une tentative interrompue avant le premier message, repris tel quel.
 pub(crate) async fn open_thread<G: ThreadGateway>(
     db: &Db,

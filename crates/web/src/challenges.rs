@@ -9,7 +9,8 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_db::MatchStatus;
 use splat_db::preseason_challenges::{
-    Opponent, PendingChallenge, accept_challenge, cancel_challenge, create_challenge, decline_challenge, team_challenges,
+    Opponent, PendingChallenge, accept_challenge, cancel_challenge, challenge_involves, create_challenge, decline_challenge,
+    team_challenges,
 };
 use uuid::Uuid;
 
@@ -85,8 +86,8 @@ pub async fn create(
     act(&state, user, id, res, Some(section_path(id))).await
 }
 
-/// POST /mon-equipe/inscription/{id}/defis/{challenge_id}/{action} : `accepter`, `refuser` ou `annuler`. Le service
-/// vérifie que l'utilisateur est capitaine de l'équipe concernée par le défi.
+/// POST /mon-equipe/inscription/{id}/defis/{challenge_id}/{action} : `accepter`, `refuser` ou `annuler`. 404 si
+/// `{id}` n'est pas une des deux équipes du défi ; le service vérifie que l'utilisateur est capitaine de l'équipe concernée par le défi.
 pub async fn decide(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -95,6 +96,9 @@ pub async fn decide(
 ) -> Result<Response, AppError> {
     let user = require_user(&state, &jar, &parent(&uri, 3)).await?;
     let (id, challenge, now) = (uuid(&id)?, uuid(&challenge)?, Timestamp::now());
+    if !challenge_involves(&state.db, challenge, id).await? {
+        return Err(AppError::status(axum::http::StatusCode::NOT_FOUND, "Défi introuvable"));
+    }
     let (res, done) = match action.as_str() {
         "accepter" => match accept_challenge(&state.db, challenge, user.id, now).await {
             Ok(m) => (Ok(()), format!("/matchs/{m}")),
