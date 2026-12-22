@@ -193,36 +193,26 @@ async fn annuler_et_refuser(db: PgPool) {
     assert!(team_challenges(&s.db, a.st, at(APRES)).await.unwrap().is_none());
 }
 
-/// 24 h après un refus avant de redéfier ; une annulation n'empêche rien mais ne renvoie pas de message.
+/// 24 h après un refus avant de redéfier, dans ce sens seulement ; ni l'annulation ni l'acceptation ne bloquent.
 #[sqlx::test]
-async fn delai_apres_refus_et_message_unique_apres_annulation(db: PgPool) {
+async fn delai_apres_un_refus(db: PgPool) {
     let (s, _, a, b) = setup(db).await;
-    let sent = || s.count("select count(*) from bot_events where kind = 'challenge.created'");
     let go = |from: &T, to: &T, now: &str| {
         let (db, x, y, cap, now) = (s.db.clone(), from.st, to.st, from.cap, at(now));
         async move { create_challenge(&db, x, y, cap, now).await }
     };
-    // Annulé puis relancé : un seul message en 24 h, un nouveau au-delà.
-    let c = go(&a, &b, "2027-01-05T12:00:00Z").await.unwrap();
-    cancel_challenge(&s.db, c, a.cap, at("2027-01-05T12:01:00Z")).await.unwrap();
-    let c = go(&a, &b, "2027-01-05T12:02:00Z").await.unwrap();
-    assert_eq!(sent().await, 1);
-    cancel_challenge(&s.db, c, a.cap, at("2027-01-05T12:03:00Z")).await.unwrap();
-    let c = go(&a, &b, "2027-01-06T12:02:00Z").await.unwrap();
-    assert_eq!(sent().await, 2);
-
-    // Refusé le 6 à 13:00 (Paris) : bloqué jusqu'au 7 à 13:00, dans ce sens seulement.
+    let c = go(&a, &b, MERCREDI).await.unwrap();
+    cancel_challenge(&s.db, c, a.cap, at(MERCREDI)).await.unwrap();
+    let c = go(&a, &b, MERCREDI).await.unwrap();
+    // Refusé le 6 à 13:00 (Paris) : bloqué jusqu'au 7 à 13:00.
     decline_challenge(&s.db, c, b.cap, at(MERCREDI)).await.unwrap();
     let e = go(&a, &b, "2027-01-07T11:59:59Z").await.unwrap_err();
     assert!(matches!(&e, Error::ChallengeCooldown(t) if t == "07/01 à 13:00"), "{e}");
-    let back = go(&b, &a, MERCREDI).await.unwrap();
-    // Une revanche après un match accepté n'est pas une relance : message envoyé, aucun plafond.
-    accept_challenge(&s.db, back, a.cap, at(MERCREDI)).await.unwrap();
-    let again = go(&b, &a, MERCREDI).await.unwrap();
-    assert_eq!(sent().await, 4);
-    accept_challenge(&s.db, again, a.cap, at(MERCREDI)).await.unwrap();
+    for _ in 0..2 {
+        let back = go(&b, &a, MERCREDI).await.unwrap();
+        accept_challenge(&s.db, back, a.cap, at(MERCREDI)).await.unwrap();
+    }
     go(&a, &b, "2027-01-07T12:00:00Z").await.unwrap();
-    assert_eq!(sent().await, 5);
 }
 
 #[sqlx::test]

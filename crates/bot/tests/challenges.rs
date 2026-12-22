@@ -29,6 +29,8 @@ struct Log {
     fail_next_post: bool,
     /// Serveur Discord introuvable : aucun salon ne peut être créé.
     no_guild: bool,
+    /// Messages privés fermés.
+    dms_closed: bool,
 }
 
 #[derive(Clone, Default)]
@@ -39,7 +41,9 @@ impl Messenger for Fake {
         self.post_message(channel, msg).await.map(drop)
     }
     async fn send_dm(&self, user: &str, msg: &Message) -> anyhow::Result<()> {
-        self.0.lock().unwrap().dms.push((user.into(), msg.content.clone()));
+        let mut log = self.0.lock().unwrap();
+        anyhow::ensure!(!log.dms_closed, "Cannot send messages to this user");
+        log.dms.push((user.into(), msg.content.clone()));
         Ok(())
     }
 }
@@ -225,4 +229,50 @@ async fn sans_serveur_discord_echec_borne_et_match_jouable(db: sqlx::PgPool) {
     assert!(error.contains("salons de la pré-saison impossibles à créer") && error.contains("Unknown Guild"), "{error}");
     assert!(fake.0.lock().unwrap().threads.is_empty());
     propose_slot(&s.db, m, caps[0], at("2027-01-20T20:00:00Z"), at(NOW), Origin::Site).await.unwrap();
+}
+
+/// Défi annulé puis relancé : silence de 24 h seulement si un message est réellement parti.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn silence_apres_annulation_seulement_si_un_message_est_parti(db: sqlx::PgPool) {
+    let W { s, fake, env, teams, caps } = world(db).await;
+    let mut handlers = Registry::new();
+    register(&mut handlers, Arc::new(env), Arc::new(fake.clone()));
+    let (_stop, rx) = tokio::sync::watch::channel(false);
+    let bot = || async {
+        process_batch(&s.db, &handlers, &rx).await.unwrap();
+        fake.0.lock().unwrap().dms.len()
+    };
+    let challenge = |now: &str| {
+        let (db, now) = (s.db.clone(), at(now));
+        async move { create_challenge(&db, teams[0], teams[1], caps[0], now).await.unwrap() }
+    };
+    let cancel = |c: Uuid| {
+        let db = s.db.clone();
+        async move { cancel_challenge(&db, c, caps[0], at(NOW)).await.unwrap() }
+    };
+    // Annulé avant le passage du bot : événement ignoré, le suivant prévient.
+    cancel(challenge("2027-01-05T12:00:00Z").await).await;
+    assert_eq!(bot().await, 0);
+    // Messages privés fermés : rien n'est parti non plus.
+    fake.0.lock().unwrap().dms_closed = true;
+    let c = challenge("2027-01-05T12:01:00Z").await;
+    assert_eq!(bot().await, 0);
+    cancel(c).await;
+    fake.0.lock().unwrap().dms_closed = false;
+    let c = challenge("2027-01-05T12:02:00Z").await;
+    assert_eq!(bot().await, 1);
+    // Message parti : silence pendant 24 h, même en relançant plusieurs fois.
+    cancel(c).await;
+    for now in ["2027-01-05T12:03:00Z", "2027-01-06T12:01:59Z"] {
+        let c = challenge(now).await;
+        assert_eq!(bot().await, 1, "{now}");
+        cancel(c).await;
+    }
+    // 24 h après le défi qui a prévenu : les défis silencieux ne prolongent rien.
+    let c = challenge("2027-01-06T12:02:00Z").await;
+    assert_eq!(bot().await, 2);
+    // Une revanche après un match accepté n'est pas une relance.
+    accept_challenge(&s.db, c, caps[1], at("2027-01-06T12:03:00Z")).await.unwrap();
+    challenge("2027-01-06T12:04:00Z").await;
+    assert_eq!(bot().await, 3);
 }

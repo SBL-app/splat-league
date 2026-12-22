@@ -17,11 +17,15 @@ use crate::jobs::week_start::{ThreadGateway, config_text, day, open_thread, zone
 use crate::match_thread::first_message_buttons;
 use crate::messages::{Message, Messenger, neutralize};
 
+/// Valeur de `bot_events.discord_message_id` après un message privé (son identifiant n'est pas connu).
+const DM_SENT: &str = "dm";
+
 /// `challenge.created` `{challenge_id}` : message privé aux capitaines de l'équipe défiée (jamais dans un fil : il
-/// contient une autre équipe). Rien si le défi n'est plus en attente.
+/// contient une autre équipe). Rien si le défi n'est plus en attente, ni si l'équipe a déjà reçu un message pour un défi
+/// annulé puis relancé. L'envoi réussi est noté sur l'événement : lui seul compte pour ce silence.
 pub async fn handle_created<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
     let Some(c) = challenge_notice(&env.db, payload_id(ev, "challenge_id")?).await? else { return Ok(()) };
-    if c.status != ChallengeStatus::Pending {
+    if c.status != ChallengeStatus::Pending || c.already_notified || event_message(&env.db, ev.id).await?.is_some() {
         return Ok(());
     }
     let mut text = format!(
@@ -33,7 +37,9 @@ pub async fn handle_created<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -> any
         text += &format!("\n{url}");
     }
     let captains = team_target(&env.db, c.challenged_id).await?.captains;
-    notify_captains(env, None, &captains, &text).await;
+    if notify_captains(env, None, &captains, &text).await {
+        set_event_message(&env.db, ev.id, DM_SENT).await?;
+    }
     Ok(())
 }
 

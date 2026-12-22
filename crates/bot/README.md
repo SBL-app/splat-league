@@ -132,7 +132,7 @@ Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseaso
 
 | Événement | Émis par | Effet |
 |---|---|---|
-| `challenge.created` `{challenge_id}` | `create_challenge` | Message privé aux capitaines de l'équipe défiée, avec le lien vers la page de l'équipe ; rien si le défi n'est plus en attente. Pas émis si la même équipe a lancé puis annulé un défi à la même adversaire dans les 24 h |
+| `challenge.created` `{challenge_id}` | `create_challenge` | Message privé aux capitaines de l'équipe défiée, avec le lien vers la page de l'équipe ; rien si le défi n'est plus en attente. Rien non plus si un message est réellement parti (noté dans `bot_events.discord_message_id`) pour un défi annulé de la même équipe vers la même adversaire, créé dans les 24 h précédentes |
 | `challenge.accepted` `{match_id}` | `accept_challenge` | Fil privé `<A> vs <B> — match libre` (mêmes membres et boutons qu'un match normal, sans report), puis annonce dans `#matchs-de-la-semaine` de la pré-saison |
 
 Le conteneur de pré-saison est créé sans `division.created` : ses salons sont créés au premier match libre accepté

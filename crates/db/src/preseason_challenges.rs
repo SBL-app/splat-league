@@ -17,7 +17,7 @@ use crate::week_config::week_config_on;
 use crate::{ChallengeStatus, Db, Error, MatchStatus, Result, Ts, ts};
 
 /// Contre le harcèlement par message privé : après un refus, l'équipe refusée attend ce délai avant de redéfier la même
-/// adversaire ; après une annulation, un nouveau défi dans ce délai ne renvoie pas de message.
+/// adversaire ; un défi relancé dans ce délai après une annulation ne renvoie pas de message (voir [`ChallengeNotice`]).
 const QUIET_PERIOD: SignedDuration = SignedDuration::from_hours(24);
 
 /// Semaine de pré-saison en cours et fin de la pré-saison.
@@ -75,24 +75,21 @@ async fn check_teams(conn: &mut PgConnection, challenger: Uuid, challenged: Uuid
 }
 
 /// Un capitaine de `challenger` défie `challenged`. Refusé pendant [`QUIET_PERIOD`] après un refus de `challenged`
-/// (qui peut, elle, défier). Enfile `challenge.created` `{challenge_id}`, sauf si `challenger` a déjà lancé puis annulé
-/// un défi à la même équipe dans ce délai.
+/// (qui peut, elle, défier). Enfile `challenge.created` `{challenge_id}`.
 pub async fn create_challenge(db: &Db, challenger: Uuid, challenged: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<Uuid> {
     let mut tx = db.begin().await?;
     assert_captain(&mut tx, by_user_id, challenger).await?;
     let (org, _) = check_teams(&mut tx, challenger, challenged, now).await?;
-    let since = now - QUIET_PERIOD;
-    let recent = sqlx::query!(
-        r#"select max(decided_at) filter (where status = 'declined' and decided_at > $3) as "declined_at: Ts",
-                  count(*) filter (where status = 'cancelled' and created_at > $3) > 0 as "cancelled!"
-           from preseason_challenges where challenger_id = $1 and challenged_id = $2"#,
+    let declined_at = sqlx::query_scalar!(
+        r#"select max(decided_at) as "at: Ts" from preseason_challenges
+           where challenger_id = $1 and challenged_id = $2 and status = 'declined' and decided_at > $3"#,
         challenger,
         challenged,
-        ts(since) as _
+        ts(now - QUIET_PERIOD) as _
     )
     .fetch_one(&mut *tx)
     .await?;
-    if let Some(at) = recent.declined_at {
+    if let Some(at) = declined_at {
         let tz = TimeZone::get(&load_organization(&mut tx, org).await?.timezone).unwrap_or(TimeZone::UTC);
         let until = (at.to_jiff() + QUIET_PERIOD).to_zoned_datetime(tz);
         return Err(Error::ChallengeCooldown(format!(
@@ -118,9 +115,7 @@ pub async fn create_challenge(db: &Db, challenger: Uuid, challenged: Uuid, by_us
         Some(d) if d.constraint() == Some("preseason_challenges_pending_pair") => Error::ChallengeExists,
         _ => e.into(),
     })?;
-    if !recent.cancelled {
-        enqueue_bot_event(&mut tx, org, "challenge.created", &serde_json::json!({ "challenge_id": id })).await?;
-    }
+    enqueue_bot_event(&mut tx, org, "challenge.created", &serde_json::json!({ "challenge_id": id })).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -331,17 +326,26 @@ pub struct ChallengeNotice {
     pub challenger: String,
     pub challenged: String,
     pub challenged_id: Uuid,
+    /// Un message privé est réellement parti (`bot_events.discord_message_id`) pour un défi annulé de la même équipe vers
+    /// la même adversaire, créé moins de [`QUIET_PERIOD`] avant celui-ci.
+    pub already_notified: bool,
 }
 
 pub async fn challenge_notice(db: &Db, id: Uuid) -> Result<Option<ChallengeNotice>> {
     Ok(sqlx::query_as!(
         ChallengeNotice,
-        r#"select c.status as "status: _", ta.name as challenger, tb.name as challenged, c.challenged_id
+        r#"select c.status as "status: _", ta.name as challenger, tb.name as challenged, c.challenged_id,
+                  exists (select 1 from preseason_challenges p
+                          join bot_events e on e.kind = 'challenge.created' and e.payload->>'challenge_id' = p.id::text
+                          where p.challenger_id = c.challenger_id and p.challenged_id = c.challenged_id and p.id <> c.id
+                            and p.status = 'cancelled' and e.discord_message_id is not null
+                            and p.created_at > c.created_at - make_interval(secs => $2)) as "already_notified!"
            from preseason_challenges c
            join season_teams sa on sa.id = c.challenger_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = c.challenged_id join teams tb on tb.id = sb.team_id
            where c.id = $1"#,
-        id
+        id,
+        QUIET_PERIOD.as_secs_f64()
     )
     .fetch_optional(db)
     .await?)
