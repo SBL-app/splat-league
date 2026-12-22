@@ -1,3 +1,4 @@
-//! Pré-saison : règles pures du SPEC §16 et de l'ADR 0004.
+//! Pré-saison : seeding du staff, matchs de niveau proche et Elo (SPEC §16, ADR 0004).
 
 pub mod pairing;
+pub mod rating;
