@@ -1,5 +1,7 @@
 -- Pré-saison par seeding (#222, SPEC §16, ADR 0004) : premier seeding, brouillons, origine et intention des matchs,
 -- défis de match libre. Expand seulement : colonnes nullables, ignorées par le code des rondes suisses.
+-- Une transaction longue tient un verrou : échouer (le déploiement s'arrête) plutôt que bloquer le site.
+SET LOCAL lock_timeout = '5s';
 CREATE TYPE "public"."match_origin" AS ENUM('proposed', 'free');
 CREATE TYPE "public"."match_intent" AS ENUM('confirm_level', 'test_limit');
 CREATE TYPE "public"."challenge_status" AS ENUM('pending', 'accepted', 'declined', 'cancelled');
