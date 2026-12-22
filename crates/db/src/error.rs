@@ -155,16 +155,20 @@ pub enum Error {
     PreseasonNotEnabled,
     #[error("la pré-saison n'existe pas pour cette saison (ou cette ronde)")]
     PreseasonMissing,
-    #[error("la ronde de pré-saison a déjà des matchs ou un bye")]
-    PreseasonRoundExists,
-    #[error("la ronde précédente de la pré-saison n'a pas été générée")]
-    PreseasonPreviousRoundMissing,
-    #[error("régénération impossible : un match de la ronde est déjà planifié")]
-    PreseasonRoundNotEmpty,
-    #[error("régénération impossible : une ronde suivante est déjà générée")]
-    PreseasonLaterRoundExists,
-    #[error("appariement de pré-saison impossible : {0}")]
-    PreseasonPairing(splat_core::swiss::pairing::SwissPairingError),
+    #[error("le premier seeding n'est pas enregistré")]
+    PreseasonSeedingMissing,
+    #[error("premier seeding figé : une semaine de pré-saison est déjà publiée")]
+    PreseasonSeedingFrozen,
+    #[error("semaine de pré-saison déjà publiée")]
+    PreseasonWeekPublished,
+    #[error("cette semaine de pré-saison est terminée")]
+    PreseasonWeekOver,
+    #[error("aucun match proposé dans cette semaine : rien à publier")]
+    PreseasonDraftEmpty,
+    #[error("échange impossible : {0}")]
+    PreseasonSwap(&'static str),
+    #[error("matchs de pré-saison impossibles à proposer : {0}")]
+    PreseasonProposal(#[from] splat_core::preseason::pairing::ProposalError),
     #[error("aucune pré-saison en cours : les matchs libres ne sont pas ouverts")]
     PreseasonNotInProgress,
     #[error("une équipe ne peut pas se défier elle-même")]

@@ -155,7 +155,7 @@ impl Seed {
         .unwrap()
     }
 
-    /// Match validé (ou forfait si `forfeit`), manches 1..n gagnées par `winners`.
+    /// Match validé (ou forfait si `forfeit`), manches 1..n gagnées par `winners`. En pré-saison, publie la semaine.
     pub async fn played_match(
         &self,
         division: Uuid,
@@ -185,10 +185,22 @@ impl Seed {
         .fetch_one(&self.db)
         .await
         .unwrap();
+        if kind == "preseason" {
+            self.publish(week).await;
+        }
         for (i, w) in winners.chars().enumerate() {
             self.game(id, i as i32 + 1, "SZ", "scorch-gorge", &w.to_string()).await;
         }
         id
+    }
+
+    /// Semaine de pré-saison publiée : ses matchs sont visibles.
+    pub async fn publish(&self, week: Uuid) {
+        sqlx::query("update weeks set published_at = coalesce(published_at, starts_at) where id = $1")
+            .bind(week)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     pub async fn game(&self, m: Uuid, number: i32, mode: &str, stage: &str, winner: &str) {

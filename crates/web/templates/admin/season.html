@@ -22,7 +22,7 @@
 <section class="preseason-admin" aria-labelledby="pre-saison">
   <h2 id="pre-saison">Pré-saison</h2>
   <form method="post" action="/admin/saisons/{{ sid }}/pre-saison" class="stack">
-    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison (rondes suisses)</label>
+    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison</label>
     {% call ui::field(label="Nombre de rondes", for_id="ps-rounds", hint=format!("Suggéré : {} pour {} équipe(s) inscrite(s) (⌈log₂ N⌉).", ps.suggested, ps.team_count)) %}
     <input id="ps-rounds" name="rounds" type="number" min="1" value="{% if let Some(c) = ps.config %}{{ c.rounds }}{% else %}{{ ps.suggested }}{% endif %}" aria-describedby="ps-rounds-hint">
     {% endcall %}
@@ -36,27 +36,28 @@
     {% call ui::button() %}Enregistrer la pré-saison{% endcall %}
   </form>
   {% if ps.config.is_some() %}
-  <h3>Rondes</h3>
+  <h3>Semaines</h3>
+  <p>Les matchs proposés restent un brouillon, réservé au staff, jusqu'à leur publication. Le premier seeding doit être enregistré avant.</p>
   {% if ps.rounds.is_empty() %}
   <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/1">
-    {% call ui::button(name="op", value="generer") %}Générer la ronde 1{% endcall %}
+    {% call ui::button(name="op", value="generer") %}Générer le brouillon de la semaine 1{% endcall %}
   </form>
   {% endif %}
   <ul class="preseason-rounds">
     {% for r in ps.rounds %}
     <li>
-      <strong>Ronde {{ r.index }}</strong> — {{ r.starts }}
-      {% if r.generated %}
+      <strong>Semaine {{ r.index }}</strong> — {{ r.starts }}
+      {% if r.published %}<span class="preseason-reason">Publiée.</span>
+      {% else %}
       <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
-        {% call ui::button(variant="secondary", disabled=r.locked || r.later, name="op", value="regenerer") %}Régénérer{% endcall %}
+        {% if r.drafted %}
+        {% call ui::button(name="op", value="publier") %}Publier{% endcall %}
+        {% call ui::button(variant="secondary", name="op", value="generer") %}Refaire le brouillon{% endcall %}
+        {% else %}
+        {% call ui::button(name="op", value="generer") %}Générer le brouillon{% endcall %}
+        {% endif %}
       </form>
-      {% if r.locked %}<span class="preseason-reason">Régénération impossible : un match de la ronde est déjà planifié.</span>
-      {% else if r.later %}<span class="preseason-reason">Régénération impossible : une ronde suivante est déjà générée.</span>{% endif %}
-      {% else if r.next %}
-      <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
-        {% call ui::button(name="op", value="generer") %}Générer{% endcall %}
-      </form>
-      {% else %}<span class="preseason-reason">À générer après la ronde {{ r.index - 1 }}.</span>{% endif %}
+      {% endif %}
     </li>
     {% endfor %}
   </ul>

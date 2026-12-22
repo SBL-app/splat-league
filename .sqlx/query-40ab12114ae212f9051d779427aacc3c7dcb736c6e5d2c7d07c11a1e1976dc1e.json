@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id, w.index, m.preseason_origin as \"origin: MatchOrigin\" from matches m join weeks w on w.id = m.week_id\n           join divisions d on d.id = m.division_id where d.season_id = $1 and d.kind = 'preseason'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "origin: MatchOrigin",
+        "type_info": {
+          "Custom": {
+            "name": "match_origin",
+            "kind": {
+              "Enum": [
+                "proposed",
+                "free"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "preseason_origin"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "40ab12114ae212f9051d779427aacc3c7dcb736c6e5d2c7d07c11a1e1976dc1e"
+}

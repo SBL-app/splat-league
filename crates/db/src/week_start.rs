@@ -35,7 +35,7 @@ pub async fn weeks_to_announce(db: &Db, now: jiff::Timestamp) -> Result<Vec<Week
            join organizations o on o.id = w.organization_id
            where s.status = 'running' and d.kind = 'division' and w.starts_at <= $1 and w.ends_at >= $1
              and (w.announced_at is null
-                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null))
+                  or exists (select 1 from matches m where m.week_id = w.id and m.discord_thread_id is null and match_visible(m)))
            order by w.starts_at, w.division_id"#,
         crate::ts(now) as _
     )
@@ -73,7 +73,7 @@ pub async fn week_matches(db: &Db, week_id: Uuid) -> Result<Vec<WeekMatch>> {
            from matches m join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
-           where m.week_id = $1
+           where m.week_id = $1 and match_visible(m)
            order by m.scheduled_at nulls last, ta.name, m.id"#,
         week_id
     )
@@ -96,9 +96,10 @@ pub async fn match_thread_members(db: &Db, match_id: Uuid) -> Result<Vec<String>
         r#"select u.discord_id as "discord_id!" from (
              select r.user_id, 0 as ord from matches m
              join roster_entries r on r.season_team_id in (m.team_a_id, m.team_b_id) and r.left_at is null
-             where m.id = $1
+             where m.id = $1 and match_visible(m)
              union
-             select s.user_id, 1 from matches m join division_staff s on s.division_id = m.division_id where m.id = $1
+             select s.user_id, 1 from matches m join division_staff s on s.division_id = m.division_id
+             where m.id = $1 and match_visible(m)
            ) x join users u on u.id = x.user_id
            group by u.discord_id order by min(x.ord), u.discord_id"#,
         match_id
@@ -116,7 +117,7 @@ pub async fn current_match_threads(db: &Db, now: jiff::Timestamp) -> Result<Vec<
            join weeks w on w.id = m.week_id
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
-           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration'))
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m)
              and m.discord_thread_id is not null and w.starts_at <= $1
              and case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end >= $1
            order by m.id"#,
@@ -177,7 +178,7 @@ pub async fn match_thread(db: &Db, match_id: Uuid) -> Result<Option<MatchThread>
                   m.discord_score_message_id as score_message_id,
                   (w.kind <> 'catchup' and m.kind not in ('playoff', 'preseason')) as "postponable!"
            from matches m join weeks w on w.id = m.week_id join organizations o on o.id = m.organization_id
-           where m.id = $1"#,
+           where m.id = $1 and match_visible(m)"#,
         match_id
     )
     .fetch_optional(db)

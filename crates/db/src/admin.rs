@@ -387,9 +387,16 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
+    let division = create_division_on(&mut tx, &season, name, rank).await?;
+    tx.commit().await?;
+    Ok(division)
+}
+
+/// Corps de [`create_division`], dans la transaction de l'appelant.
+pub(crate) async fn create_division_on(conn: &mut PgConnection, season: &Season, name: &str, rank: i32) -> Result<Division> {
     let taken =
-        sqlx::query_scalar!("select exists (select 1 from divisions where season_id = $1 and rank = $2)", season_id, rank)
-            .fetch_one(&mut *tx)
+        sqlx::query_scalar!("select exists (select 1 from divisions where season_id = $1 and rank = $2)", season.id, rank)
+            .fetch_one(&mut *conn)
             .await?;
     if taken == Some(true) {
         return Err(Error::RankTaken(rank));
@@ -397,15 +404,14 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     let id = sqlx::query_scalar!(
         "insert into divisions (organization_id, season_id, name, rank) values ($1, $2, $3, $4) returning id",
         season.organization_id,
-        season_id,
+        season.id,
         name,
         rank
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
-    let division = load_division(&mut tx, id).await?;
-    enqueue_bot_event(&mut tx, season.organization_id, "division.created", &serde_json::json!({ "division_id": id })).await?;
-    tx.commit().await?;
+    let division = load_division(conn, id).await?;
+    enqueue_bot_event(conn, season.organization_id, "division.created", &serde_json::json!({ "division_id": id })).await?;
     Ok(division)
 }
 
@@ -507,11 +513,15 @@ pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
 }
 
 /// Supprime semaines et matchs d'une division tant qu'aucun match n'a quitté l'état « non planifié ».
-/// Renvoie (semaines, matchs) supprimés.
+/// Renvoie (semaines, matchs) supprimés. Jamais le conteneur de pré-saison : ses matchs libres seraient perdus.
 pub async fn clear_division_schedule(db: &Db, division_id: Uuid) -> Result<(u64, u64)> {
     let mut tx = db.begin().await?;
     let division = load_division(&mut tx, division_id).await?;
     editable(load_season(&mut tx, division.season_id).await?.status)?;
+    // Rang 0 : conteneur de pré-saison (CHECK `divisions_rank`).
+    if division.rank == 0 {
+        return Err(Error::DivisionNotFound);
+    }
     let started = sqlx::query_scalar!(
         "select exists (select 1 from matches where division_id = $1 and status <> $2)",
         division_id,

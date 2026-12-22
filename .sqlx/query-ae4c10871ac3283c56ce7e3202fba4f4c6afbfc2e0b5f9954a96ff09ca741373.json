@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update season_teams set preseason_seed = null where season_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae4c10871ac3283c56ce7e3202fba4f4c6afbfc2e0b5f9954a96ff09ca741373"
+}

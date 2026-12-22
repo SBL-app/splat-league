@@ -219,7 +219,8 @@ async fn delai_apres_un_refus(db: PgPool) {
 async fn echeance_a_la_fin_de_la_pre_saison(db: PgPool) {
     let (s, _, a, b) = setup(db).await;
     let free = accepted(&s, &a, &b, MERCREDI).await;
-    // Match de la semaine 1, sans origine libre : échéance de sa semaine, inchangée.
+    // Match de la semaine 1 publiée, sans origine libre : échéance de sa semaine, inchangée.
+    sqlx::query("update weeks set published_at = now()").execute(&s.db).await.unwrap();
     let normal: Uuid = sqlx::query_scalar(
         "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind)
          select organization_id, division_id, week_id, week_id, team_a_id, team_b_id, 'preseason' from matches where id = $1 returning id",
@@ -255,6 +256,68 @@ async fn echeance_a_la_fin_de_la_pre_saison(db: PgPool) {
     assert!(v.status == MatchStatus::NotPlayed && v.score.is_none());
     assert_eq!(s.events().await.len(), before, "aucun événement");
     assert_eq!(s.count("select count(*) from postponements").await, 0);
+}
+
+/// Dernière semaine en brouillon, saison en inscription, un match proposé et un match libre entre les mêmes équipes :
+/// côté joueurs, seul le match libre existe.
+#[sqlx::test]
+async fn semaine_en_brouillon_seul_le_match_libre_est_visible(db: PgPool) {
+    use splat_db::public::{division_schedule, match_page};
+    use splat_db::reminders::reminder_candidates;
+    use splat_db::stats::{Phase, StatsScope, team_stats};
+    const JEUDI: &str = "2027-01-21T12:00:00Z";
+    let (s, season, a, b) = setup(db).await;
+    let db = &s.db;
+    let free = accepted(&s, &a, &b, JEUDI).await;
+    let draft: Uuid = sqlx::query_scalar(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind,
+                              preseason_origin, preseason_intent)
+         select organization_id, division_id, week_id, week_id, team_a_id, team_b_id, 'preseason', 'proposed', 'test_limit'
+         from matches where id = $1 returning id",
+    )
+    .bind(free)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    // Un fil et une heure aux deux : seule la visibilité les distingue.
+    sqlx::query("update matches set discord_thread_id = id::text").execute(db).await.unwrap();
+    let set = async |status: &'static str| {
+        sqlx::query("update matches set status = $1::match_status, scheduled_at = '2027-01-21T12:30:00Z'")
+            .bind(status)
+            .execute(db)
+            .await
+            .unwrap();
+    };
+
+    let container: Uuid =
+        sqlx::query_scalar("select id from divisions where season_id = $1").bind(season).fetch_one(db).await.unwrap();
+    let weeks = division_schedule(db, container).await.unwrap().unwrap().weeks;
+    assert_eq!(weeks.iter().flat_map(|w| &w.matches).map(|m| m.id).collect::<Vec<_>>(), [free], "calendrier");
+    assert!(match_page(db, free).await.unwrap().is_some_and(|p| p.free));
+    assert!(match_page(db, draft).await.unwrap().is_none(), "page de match");
+    let mine = team_challenges(db, a.st, at(JEUDI)).await.unwrap().unwrap().matches;
+    assert_eq!(mine.iter().map(|m| m.id).collect::<Vec<_>>(), [free], "page de l'équipe");
+    assert!(free_match_notice(db, draft).await.unwrap().is_none(), "fil d'un match libre");
+
+    let ids = nudge_candidates(db, at(JEUDI)).await.unwrap().iter().map(|c| c.match_id).collect::<Vec<_>>();
+    assert_eq!(ids, [free], "relance");
+    let ids = current_match_threads(db, at(JEUDI)).await.unwrap().iter().map(|t| t.0).collect::<Vec<_>>();
+    assert_eq!(ids, [free], "membres des fils");
+    set("scheduled").await;
+    let ids = reminder_candidates(db, at(JEUDI)).await.unwrap().iter().map(|c| c.match_id).collect::<Vec<_>>();
+    assert_eq!(ids, [free], "rappel");
+    assert_eq!(preseason_matches_past_deadline(db, at(APRES)).await.unwrap(), [free], "échéance");
+    assert!(matches!(apply_deadline(db, draft, at(APRES)).await, Err(Error::MatchNotFound)));
+
+    for m in [free, draft] {
+        for n in 1..=4 {
+            s.game(m, n, "SZ", "scorch-gorge", "A").await;
+        }
+    }
+    set("validated").await;
+    let team: Uuid = sqlx::query_scalar("select team_id from season_teams where id = $1").bind(a.st).fetch_one(db).await.unwrap();
+    let scope = StatsScope { organization_id: s.org, season_id: Some(season), phase: Some(Phase::Preseason) };
+    assert_eq!(team_stats(db, scope, team).await.unwrap().overall.played, 4, "statistiques : les manches du match libre seul");
 }
 
 /// Compte pour le minimum de matchs, revanches comprises ; un match non joué ne compte pas.

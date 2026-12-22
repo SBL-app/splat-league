@@ -22,13 +22,35 @@ use crate::preseason::{History, container_id, history, preseason_standings, prev
 use crate::teams::{RosterMember, team_roster};
 use crate::{Db, Error, Result, SeasonStatus, SqlDate};
 
-/// Effet d'un appel à [`validate_season_placement`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Effet d'un appel à [`validate_season_placement`] ou [`crate::second_seeding::validate_second_seeding`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlacementOutcome {
     /// Équipes placées (ou déplacées) dans une division.
     pub placed: usize,
     /// Équipes remises « à placer ».
     pub unplaced: usize,
+    /// Second seeding seulement : divisions (id, nom) hors du nouveau découpage, par rang. Vides mais conservées : à
+    /// supprimer à la main, une saison ne démarre pas avec une division vide.
+    pub empty_divisions: Vec<(Uuid, String)>,
+}
+
+/// Minimum de matchs : 0 si la pré-saison n'est pas obligatoire, ⌈semaines / 2⌉ si aucun n'est configuré.
+pub(crate) fn required_matches(weeks: i32, required: bool, min_matches: Option<i32>) -> i64 {
+    match (required, min_matches) {
+        (false, _) => 0,
+        (true, Some(m)) => m as i64,
+        (true, None) => default_min_preseason_matches(weeks as usize) as i64,
+    }
+}
+
+pub(crate) fn eligibility_of(
+    roster_size: i64,
+    played_matches: i64,
+    min_matches: i64,
+    forced: bool,
+) -> Result<EligibilityVerdict> {
+    check_preseason_eligibility(&EligibilityInput { registered: true, roster_size, played_matches, min_matches, forced })
+        .map_err(|e| Error::InvalidSetting(e.to_string()))
 }
 
 /// Proposition de placement calculée depuis l'état de la pré-saison. Ne modifie rien.
@@ -59,13 +81,9 @@ pub async fn propose_season_placement(db: &Db, season_id: Uuid, division_sizes: 
             teams.iter().map(|t| (t.id, EligibilityVerdict::Eligible { forced: false })).collect(),
         ),
         Some(rounds) => {
-            let min_matches = match (s.preseason_required, s.preseason_min_matches) {
-                (false, _) => 0,
-                (true, Some(m)) => m as i64,
-                (true, None) => default_min_preseason_matches(rounds as usize) as i64,
-            };
+            let min_matches = required_matches(rounds, s.preseason_required, s.preseason_min_matches);
             let h = match container_id(&mut conn, season_id).await? {
-                Some(c) => history(&mut conn, c, None).await?,
+                Some(c) => history(&mut conn, c).await?,
                 None => History::default(),
             };
             let ids: Vec<Uuid> = teams.iter().map(|t| t.id).collect();
@@ -74,15 +92,7 @@ pub async fn propose_season_placement(db: &Db, season_id: Uuid, division_sizes: 
             let mut eligibility = HashMap::new();
             for r in &rows {
                 let Some(t) = by_id.get(&r.team_id) else { continue };
-                let verdict = check_preseason_eligibility(&EligibilityInput {
-                    registered: true,
-                    roster_size: t.size,
-                    played_matches: r.played as i64,
-                    min_matches,
-                    forced: t.preseason_forced,
-                })
-                .map_err(|e| Error::InvalidSetting(e.to_string()))?;
-                eligibility.insert(r.team_id, verdict);
+                eligibility.insert(r.team_id, eligibility_of(t.size, r.played as i64, min_matches, t.preseason_forced)?);
             }
             let standings =
                 rows.iter().map(|r| PlacementStanding { team_id: r.team_id, rank: r.rank, played: r.played }).collect();
@@ -113,7 +123,7 @@ pub async fn validate_season_placement(
     }
     let (placed, unplaced) = assign_in_tx(&mut tx, &season, assignments).await?;
     tx.commit().await?;
-    Ok(PlacementOutcome { placed, unplaced })
+    Ok(PlacementOutcome { placed, unplaced, ..Default::default() })
 }
 
 /// Forçage d'éligibilité par l'admin (#6 US 19) : contourne le minimum de matchs, pas le roster minimum.
@@ -301,7 +311,8 @@ pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uui
         })
         .collect::<Result<_>>()?;
     let byes = sqlx::query_scalar!(
-        "select w.index from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1 and b.season_team_id = $2",
+        "select w.index from preseason_byes b join weeks w on w.id = b.week_id
+         where w.division_id = $1 and b.season_team_id = $2 and w.published_at is not null",
         container,
         season_team_id
     )

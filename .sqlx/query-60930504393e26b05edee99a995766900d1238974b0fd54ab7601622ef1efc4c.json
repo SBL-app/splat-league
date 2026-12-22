@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update preseason_byes set season_team_id = $2 where week_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "60930504393e26b05edee99a995766900d1238974b0fd54ab7601622ef1efc4c"
+}

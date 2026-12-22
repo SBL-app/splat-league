@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select w.index, w.starts_at as \"starts_at: crate::Ts\",\n                  (w.drafted_at is not null or w.published_at is not null) as \"drafted!\",\n                  (w.published_at is not null) as \"published!\"\n           from weeks w join divisions d on d.id = w.division_id\n           where d.season_id = $1 and d.kind = 'preseason' order by w.index",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "starts_at: crate::Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "drafted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "published!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "91aace8f11a2fe4e046b6e64cb53256ad2dd1cabd1031cc082b207b9bdedf180"
+}

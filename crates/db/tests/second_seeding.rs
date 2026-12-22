@@ -1,0 +1,154 @@
+//! Comparaison prévu / actuel et validation du second seeding (#223).
+mod common;
+
+use common::{Seed, at};
+use splat_core::{Game, Mode, Side};
+use splat_db::preseason::{create_preseason, generate_week_draft};
+use splat_db::preseason_placement::PlacementOutcome;
+use splat_db::scores::{Outcome, staff_set_result};
+use splat_db::second_seeding::*;
+use splat_db::seeding::save_first_seeding;
+use splat_db::{Error, MatchOrigin};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn setup(db: PgPool, sizes: &[usize]) -> (Seed, Uuid, Vec<Uuid>, Uuid, Uuid) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-02-01").await;
+    sqlx::query(
+        "update seasons set preseason_rounds = 2, preseason_first_monday = '2027-01-04', preseason_required = true where id = $1",
+    )
+    .bind(season)
+    .execute(&s.db)
+    .await
+    .unwrap();
+    let mut teams = vec![];
+    for i in 0..sizes.iter().sum() {
+        teams.push(s.team_with_players(season, &format!("T{i}"), None, 4).await.0);
+    }
+    let container = create_preseason(&s.db, season).await.unwrap().division_id;
+    let week = sqlx::query_scalar("select id from weeks where index = 1").fetch_one(&s.db).await.unwrap();
+    save_first_seeding(&s.db, season, &teams, sizes).await.unwrap();
+    (s, season, teams, container, week)
+}
+
+fn elo(c: &SeedingComparison, t: Uuid) -> f64 {
+    c.teams.iter().find(|x| x.season_team_id == t).unwrap().elo
+}
+
+#[sqlx::test]
+async fn comparaison_et_correction_d_un_score(db: PgPool) {
+    let (s, season, t, container, week) = setup(db, &[2, 2]).await;
+    let compare = async || seeding_comparison(&s.db, season).await.unwrap();
+    let start = compare().await;
+    assert_eq!(start.teams.iter().map(|x| x.season_team_id).collect::<Vec<_>>(), t, "sans match : le classement prévu");
+    assert_eq!(start.teams[0].ineligible.as_deref(), Some("0 match joué sur 1 requis"));
+
+    // T3 bat T0 (inattendu), T0 bat T1 (attendu), en match libre.
+    let upset = s.played_match(container, week, t[3], t[0], "preseason", "AAAA", None).await;
+    let free = s.played_match(container, week, t[0], t[1], "preseason", "AAABA", None).await;
+    sqlx::query("update matches set preseason_origin = 'free' where id = $1").bind(free).execute(&s.db).await.unwrap();
+    let c = compare().await;
+    let t0 = c.teams.iter().find(|x| x.season_team_id == t[0]).unwrap();
+    assert_eq!((t0.expected_rank, t0.expected_division, t0.ineligible.as_deref()), (1, 1, None));
+    let shown: Vec<_> = t0.matches.iter().map(|m| (m.match_id, m.unexpected, m.score, m.origin, m.week)).collect();
+    assert_eq!(shown, [(upset, true, Some((0, 4)), None, 1), (free, false, Some((4, 1)), Some(MatchOrigin::Free), 1)]);
+    assert_eq!(t0.matches[0].opponent_name, "T3");
+    assert!(elo(&c, t[3]) > elo(&start, t[3]) && elo(&c, t[0]) < elo(&start, t[0]));
+    for (i, x) in c.teams.iter().enumerate() {
+        assert_eq!((x.current_rank, x.current_division), (i + 1, i / 2 + 1));
+    }
+
+    // Score corrigé par le staff : l'Elo change à la lecture suivante.
+    let staff = s.user("staff").await;
+    let games = (1..=4).map(|number| Game { number, mode: Mode::SZ, stage: "scorch-gorge".into(), winner: Side::B }).collect();
+    staff_set_result(&s.db, upset, staff, Outcome::Games(games), None, at("2027-01-07T12:00:00Z")).await.unwrap();
+    let fixed = compare().await;
+    assert!(elo(&fixed, t[3]) < elo(&c, t[3]));
+    assert!(fixed.teams.iter().flat_map(|x| &x.matches).all(|m| !m.unexpected));
+
+    // Forfait : match joué, sans effet sur l'Elo. Brouillon : ni l'un ni l'autre.
+    let before = compare().await;
+    s.played_match(container, week, t[2], t[3], "preseason", "", Some("A")).await;
+    generate_week_draft(&s.db, season, 2, at("2027-01-05T12:00:00Z")).await.unwrap();
+    let after = compare().await;
+    for id in &t {
+        assert_eq!(elo(&after, *id), elo(&before, *id));
+    }
+    let t2 = after.teams.iter().find(|x| x.season_team_id == t[2]).unwrap();
+    assert_eq!((t2.matches.len(), t2.ineligible.as_deref()), (1, None));
+}
+
+#[sqlx::test]
+async fn validation_cree_les_divisions_manquantes(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[2, 2]).await;
+    let d1 = s.division(season, 1).await;
+    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes).await;
+    let placement = async || -> Vec<(Uuid, Option<i32>)> {
+        sqlx::query_as("select st.id, d.rank from season_teams st left join divisions d on d.id = st.division_id order by st.created_at, st.id")
+            .fetch_all(&s.db)
+            .await
+            .unwrap()
+    };
+    assert!(matches!(validate(&t, &[4, 1]).await, Err(Error::InvalidSetting(_))));
+
+    // Roster trop petit : tout ou rien, la division créée est annulée aussi.
+    let small = s.team_with_players(season, "Petite", None, 3).await.0;
+    let with_small = [t[0], t[1], small];
+    assert!(matches!(validate(&with_small, &[1, 2]).await, Err(Error::RosterTooSmall { .. })));
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 1);
+    assert!(s.events().await.is_empty());
+
+    let out = validate(&[t[3], t[1], t[0], t[2]], &[1, 3]).await.unwrap();
+    assert_eq!(out, PlacementOutcome { placed: 4, unplaced: 0, ..Default::default() });
+    assert_eq!(placement().await, [(t[0], Some(2)), (t[1], Some(2)), (t[2], Some(2)), (t[3], Some(1)), (small, None)]);
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division' and name = 'Division 2'").await, 1);
+    assert_eq!(s.events().await.len(), 1, "salons de la nouvelle division seulement");
+
+    // Absente de la liste : remise « à placer ». Rejouer ne recrée rien.
+    let out = validate(&[t[3], t[1], t[0]], &[1, 2]).await.unwrap();
+    assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1, ..Default::default() });
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 2);
+
+    // Limites d'`assign_season_teams` : calendrier généré, statut de la saison.
+    s.week(d1, 1, "regular").await;
+    assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::ScheduleExists)));
+    s.set_status(season, "running").await;
+    assert!(matches!(validate(&t, &[1, 1, 2]).await, Err(Error::SeasonNotEditable(_))), "pas de nouvelle division en saison");
+    for status in ["draft", "finished"] {
+        s.set_status(season, status).await;
+        assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::SeasonNotEditable(_))));
+    }
+}
+
+#[sqlx::test]
+async fn divisions_en_trop_signalees_et_conservees(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[3, 3]).await;
+    let mut divisions = vec![];
+    for rank in 1..=4 {
+        divisions.push(s.division(season, rank).await);
+    }
+    // D4 a une équipe avant la validation : elle est vidée, pas supprimée.
+    sqlx::query("update season_teams set division_id = $2 where id = $1")
+        .bind(t[0])
+        .bind(divisions[3])
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let out = validate_second_seeding(&s.db, season, &t, &[3, 3]).await.unwrap();
+    assert_eq!((out.placed, out.unplaced), (6, 0));
+    assert_eq!(out.empty_divisions, [(divisions[2], "D3".to_string()), (divisions[3], "D4".to_string())]);
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 4);
+    let left = "select count(*) from season_teams st join divisions d on d.id = st.division_id where d.rank > 2";
+    assert_eq!(s.count(left).await, 0);
+}
+
+#[sqlx::test]
+async fn sans_pre_saison(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = s.season("S1", "registration", "2027-02-01").await;
+    let a = s.team_with_players(season, "A", None, 4).await.0;
+    assert!(matches!(seeding_comparison(&s.db, season).await, Err(Error::PreseasonSeedingMissing)));
+    let out = validate_second_seeding(&s.db, season, &[a], &[1]).await.unwrap();
+    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
+}

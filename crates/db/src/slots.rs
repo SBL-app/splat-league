@@ -28,7 +28,7 @@ struct MatchRow {
     free: bool,
 }
 
-/// Verrouille le match pour la durée de la transaction et lit sa semaine actuelle.
+/// Verrouille le match pour la durée de la transaction et lit sa semaine actuelle. Un match en brouillon est introuvable.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow> {
     // Verrou seul d'abord : un `for update of m` sur la jointure ignorerait la ligne si un
     // concurrent change `week_id` (rattrapage), Postgres réévaluant avec l'ancienne semaine.
@@ -43,7 +43,7 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow>
                   case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as "deadline!: Ts",
                   m.preseason_origin is not distinct from 'free' as "free!"
            from matches m join weeks w on w.id = m.week_id
-           where m.id = $1"#,
+           where m.id = $1 and match_visible(m)"#,
         match_id
     )
     .fetch_optional(conn)
@@ -222,7 +222,7 @@ pub async fn match_slots(db: &Db, match_id: Uuid) -> Result<Vec<SlotView>> {
                 and re.season_team_id in (m.team_a_id, m.team_b_id)
            left join season_teams st on st.id = re.season_team_id
            left join teams t on t.id = st.team_id
-           where sp.match_id = $1
+           where sp.match_id = $1 and match_visible(m)
            order by sp.created_at desc, sp.id"#,
         match_id
     )
@@ -247,7 +247,7 @@ pub async fn open_slots_for_user(db: &Db, user_id: Uuid) -> Result<Vec<SlotView>
                 and re.season_team_id in (m.team_a_id, m.team_b_id)
            left join season_teams st on st.id = re.season_team_id
            left join teams t on t.id = st.team_id
-           where sp.status = 'open' and re.season_team_id is distinct from me.season_team_id
+           where sp.status = 'open' and match_visible(m) and re.season_team_id is distinct from me.season_team_id
            order by sp.starts_at, sp.id"#,
         user_id
     )

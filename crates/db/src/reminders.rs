@@ -30,7 +30,7 @@ pub async fn nudge_candidates(db: &Db, now: jiff::Timestamp) -> Result<Vec<Nudge
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = m.organization_id
-           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and m.status = 'unscheduled' and m.nudge_sent_at is null
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m) and m.status = 'unscheduled' and m.nudge_sent_at is null
              and m.discord_thread_id is not null and w.starts_at <= $1 and w.ends_at >= $1
            order by w.starts_at, m.id"#,
         crate::ts(now) as _
@@ -69,7 +69,7 @@ pub async fn reminder_candidates(db: &Db, now: jiff::Timestamp) -> Result<Vec<Re
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = m.organization_id
-           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and m.status = 'scheduled' and m.reminder_sent_at is null
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m) and m.status = 'scheduled' and m.reminder_sent_at is null
              and m.discord_thread_id is not null
              and m.scheduled_at - interval '1 hour' <= $1 and $1 < m.scheduled_at
            order by m.scheduled_at, m.id"#,

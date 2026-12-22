@@ -100,7 +100,8 @@ async fn forcage_et_byes(db: PgPool) {
     );
     let bye = "insert into preseason_byes (organization_id, week_id, season_team_id) values ((select organization_id from weeks where id = $1), $1, $2)";
     assert!(ok(&s.db, bye, &[w1, st]).await);
-    assert!(!ok(&s.db, bye, &[w2, st]).await, "un seul bye par équipe");
+    assert!(!ok(&s.db, bye, &[w1, st]).await, "un seul repos par semaine");
+    assert!(ok(&s.db, bye, &[w2, st]).await, "second repos permis (0019)");
 }
 
 /// Erreur PostgreSQL attendue : le nom de la contrainte violée.

@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with scoped as (\n             select m.id from matches m join divisions d on d.id = m.division_id\n             where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)\n               and ($3::text[] is null or m.kind::text = any($3)) and ($4::uuid is null or m.division_id = $4)\n           ), counts as (\n             select g.stage, 'played' as what from games g join scoped on scoped.id = g.match_id\n             union all\n             select pa.stage, pa.kind::text from pickban_actions pa join scoped on scoped.id = pa.match_id\n             where not pa.timed_out and pa.stage is not null\n           )\n           select stage as \"stage!\",\n                  count(*) filter (where what = 'played') as \"played!\",\n                  count(*) filter (where what = 'pick') as \"picked!\",\n                  count(*) filter (where what = 'ban') as \"banned!\"\n           from counts group by stage order by 2 desc, 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stage!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "played!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "picked!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "banned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "16116f104999e1af6b649d09914b50e621c0e9456db2c1d33be653c5ef128389"
+}

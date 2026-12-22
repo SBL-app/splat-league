@@ -199,7 +199,8 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
 }
 
 /// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé. Jamais fatal
-/// (échecs journalisés), renvoie `true` si au moins un message est parti : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
+/// (échecs journalisés) : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
+/// Renvoie `true` si au moins un message est parti.
 pub(crate) async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) -> bool {
     let captains: Vec<String> = captains.iter().filter(|c| user_mention(c).is_some()).cloned().collect();
     if let Some(thread) = thread {
@@ -265,6 +266,36 @@ pub async fn handle_team_no_link<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -
     Ok(())
 }
 
+/// `preseason.draft_ready` `{season_id, week, matches, warnings, retry?}` : brouillon des matchs proposés à relire et publier.
+/// Vide (`matches` = 0), il n'a pas pu être généré : `warnings` en donne la raison
+/// (`retry` : le bot réessaie de lui-même).
+pub async fn handle_draft_ready(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let season = payload_id(ev, "season_id")?;
+    let number = |k: &str| ev.payload.get(k).and_then(|v| v.as_i64()).with_context(|| format!("payload sans {k}"));
+    let (week, matches) = (number("week")?, number("matches")?);
+    let warnings = ev.payload.get("warnings").and_then(|v| v.as_array()).context("payload sans warnings")?;
+    let retry = ev.payload.get("retry").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut text = if retry {
+        format!(
+            "Pré-saison, semaine {week} : brouillon impossible à générer. Il le sera automatiquement une fois le problème corrigé."
+        )
+    } else if matches == 0 {
+        format!("Pré-saison, semaine {week} : aucun match proposé, brouillon à générer depuis le site.")
+    } else {
+        format!("Pré-saison, semaine {week} : brouillon de {matches} match(s) à relire puis publier.")
+    };
+    for (i, w) in warnings.iter().filter_map(|v| v.as_str()).enumerate() {
+        let line = format!("\n- {}", neutralize(w));
+        // Limite Discord : 2 000 caractères, lien et mentions compris.
+        if text.chars().count() + line.chars().count() > 1500 {
+            text += &format!("\n- et {} autre(s) avertissement(s)", warnings.len() - i);
+            break;
+        }
+        text += &line;
+    }
+    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}#pre-saison")).await
+}
+
 macro_rules! register_all {
     ($registry:expr, $env:expr, $( $kind:literal => $handler:path ),+ $(,)?) => {$(
         let env = $env.clone();
@@ -279,7 +310,7 @@ macro_rules! register_all {
 }
 pub(crate) use register_all;
 
-/// Enregistre les neuf gestionnaires dans le registre de la file d'événements.
+/// Enregistre les gestionnaires dans le registre de la file d'événements.
 pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
     register_all!(registry, env,
         "match.result_final" => handle_result_final,
@@ -291,5 +322,6 @@ pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>
         "season.tie_detected" => handle_tie_detected,
         "match.import_divergent" => handle_import_divergent,
         "team.no_nintendo_link" => handle_team_no_link,
+        "preseason.draft_ready" => handle_draft_ready,
     );
 }

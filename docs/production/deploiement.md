@@ -81,6 +81,15 @@ Si les images de ce SHA n'existent pas, `pull` échoue avant tout redémarrage. 
 (`docker-compose.prod.yml`, `deploy/`) et le script sont ceux de `main`, pas ceux de `ref` : un défaut introduit
 dans ces fichiers se corrige par une PR de revert, pas par `ref`.
 
+**Brouillon de pré-saison en cours** : avant de revenir à un commit antérieur à #232, vérifier qu'aucun n'existe.
+L'ancien code ne connaît pas la publication (`weeks.published_at`) et afficherait ces matchs aux joueurs. Si la requête
+renvoie une ligne, publier la semaine depuis le site, ou reporter le retour arrière :
+
+```sql
+select distinct w.id, w.index, w.starts_at from weeks w join matches m on m.week_id = w.id
+where w.kind = 'preseason' and w.published_at is null and m.preseason_origin = 'proposed';
+```
+
 ## Premier déploiement
 
 Fait par un humain, après fusion, une fois `production` protégé, les secrets partagés et le `.env` du serveur en

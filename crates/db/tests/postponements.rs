@@ -277,6 +277,9 @@ async fn echeance_preseason_non_joue_sans_autre_ecriture(db: PgPool) {
     let w = world(db).await;
     sqlx::query("update seasons set status = 'registration'").execute(&w.s.db).await.unwrap();
     let m = insert_match(&w.s, w.division, w.week, w.a, w.b, "preseason").await;
+    // Semaine publiée : un match proposé suit l'échéance de sa semaine (un match libre, celle de la pré-saison).
+    let publish = "update weeks set kind = 'preseason', published_at = now() where id = $1";
+    sqlx::query(publish).bind(w.week).execute(&w.s.db).await.unwrap();
     assert_eq!(apply_deadline(&w.s.db, m, at(AFTER)).await.unwrap(), Some(DeadlineOutcome::NotPlayed));
     assert_eq!(week_of(&w, m).await, (w.week, w.week, "not_played".into()));
     assert_eq!(w.s.count("select count(*) from postponements").await, 0);
