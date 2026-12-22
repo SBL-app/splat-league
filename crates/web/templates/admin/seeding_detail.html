@@ -1,0 +1,22 @@
+{% if let Some(c) = t.cmp %}
+<div class="seeding-compare">
+  <div>Prévue <strong>{{ self::nth(c.expected_rank.clone()) }}</strong> division {{ c.expected_division }}</div>
+  <div>Actuelle <strong>{{ self::nth(c.current_rank.clone()) }}</strong> zone division {{ c.current_division }}</div>
+</div>
+{% for (label, none, matches) in self.matches(c) %}
+{% if !matches.is_empty() || !none.is_empty() %}
+<h3>{{ label }} ({{ matches.len() }})</h3>
+<ul class="seeding-matches">
+  {% for m in matches.iter() %}
+  <li>
+    {% if let Some((a, b)) = m.score %}<a href="/matchs/{{ m.match_id }}" class="{% if a > b %}seeding-up{% else %}seeding-down{% endif %}">{% if a > b %}Victoire{% else %}Défaite{% endif %} {{ a }}-{{ b }}</a>{% if m.status == splat_db::MatchStatus::Forfeit %} (forfait){% endif %}{% else %}<a href="/matchs/{{ m.match_id }}">Match</a> {% call badges::match_status_badge(m.status) %}{% endcall %}{% endif %}
+    contre {{ m.opponent_name }}
+    <small>{% if let Some(o) = self.team(&m.opponent).cmp %}Prévue {{ self::nth(o.expected_rank.clone()) }}, D{{ o.expected_division }}, maintenant {{ self::nth(o.current_rank.clone()) }}. {% endif %}Semaine {{ m.week }}{% match m.origin %}{% when Some(MatchOrigin::Free) %}, match libre{% when Some(MatchOrigin::Proposed) %}, match proposé{% when None %}{% endmatch %}</small>
+  </li>
+  {% endfor %}
+  {% if matches.is_empty() %}<li>{{ none }}</li>{% endif %}
+</ul>
+{% endif %}
+{% endfor %}
+{% else %}<p>Hors du premier seeding : ses matchs ne comptent pas encore. {{ t.history() }}.</p>{% endif %}
+{% if let Some(r) = t.ineligible %}<p class="seeding-warn">Non éligible : {{ r }}.</p>{% else if t.forced %}<p>Éligibilité forcée par l'admin.</p>{% endif %}

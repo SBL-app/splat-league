@@ -109,7 +109,7 @@ async fn creation_refusee_hors_brouillon(db: PgPool) {
 async fn seeded(db: PgPool, sizes: &[usize], weeks: i32) -> (Seed, Uuid, Vec<Uuid>) {
     let (s, season, teams) = setup(db, sizes.iter().sum(), weeks).await;
     create_preseason(&s.db, season).await.unwrap();
-    save_first_seeding(&s.db, season, &teams, sizes).await.unwrap();
+    save_first_seeding(&s.db, season, &teams, sizes, None).await.unwrap();
     s.preseason_maps().await;
     (s, season, teams)
 }
@@ -246,7 +246,7 @@ async fn gardes_du_brouillon(db: PgPool) {
     assert!(matches!(generate(1, S1).await, Err(Error::PreseasonMissing)));
     create_preseason(&s.db, season).await.unwrap();
     assert!(matches!(generate(1, S1).await, Err(Error::PreseasonSeedingMissing)));
-    save_first_seeding(&s.db, season, &t, &[4]).await.unwrap();
+    save_first_seeding(&s.db, season, &t, &[4], None).await.unwrap();
     assert!(matches!(generate(3, S1).await, Err(Error::PreseasonMissing)));
     assert!(matches!(generate(1, "2027-01-10T23:00:00Z").await, Err(Error::PreseasonWeekOver)));
     generate(1, S1).await.unwrap();
@@ -343,7 +343,7 @@ async fn deux_publications_simultanees(db: PgPool) {
     // Le seeding est figé par la première publication, pas par les suivantes.
     let frozen = first_seeding(&s.db, season).await.unwrap().frozen_at.unwrap();
     assert_eq!(frozen.to_jiff(), at(S1));
-    assert!(matches!(save_first_seeding(&s.db, season, &t, &[4]).await, Err(Error::PreseasonSeedingFrozen)));
+    assert!(matches!(save_first_seeding(&s.db, season, &t, &[4], None).await, Err(Error::PreseasonSeedingFrozen)));
     draft(&s, season, 2).await;
     publish_week(&s.db, season, 2, at("2027-01-12T12:00:00Z")).await.unwrap();
     assert_eq!(first_seeding(&s.db, season).await.unwrap().frozen_at.unwrap().to_jiff(), at(S1));
@@ -372,7 +372,7 @@ async fn premier_seeding(db: PgPool) {
     assert_eq!((ids(&f.order), ids(&f.to_place)), (vec![now[0], now[1], now[3], now[2]], vec![new]));
     assert_eq!((f.division_sizes, f.saved, f.frozen_at.is_none()), (vec![2, 2], false, true));
 
-    let save = async |order: &[Uuid], sizes: &[usize]| save_first_seeding(&s.db, season, order, sizes).await;
+    let save = async |order: &[Uuid], sizes: &[usize]| save_first_seeding(&s.db, season, order, sizes, None).await;
     assert!(matches!(save(&now, &[4]).await, Err(Error::PreseasonNotEnabled)));
     let config = PreseasonConfig { rounds: 2, first_monday: "2027-01-04".into(), required: false, min_matches: None };
     set_preseason_config(&s.db, season, Some(&config), false, at(S1)).await.unwrap();
@@ -380,20 +380,20 @@ async fn premier_seeding(db: PgPool) {
         assert!(matches!(save(order, sizes).await, Err(Error::InvalidSetting(_))), "{sizes:?}");
     }
     assert!(matches!(save(&[old[0]], &[1]).await, Err(Error::UnknownSeasonTeam(_))));
-    assert!(matches!(insert_late_team(&s.db, season, new, 1, 1).await, Err(Error::PreseasonSeedingMissing)));
+    assert!(matches!(insert_late_team(&s.db, season, new, 1, 1, None).await, Err(Error::PreseasonSeedingMissing)));
 
     save(&now, &[1, 3]).await.unwrap();
     let reversed: Vec<Uuid> = now.iter().rev().copied().collect();
     save(&reversed, &[1, 3]).await.unwrap();
     // Dernière place de D1, au ras de la limite : l'effectif de D1 augmente, pas celui de D2.
-    insert_late_team(&s.db, season, new, 1, 2).await.unwrap();
+    insert_late_team(&s.db, season, new, 1, 2, None).await.unwrap();
     let f = first_seeding(&s.db, season).await.unwrap();
     assert_eq!(ids(&f.order), [now[3], new, now[2], now[1], now[0]]);
     assert_eq!((f.division_sizes, f.saved, f.to_place.len()), (vec![2, 3], true, 0));
-    assert!(matches!(insert_late_team(&s.db, season, new, 1, 1).await, Err(Error::InvalidSetting(_))), "déjà placée");
+    assert!(matches!(insert_late_team(&s.db, season, new, 1, 1, None).await, Err(Error::InvalidSetting(_))), "déjà placée");
     let late = s.team_with_players(season, "Tardive", None, 4).await.0;
     for (division, position) in [(0, 1), (3, 1), (1, 0), (1, 4)] {
-        assert!(matches!(insert_late_team(&s.db, season, late, division, position).await, Err(Error::InvalidSetting(_))));
+        assert!(matches!(insert_late_team(&s.db, season, late, division, position, None).await, Err(Error::InvalidSetting(_))));
     }
 
     // Désactiver la pré-saison efface le seeding ; changer sa durée, non.
@@ -414,7 +414,7 @@ async fn equipe_tardive_joue_la_semaine_suivante_sans_etre_au_repos(db: PgPool) 
         let t = s.team_with_players(season, name, None, 4).await.0;
         // Dernière : sans crédit de repos, elle serait la candidate naturelle.
         let size = first_seeding(&s.db, season).await.unwrap().division_sizes[1];
-        insert_late_team(&s.db, season, t, 2, size + 1).await.unwrap();
+        insert_late_team(&s.db, season, t, 2, size + 1, None).await.unwrap();
         late.push(t);
     }
     let d = draft(&s, season, 2).await;
@@ -541,7 +541,7 @@ async fn brouillon_vide_la_raison_est_affichee(db: PgPool) {
     create_preseason(&s.db, season).await.unwrap();
     generate_due_draft(&s.db, season, 1, at(S1)).await.unwrap();
     assert_eq!(view(&s, season, 1, S1).await.warnings, ["le premier seeding n'est pas enregistré"]);
-    save_first_seeding(&s.db, season, &t, &[2]).await.unwrap();
+    save_first_seeding(&s.db, season, &t, &[2], None).await.unwrap();
     assert!(view(&s, season, 1, S1).await.warnings.is_empty(), "plus rien n'empêche de le générer");
 }
 

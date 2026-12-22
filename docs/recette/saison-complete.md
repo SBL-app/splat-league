@@ -245,7 +245,8 @@ rc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select ki
 
 1. **[Site]** Placement : votre équipe, **Fictifs Alpha**, **Fictifs Bravo** et **Fictifs Charlie** en Division 1 ;
    **Fictifs Delta**, **Echo**, **Foxtrot** et **Golf** en Division 2. Alpha (transfert) et Bravo (départ) ont
-   5 joueurs : il faut qu'ils restent au-dessus du minimum de 4.
+   5 joueurs : il faut qu'ils restent au-dessus du minimum de 4. « Placer toutes les équipes restantes » les répartit
+   en deux divisions ; déplacez-les avec les flèches ou la poignée, puis « Valider les divisions… » et confirmez.
 2. **[Site]** Générez le calendrier de chaque division : 3 semaines et 1 de rattrapage, 6 matchs par division.
 3. **[Site]** Semaines : S1 en cartes imposées, **S2 en pick/ban**, S3 et S4 (rattrapage) en cartes imposées.
 4. **[Site]** Démarrez la saison (statut « En cours »).

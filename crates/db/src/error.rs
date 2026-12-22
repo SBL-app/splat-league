@@ -62,8 +62,6 @@ pub enum Error {
     ScheduleStarted,
     #[error("la division a {0} équipe(s), il en faut au moins 2")]
     NotEnoughTeams(usize),
-    #[error("{kind} {id} n'appartient pas à la saison")]
-    DivisionMismatch { kind: &'static str, id: Uuid },
     #[error("équipe inscrite {0} inconnue ou d'une autre saison")]
     UnknownSeasonTeam(Uuid),
     #[error("l'équipe {season_team_id} n'a que {size} joueur(s) actif(s), placement impossible")]
@@ -159,6 +157,8 @@ pub enum Error {
     PreseasonSeedingMissing,
     #[error("premier seeding figé : une semaine de pré-saison est déjà publiée")]
     PreseasonSeedingFrozen,
+    #[error("le seeding ou le placement a été modifié entre-temps par un autre admin")]
+    SeedingConflict,
     #[error("semaine de pré-saison déjà publiée")]
     PreseasonWeekPublished,
     #[error("cette semaine de pré-saison est terminée")]

@@ -385,7 +385,7 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
         .fetch_all(&w.db)
         .await
         .unwrap();
-    splat_db::seeding::save_first_seeding(&w.db, season_id, &teams, &[3]).await.unwrap();
+    splat_db::seeding::save_first_seeding(&w.db, season_id, &teams, &[3], None).await.unwrap();
     let now: jiff::Timestamp = "2026-12-08T12:00:00Z".parse().unwrap();
     let container = create_preseason(&w.db, season_id).await.unwrap().division_id;
 

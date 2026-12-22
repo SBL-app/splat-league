@@ -7,7 +7,7 @@ use splat_db::preseason::{create_preseason, generate_week_draft};
 use splat_db::preseason_placement::PlacementOutcome;
 use splat_db::scores::{Outcome, staff_set_result};
 use splat_db::second_seeding::*;
-use splat_db::seeding::save_first_seeding;
+use splat_db::seeding::{insert_late_team, save_first_seeding, seeding_version};
 use splat_db::{Error, MatchOrigin};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -28,7 +28,7 @@ async fn setup(db: PgPool, sizes: &[usize]) -> (Seed, Uuid, Vec<Uuid>, Uuid, Uui
     }
     let container = create_preseason(&s.db, season).await.unwrap().division_id;
     let week = sqlx::query_scalar("select id from weeks where index = 1").fetch_one(&s.db).await.unwrap();
-    save_first_seeding(&s.db, season, &teams, sizes).await.unwrap();
+    save_first_seeding(&s.db, season, &teams, sizes, None).await.unwrap();
     (s, season, teams, container, week)
 }
 
@@ -83,7 +83,7 @@ async fn comparaison_et_correction_d_un_score(db: PgPool) {
 async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     let (s, season, t, ..) = setup(db, &[2, 2]).await;
     let d1 = s.division(season, 1).await;
-    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes).await;
+    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes, None).await;
     let placement = async || -> Vec<(Uuid, Option<i32>)> {
         sqlx::query_as("select st.id, d.rank from season_teams st left join divisions d on d.id = st.division_id order by st.created_at, st.id")
             .fetch_all(&s.db)
@@ -110,15 +110,21 @@ async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1, ..Default::default() });
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 2);
 
-    // Limites d'`assign_season_teams` : calendrier généré, statut de la saison.
+    // Limites : calendrier généré, statut de la saison.
+    // Aucune affectation ni division ne subsiste après une erreur.
+    let before = placement().await;
     s.week(d1, 1, "regular").await;
     assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::ScheduleExists)));
+    assert_eq!(placement().await, before);
     s.set_status(season, "running").await;
     assert!(matches!(validate(&t, &[1, 1, 2]).await, Err(Error::SeasonNotEditable(_))), "pas de nouvelle division en saison");
+    assert_eq!(placement().await, before);
     for status in ["draft", "finished"] {
         s.set_status(season, status).await;
-        assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::SeasonNotEditable(_))));
+        assert!(matches!(validate(&t, &[2, 2]).await, Err(Error::SeasonNotEditable(_))), "{status}");
+        assert_eq!(placement().await, before, "{status}");
     }
+    assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 2);
 }
 
 #[sqlx::test]
@@ -135,7 +141,7 @@ async fn divisions_en_trop_signalees_et_conservees(db: PgPool) {
         .execute(&s.db)
         .await
         .unwrap();
-    let out = validate_second_seeding(&s.db, season, &t, &[3, 3]).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &t, &[3, 3], None).await.unwrap();
     assert_eq!((out.placed, out.unplaced), (6, 0));
     assert_eq!(out.empty_divisions, [(divisions[2], "D3".to_string()), (divisions[3], "D4".to_string())]);
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 4);
@@ -149,6 +155,84 @@ async fn sans_pre_saison(db: PgPool) {
     let season = s.season("S1", "registration", "2027-02-01").await;
     let a = s.team_with_players(season, "A", None, 4).await.0;
     assert!(matches!(seeding_comparison(&s.db, season).await, Err(Error::PreseasonSeedingMissing)));
-    let out = validate_second_seeding(&s.db, season, &[a], &[1]).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &[a], &[1], None).await.unwrap();
     assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
+}
+
+/// Deux admins partis du même état : le second est refusé, rien n'est écrasé.
+#[sqlx::test]
+async fn modification_concurrente_refusee(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[2, 2]).await;
+    let version = async || seeding_version(&s.db, season).await.unwrap();
+    let v = version().await;
+    // Une inscription ne gêne pas ; un nouvel ordre, si.
+    let late = s.team_with_players(season, "Tardive", None, 4).await.0;
+    save_first_seeding(&s.db, season, &[t[1], t[0], t[2], t[3]], &[2, 2], Some(&v)).await.unwrap();
+    assert!(matches!(save_first_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await, Err(Error::SeedingConflict)));
+    assert!(matches!(insert_late_team(&s.db, season, late, 1, 1, Some(&v)).await, Err(Error::SeedingConflict)));
+    // Double clic : la base contient déjà exactement cette liste. Mêmes places mais autres limites : conflit.
+    let same = [t[1], t[0], t[2], t[3]];
+    save_first_seeding(&s.db, season, &same, &[2, 2], Some(&v)).await.unwrap();
+    assert!(matches!(save_first_seeding(&s.db, season, &same, &[3, 1], Some(&v)).await, Err(Error::SeedingConflict)));
+    let v = version().await;
+    save_first_seeding(&s.db, season, &[t[1], t[0], t[2], t[3]], &[1, 3], Some(&v)).await.unwrap();
+    assert_ne!(version().await, v, "les effectifs comptent aussi");
+
+    let v = version().await;
+    validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await.unwrap();
+    let again = validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await.unwrap();
+    assert_eq!((again.placed, again.unplaced), (0, 0));
+    let r = validate_second_seeding(&s.db, season, &t, &[4], Some(&v)).await;
+    assert!(matches!(r, Err(Error::SeedingConflict)));
+    assert_eq!(
+        s.count("select count(*) from season_teams st join divisions d on d.id = st.division_id where d.rank = 2").await,
+        2
+    );
+
+    // Insertion tardive rejouée.
+    let v = version().await;
+    for _ in 0..2 {
+        insert_late_team(&s.db, season, late, 2, 1, Some(&v)).await.unwrap();
+    }
+    assert!(matches!(insert_late_team(&s.db, season, late, 1, 1, Some(&v)).await, Err(Error::SeedingConflict)));
+    assert_eq!(s.count("select count(*) from season_teams where preseason_seed is not null").await, 5);
+}
+
+/// Un roster descendu sous le minimum bloque la validation, même si l'équipe ne change pas de division.
+#[sqlx::test]
+async fn roster_minimum_de_toutes_les_equipes_placees(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[2, 2]).await;
+    validate_second_seeding(&s.db, season, &t, &[2, 2], None).await.unwrap();
+    sqlx::query(
+        "update roster_entries set left_at = now() where id = (select id from roster_entries where season_team_id = $1 limit 1)",
+    )
+    .bind(t[0])
+    .execute(&s.db)
+    .await
+    .unwrap();
+    let r = validate_second_seeding(&s.db, season, &[t[0], t[1], t[2]], &[2, 1], None).await;
+    assert!(matches!(r, Err(Error::RosterTooSmall { season_team_id, size: 3 }) if season_team_id == t[0]));
+    assert_eq!(s.count("select count(*) from season_teams where division_id is not null").await, 4);
+}
+
+/// Une équipe incomplète garde sa place prévue : sans match, elle ne change ni l'ordre ni la zone des autres.
+#[sqlx::test]
+async fn equipe_incomplete_dans_le_premier_seeding(db: PgPool) {
+    let (s, season, t, container, week) = setup(db, &[2, 2]).await;
+    let small = s.team_with_players(season, "Petite", None, 3).await.0;
+    save_first_seeding(&s.db, season, &[t[0], small, t[1], t[2], t[3]], &[3, 2], None).await.unwrap();
+    let ranks = async || -> Vec<(Uuid, usize, usize)> {
+        let c = seeding_comparison(&s.db, season).await.unwrap();
+        c.teams.iter().map(|x| (x.season_team_id, x.current_rank, x.current_division)).collect()
+    };
+    assert_eq!(ranks().await, [(t[0], 1, 1), (small, 2, 1), (t[1], 3, 1), (t[2], 4, 2), (t[3], 5, 2)]);
+    // Le brouillon l'écarte, avec un avertissement.
+    let d = generate_week_draft(&s.db, season, 1, at("2027-01-04T08:00:00Z")).await.unwrap();
+    assert!(d.matches == 2 && d.warnings.iter().any(|w| w.contains("Petite")), "{d:?}");
+    // Les résultats des autres ne bougent pas son Elo.
+    let elo_before = elo(&seeding_comparison(&s.db, season).await.unwrap(), small);
+    s.played_match(container, week, t[3], t[2], "preseason", "AAAA", None).await;
+    let c = seeding_comparison(&s.db, season).await.unwrap();
+    assert!((elo(&c, small) - elo_before).abs() < 1e-6);
+    assert!(elo(&c, t[3]) > elo(&c, t[2]));
 }

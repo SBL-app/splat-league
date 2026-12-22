@@ -2,8 +2,9 @@ mod common;
 
 use common::{Seed, at};
 use splat_core::roster::RosterPhase;
-use splat_db::placement::{assign_season_teams, placement_board};
+use splat_db::placement::placement_board;
 use splat_db::players::*;
+use splat_db::second_seeding::validate_second_seeding;
 use splat_db::teams::*;
 use splat_db::{Error, SeasonStatus};
 use sqlx::PgPool;
@@ -107,34 +108,23 @@ async fn placement(db: PgPool) {
     let prev = s.season("S0", "finished", "2026-01-05").await;
     let prev_div = s.division(prev, 2).await;
     let season = s.season("S1", "draft", "2027-01-04").await;
-    let (d1, d2) = (s.division(season, 1).await, s.division(season, 2).await);
+    s.division(season, 1).await;
+    s.division(season, 2).await;
     let (a, _) = s.team_with_players(season, "A", None, 4).await;
     let (b, _) = s.team_with_players(season, "B", None, 4).await;
-    let (small, _) = s.team_with_players(season, "C", None, 3).await;
+    s.team_with_players(season, "C", None, 3).await;
     let team_a: uuid::Uuid =
         sqlx::query_scalar("select team_id from season_teams where id = $1").bind(a).fetch_one(&s.db).await.unwrap();
     s.season_team(prev, team_a, Some(prev_div)).await;
 
-    assert!(matches!(assign_season_teams(&s.db, season, &[(a, Some(d1))]).await, Err(Error::SeasonNotEditable(_))));
     s.set_status(season, "registration").await;
-    assign_season_teams(&s.db, season, &[(a, Some(d1)), (b, Some(d2)), (b, Some(d1))]).await.unwrap();
-    assert!(matches!(assign_season_teams(&s.db, season, &[(small, Some(d1))]).await, Err(Error::RosterTooSmall { size: 3, .. })));
-    // Échec atomique : la première affectation n'est pas écrite.
-    let other_season = s.season("S9", "draft", "2027-06-07").await;
-    let foreign = s.division(other_season, 1).await;
-    assert!(matches!(
-        assign_season_teams(&s.db, season, &[(a, None), (b, Some(foreign))]).await,
-        Err(Error::DivisionMismatch { .. })
-    ));
+    validate_second_seeding(&s.db, season, &[a, b], &[2], None).await.unwrap();
 
     let board = placement_board(&s.db, season).await.unwrap();
     assert_eq!(board.divisions[0].teams.len(), 2);
     assert_eq!(board.unplaced.len(), 1);
     let row_a = board.divisions[0].teams.iter().find(|t| t.team_name == "A").unwrap();
     assert_eq!(row_a.previous_division.as_ref().map(|p| (p.season_name.as_str(), p.rank)), Some(("S0", 2)));
-
-    splat_db::season::generate_division_schedule(&s.db, d1).await.unwrap();
-    assert!(matches!(assign_season_teams(&s.db, season, &[(a, None)]).await, Err(Error::ScheduleExists)));
 }
 
 /// Équipe avec capitaine `cap` et `extra` membres `m0..` ; renvoie (saison, season_team, capitaine).
