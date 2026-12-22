@@ -55,9 +55,9 @@ impl Job {
 pub fn registry() -> Vec<Job> {
     vec![
         Job::new("score-auto-validation", score_auto_validation::run),
-        // Échéance avant génération : la ronde suivante voit les matchs de la précédente déjà « non joués ».
+        // Échéance avant brouillon : la semaine suivante voit les matchs de la précédente déjà « non joués ».
         Job::new("preseason-deadline", preseason::deadline),
-        Job::new("preseason-round", preseason::round),
+        Job::new("preseason-draft", preseason::draft),
         Job::new("week-deadline", week_deadline::run),
         // Après la validation automatique et l'échéance : un match décidé à ce tour fait avancer le tableau au même
         // tour ; avant `week-start`, qui crée les fils des nouveaux matchs.

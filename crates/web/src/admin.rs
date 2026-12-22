@@ -270,12 +270,8 @@ struct SeasonPage {
 struct PreseasonRoundView {
     index: i32,
     starts: String,
-    generated: bool,
-    locked: bool,
-    /// Une ronde suivante est générée : régénération refusée.
-    later: bool,
-    /// Prochaine ronde à générer.
-    next: bool,
+    drafted: bool,
+    published: bool,
 }
 
 /// Configuration et rondes de la pré-saison (#25).
@@ -294,22 +290,14 @@ async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonVi
     let a = preseason::preseason_admin(&state.db, season_id).await?;
     let tz = current_organization(state).await?.timezone;
     let suggested = suggested_swiss_rounds(a.team_count);
-    let mut previous_generated = true;
-    let last_generated = a.rounds.iter().filter(|r| r.generated).map(|r| r.index).max().unwrap_or(0);
     let rounds = a
         .rounds
         .iter()
-        .map(|r| {
-            let next = !r.generated && previous_generated;
-            previous_generated = r.generated;
-            PreseasonRoundView {
-                index: r.index,
-                starts: fmt_date(&r.starts_at, &tz),
-                generated: r.generated,
-                locked: r.locked,
-                later: r.index < last_generated,
-                next,
-            }
+        .map(|r| PreseasonRoundView {
+            index: r.index,
+            starts: fmt_date(&r.starts_at, &tz),
+            drafted: r.drafted,
+            published: r.published,
         })
         .collect();
     let default_min = default_min_preseason_matches(a.config.as_ref().map_or(suggested, |c| c.rounds as usize));
@@ -565,8 +553,8 @@ pub struct RoundForm {
     op: String,
 }
 
-/// POST /admin/saisons/{id}/pre-saison/rondes/{ronde} : `op` = generer (la ronde 1 crée d'abord le conteneur) ou
-/// regenerer.
+/// POST /admin/saisons/{id}/pre-saison/rondes/{ronde} : `op` = generer (ou refaire) le brouillon (la semaine 1
+/// crée d'abord le conteneur), ou publier. Provisoire : #225 le remplace.
 pub async fn preseason_round_post(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -577,18 +565,18 @@ pub async fn preseason_round_post(
     let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
     let round: i32 = round.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))?;
-    let db = &state.db;
+    let (db, now) = (&state.db, jiff::Timestamp::now());
     let r = match f.op.as_str() {
-        "regenerer" => preseason::regenerate_preseason_round(db, sid, round, Default::default()).await.map(|_| ()),
         "generer" => {
             async {
                 if round == 1 {
                     preseason::create_preseason(db, sid).await?;
                 }
-                preseason::generate_preseason_round(db, sid, round, Default::default()).await.map(|_| ())
+                preseason::generate_week_draft(db, sid, round, now).await.map(|_| ())
             }
             .await
         }
+        "publier" => preseason::publish_week(db, sid, round, now).await.map(|_| ()),
         _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Opération inconnue")),
     };
     outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, r).await

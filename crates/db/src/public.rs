@@ -291,7 +291,8 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
     })
     .collect();
     let byes = sqlx::query!(
-        "select b.week_id, b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1",
+        "select b.week_id, b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id
+         where w.division_id = $1 and w.published_at is not null",
         division_id
     )
     .fetch_all(db)

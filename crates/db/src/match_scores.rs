@@ -41,14 +41,14 @@ pub async fn scores(conn: &mut PgConnection, ms: &[Match]) -> Result<HashMap<Uui
     Ok(out)
 }
 
-/// Matchs d'une division (tous types), dans l'ordre du tableau pour les playoffs.
+/// Matchs visibles d'une division (tous types ; pas les brouillons de pré-saison), dans l'ordre du tableau pour les playoffs.
 pub async fn division_matches(conn: &mut PgConnection, division_id: Uuid) -> Result<Vec<Match>> {
     Ok(sqlx::query_as!(
         Match,
         r#"select id, organization_id, division_id, week_id, team_a_id, team_b_id,
                   kind as "kind: _", status as "status: _", scheduled_at as "scheduled_at: _",
                   forfeit_loser, playoff_round, playoff_position, historical_score_a, historical_score_b
-           from matches where division_id = $1
+           from matches m where division_id = $1 and match_visible(m)
            order by playoff_round nulls first, playoff_position nulls first, created_at, id"#,
         division_id
     )

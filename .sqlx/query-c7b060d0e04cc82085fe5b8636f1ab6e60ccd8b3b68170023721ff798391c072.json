@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select u.discord_id as \"discord_id!\" from (\n             select r.user_id, 0 as ord from matches m\n             join roster_entries r on r.season_team_id in (m.team_a_id, m.team_b_id) and r.left_at is null\n             where m.id = $1 and match_visible(m)\n             union\n             select s.user_id, 1 from matches m join division_staff s on s.division_id = m.division_id\n             where m.id = $1 and match_visible(m)\n           ) x join users u on u.id = x.user_id\n           group by u.discord_id order by min(x.ord), u.discord_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "discord_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c7b060d0e04cc82085fe5b8636f1ab6e60ccd8b3b68170023721ff798391c072"
+}

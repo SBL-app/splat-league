@@ -28,14 +28,14 @@ struct Head {
     validation_deadline: Option<Ts>,
 }
 
-/// Verrouille la ligne du match pour la durée de la transaction.
+/// Verrouille la ligne du match pour la durée de la transaction. Un match en brouillon est introuvable.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     sqlx::query_as!(
         Head,
         r#"select organization_id, division_id, kind as "kind: _", playoff_round, forfeit_loser,
                   historical_score_a, historical_score_b,
                   week_id, team_a_id, team_b_id, status as "status: _", reported_by, validation_deadline as "validation_deadline: _"
-           from matches where id = $1 for update"#,
+           from matches m where id = $1 and match_visible(m) for update"#,
         match_id
     )
     .fetch_optional(conn)
@@ -195,7 +195,7 @@ pub async fn auto_validate_scores(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> 
     let mut tx = db.begin().await?;
     let done = sqlx::query!(
         "update matches set status = 'validated'
-         where status = 'awaiting_validation' and validation_deadline <= $1 returning id, organization_id",
+         where status = 'awaiting_validation' and validation_deadline <= $1 and match_visible(matches) returning id, organization_id",
         ts(now) as _
     )
     .fetch_all(&mut *tx)

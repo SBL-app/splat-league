@@ -49,6 +49,7 @@ async fn win(s: &Seed, container: Uuid, round: i32, a: Uuid, b: Uuid) {
 
 async fn bye(s: &Seed, container: Uuid, round: i32, team: Uuid) {
     let w = week(s, container, round).await;
+    s.publish(w).await;
     sqlx::query("insert into preseason_byes (organization_id, week_id, season_team_id) values ($1, $2, $3)")
         .bind(s.org)
         .bind(w)

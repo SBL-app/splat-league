@@ -75,7 +75,7 @@ pub async fn team_stats(db: &Db, s: StatsScope, team_id: Uuid) -> Result<TeamSta
                   count(*) filter (where g.winner = case when m.team_a_id = st.id then 'A' else 'B' end) as "won!"
            from games g join matches m on m.id = g.match_id join divisions d on d.id = m.division_id
            join season_teams st on st.team_id = $4 and (st.id = m.team_a_id or st.id = m.team_b_id)
-           where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)
+           where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)
              and ($3::text[] is null or m.kind::text = any($3))
            group by g.match_id, g.number, g.mode, g.stage"#,
         s.organization_id,
@@ -101,7 +101,7 @@ pub async fn team_stats(db: &Db, s: StatsScope, team_id: Uuid) -> Result<TeamSta
         r#"select pa.kind::text as "kind!", pa.stage as "stage!", count(*) as "count!"
            from pickban_actions pa join matches m on m.id = pa.match_id join divisions d on d.id = m.division_id
            join season_teams st on st.team_id = $4 and (st.id = m.team_a_id or st.id = m.team_b_id)
-           where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)
+           where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)
              and ($3::text[] is null or m.kind::text = any($3))
              and not pa.timed_out and pa.stage is not null
              and pa.side = case when m.team_a_id = st.id then 'A' else 'B' end
@@ -141,7 +141,7 @@ pub async fn division_stats(db: &Db, s: StatsScope, division_id: Option<Uuid>) -
     let rows = sqlx::query!(
         r#"with scoped as (
              select m.id from matches m join divisions d on d.id = m.division_id
-             where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)
+             where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)
                and ($3::text[] is null or m.kind::text = any($3)) and ($4::uuid is null or m.division_id = $4)
            ), counts as (
              select g.stage, 'played' as what from games g join scoped on scoped.id = g.match_id
@@ -182,7 +182,7 @@ pub async fn player_stats(db: &Db, s: StatsScope, user_id: Uuid) -> Result<Playe
         r#"select g.mode, g.stage, (g.winner = gp.side) as "won!"
            from game_players gp join games g on g.match_id = gp.match_id and g.number = gp.game_number
            join matches m on m.id = g.match_id join divisions d on d.id = m.division_id
-           where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)
+           where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)
              and ($3::text[] is null or m.kind::text = any($3)) and gp.user_id = $4"#,
         s.organization_id,
         s.season_id,
@@ -210,7 +210,7 @@ pub async fn player_stats(db: &Db, s: StatsScope, user_id: Uuid) -> Result<Playe
            from games g join matches m on m.id = g.match_id join divisions d on d.id = m.division_id
            join roster_entries re on re.user_id = $4 and (re.season_team_id = m.team_a_id or re.season_team_id = m.team_b_id)
              and m.scheduled_at >= re.joined_at and (re.left_at is null or m.scheduled_at < re.left_at)
-           where m.organization_id = $1 and m.status = 'validated' and ($2::uuid is null or d.season_id = $2)
+           where m.organization_id = $1 and m.status = 'validated' and match_visible(m) and ($2::uuid is null or d.season_id = $2)
              and ($3::text[] is null or m.kind::text = any($3))"#,
         s.organization_id,
         s.season_id,

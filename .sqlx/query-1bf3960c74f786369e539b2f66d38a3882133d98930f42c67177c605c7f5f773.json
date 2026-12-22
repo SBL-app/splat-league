@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select w.index, b.season_team_id as \"rest?\",\n                  array(select unnest(array[m.team_a_id, m.team_b_id]) from matches m\n                        where m.week_id = w.id and m.preseason_origin is distinct from 'free') as \"playing!\"\n           from weeks w left join preseason_byes b on b.week_id = w.id\n           where w.division_id = $1 and w.id <> $2 and (w.published_at is not null or w.ends_at >= $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "rest?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_byes",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "playing!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "1bf3960c74f786369e539b2f66d38a3882133d98930f42c67177c605c7f5f773"
+}

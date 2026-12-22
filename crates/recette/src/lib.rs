@@ -201,7 +201,7 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("teams", &["created_at"]),
     ("week_games", &["created_at"]),
     ("week_pools", &["created_at"]),
-    ("weeks", &["created_at", "starts_at", "ends_at", "announced_at", "standings_posted_at", "published_at"]),
+    ("weeks", &["created_at", "starts_at", "ends_at", "announced_at", "standings_posted_at", "drafted_at", "published_at"]),
     // Sans `organization_id` : seulement les joueurs des rosters de l'organisation (pseudo valable à la date du match).
     ("in_game_names", &["created_at", "valid_from"]),
 ];

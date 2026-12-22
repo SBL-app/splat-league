@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set preseason_division_sizes = null, preseason_seeding_frozen_at = null where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a447f2d7168f07b9bdf2727bb9ab629096e557ebbdcf8b722d614b544704a92f"
+}

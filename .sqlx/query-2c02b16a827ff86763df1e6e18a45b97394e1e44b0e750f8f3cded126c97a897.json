@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set preseason_division_sizes = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c02b16a827ff86763df1e6e18a45b97394e1e44b0e750f8f3cded126c97a897"
+}
