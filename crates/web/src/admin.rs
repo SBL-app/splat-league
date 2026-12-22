@@ -264,41 +264,20 @@ struct SeasonPage {
     error: Option<String>,
 }
 
-struct PreseasonRoundView {
-    index: i32,
-    starts: String,
-    drafted: bool,
-    published: bool,
-}
-
-/// Configuration et rondes de la pré-saison (#25).
+/// Configuration de la pré-saison (#25) ; ses semaines ont leur page (`preseason_weeks`).
 struct PreseasonView {
     config: Option<PreseasonConfig>,
-    team_count: usize,
-    /// ⌈log₂ N⌉ (`suggested_swiss_rounds`).
-    suggested: usize,
-    /// ⌈rondes / 2⌉ pour les rondes configurées, ou suggérées.
+    /// Durée affichée, en semaines.
+    weeks: i32,
+    /// ⌈semaines / 2⌉.
     default_min: usize,
-    rounds: Vec<PreseasonRoundView>,
 }
 
 async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonView, AppError> {
-    use splat_core::swiss::seeding::{default_min_preseason_matches, suggested_swiss_rounds};
-    let a = preseason::preseason_admin(&state.db, season_id).await?;
-    let tz = current_organization(state).await?.timezone;
-    let suggested = suggested_swiss_rounds(a.team_count);
-    let rounds = a
-        .rounds
-        .iter()
-        .map(|r| PreseasonRoundView {
-            index: r.index,
-            starts: fmt_date(&r.starts_at, &tz),
-            drafted: r.drafted,
-            published: r.published,
-        })
-        .collect();
-    let default_min = default_min_preseason_matches(a.config.as_ref().map_or(suggested, |c| c.rounds as usize));
-    Ok(PreseasonView { config: a.config, team_count: a.team_count, suggested, default_min, rounds })
+    let config = preseason::preseason_admin(&state.db, season_id).await?.config;
+    let weeks = config.as_ref().map_or(preseason::PRESEASON_DEFAULT_WEEKS, |c| c.rounds);
+    let default_min = splat_core::swiss::seeding::default_min_preseason_matches(weeks as usize);
+    Ok(PreseasonView { config, weeks, default_min })
 }
 
 #[derive(Deserialize, Default)]
@@ -511,6 +490,8 @@ pub struct PreseasonForm {
     first_monday: String,
     required: Option<String>,
     min_matches: String,
+    /// Suppression confirmée du brouillon des semaines retirées.
+    drop_drafts: Option<String>,
 }
 
 /// POST /admin/saisons/{id}/pre-saison : configuration (case décochée = pas de pré-saison).
@@ -537,59 +518,24 @@ pub async fn preseason_post(
             min_matches,
         }),
         _ => {
-            let e = Some(("Nombre de rondes et minimum de matchs : nombres entiers attendus.".to_string(), None));
+            let e = Some(("Durée et minimum de matchs : nombres entiers attendus.".to_string(), None));
             return season_page(&state, user, &id, SeasonQuery::default(), e).await;
         }
     };
-    outcome(
-        &state,
-        user,
-        &id,
-        None,
-        preseason::set_preseason_config(&state.db, sid, config.as_ref(), false, jiff::Timestamp::now()).await,
-    )
-    .await
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct RoundForm {
-    op: String,
-}
-
-/// POST /admin/saisons/{id}/pre-saison/rondes/{ronde} : `op` = generer (ou refaire) le brouillon (la semaine 1
-/// crée d'abord le conteneur), ou publier. Provisoire : #225 le remplace.
-pub async fn preseason_round_post(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    OriginalUri(uri): OriginalUri,
-    Path((id, round)): Path<(String, String)>,
-    Form(f): Form<RoundForm>,
-) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
-    let sid = overview(&state, &id).await?.season.id;
-    let round: i32 = round.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))?;
-    let (db, now) = (&state.db, jiff::Timestamp::now());
-    let r = match f.op.as_str() {
-        "generer" => {
-            async {
-                if round == 1 {
-                    preseason::create_preseason(db, sid).await?;
-                }
-                preseason::generate_week_draft(db, sid, round, now).await.map(|_| ())
-            }
-            .await
+    let drop_drafts = f.drop_drafts.is_some();
+    let r = preseason::set_preseason_config(&state.db, sid, config.as_ref(), drop_drafts, jiff::Timestamp::now()).await;
+    match (r, config) {
+        (Err(Error::PreseasonDraftRemoval(weeks)), Some(c)) => {
+            crate::preseason_weeks::confirm_removal(&state, user, &id, weeks, c).await
         }
-        "publier" => preseason::publish_week(db, sid, round, now).await.map(|_| ()),
-        _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Opération inconnue")),
-    };
-    outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, r).await
+        (r, _) => outcome(&state, user, &id, None, r).await,
+    }
 }
 
 // ---------- /admin/saisons/{id}/semaines ----------
 
 /// `lun. 12/01 à 21:00`, dans le fuseau de l'organisation.
-fn fmt_date(ts: &splat_db::Ts, tz: &str) -> String {
+pub(crate) fn fmt_date(ts: &splat_db::Ts, tz: &str) -> String {
     const DAYS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
     let z = match jiff::tz::TimeZone::get(tz) {
         Ok(tz) => ts.to_jiff().to_zoned_datetime(tz),
@@ -788,6 +734,8 @@ struct SemainePage {
     bans_options: Vec<(i32, bool)>,
     locked: bool,
     has_previous: bool,
+    /// Semaine de pré-saison : cartes imposées seulement.
+    preseason: bool,
     info: Option<String>,
     error: Option<String>,
 }
@@ -795,8 +743,8 @@ struct SemainePage {
 async fn semaine_page(
     state: &AppState,
     user: Viewer,
-    season_id: &str,
-    index: &str,
+    (season_id, index): (&str, &str),
+    kind: DivisionKind,
     form: Option<WeekForm>,
     copy: bool,
     error: Option<String>,
@@ -805,10 +753,10 @@ async fn semaine_page(
     let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
     let index: i32 = index.parse().map_err(|_| not_found())?;
     let tz = current_organization(state).await?.timezone;
-    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, DivisionKind::Division).await?;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, kind).await?;
     let current = status.iter().find(|w| w.index == index).ok_or_else(not_found)?;
     let previous = status.iter().find(|w| w.index == index - 1);
-    let locked = week_config::season_week_locked(&state.db, overview.season.id, DivisionKind::Division, index).await?;
+    let locked = week_config::season_week_locked(&state.db, overview.season.id, kind, index).await?;
     let mut info = None;
     let form = match form {
         Some(f) => f,
@@ -867,47 +815,71 @@ async fn semaine_page(
         pools,
         locked,
         has_previous: previous.is_some(),
+        preseason: kind == DivisionKind::Preseason,
         info,
         error,
     };
     Ok(page(status, &t))
 }
 
+/// Écran de configuration d'une semaine, pour les divisions ou la pré-saison.
+pub(crate) async fn week_get(
+    state: &AppState,
+    jar: &CookieJar,
+    uri: &Uri,
+    (id, index): (String, String),
+    kind: DivisionKind,
+    copy: bool,
+) -> Result<Response, AppError> {
+    let user = require_role(state, jar, uri, Role::Admin).await?;
+    semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, None, copy, None).await
+}
+
+/// Enregistre la configuration, puis renvoie sur la liste des semaines (`back`, sous la page de la saison).
+pub(crate) async fn week_post(
+    state: &AppState,
+    jar: &CookieJar,
+    uri: &Uri,
+    (id, index): (String, String),
+    kind: DivisionKind,
+    back: &str,
+    fields: &[(String, String)],
+) -> Result<Response, AppError> {
+    let user = require_role(state, jar, uri, Role::Admin).await?;
+    let sid = overview(state, &id).await?.season.id;
+    let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
+    let form = WeekForm::from_fields(fields);
+    let result = match form.to_config() {
+        Err(msg) => Err(msg),
+        Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, kind, number, &config).await)?.map(|_| ()),
+    };
+    match result {
+        Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/{back}?saved={number}")).into_response()),
+        Err(msg) => semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, Some(form), false, Some(msg)).await,
+    }
+}
+
 pub async fn semaine(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path((id, index)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
     Query(q): Query<CopyQuery>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    semaine_page(&state, viewer_of(&state, user).await?, &id, &index, None, q.copier.is_some(), None).await
+    week_get(&state, &jar, &uri, path, DivisionKind::Division, q.copier.is_some()).await
 }
 
 #[derive(Deserialize)]
 pub struct CopyQuery {
-    copier: Option<String>,
+    pub(crate) copier: Option<String>,
 }
 
 pub async fn semaine_post(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path((id, index)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let sid = overview(&state, &id).await?.season.id;
-    let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
-    let form = WeekForm::from_fields(&fields);
-    let result = match form.to_config() {
-        Err(msg) => Err(msg),
-        Ok(config) => {
-            svc(week_config::set_season_week_config(&state.db, sid, DivisionKind::Division, number, &config).await)?.map(|_| ())
-        }
-    };
-    match result {
-        Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/semaines?saved={number}")).into_response()),
-        Err(msg) => semaine_page(&state, viewer_of(&state, user).await?, &id, &index, Some(form), false, Some(msg)).await,
-    }
+    week_post(&state, &jar, &uri, path, DivisionKind::Division, "semaines", &fields).await
 }

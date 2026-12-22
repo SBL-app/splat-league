@@ -293,7 +293,7 @@ pub async fn handle_draft_ready(env: &Env<impl Messenger>, ev: &BotEventRow) -> 
         }
         text += &line;
     }
-    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}#pre-saison")).await
+    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}/pre-saison")).await
 }
 
 macro_rules! register_all {

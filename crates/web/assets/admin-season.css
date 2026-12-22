@@ -1,6 +1,18 @@
 /* Administration d'une saison : section pré-saison (#25). */
 .preseason-admin { margin-block: var(--space-5); }
-.preseason-rounds { display: grid; gap: var(--space-2); padding: 0; list-style: none; }
-.preseason-rounds li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .preseason-reason { color: var(--color-text-muted); font-size: 0.875rem; }
-.preseason-admin .preseason-check { display: flex; align-items: center; gap: var(--space-2); }
+.preseason-admin .preseason-check, .preseason-week .preseason-check { display: flex; align-items: center; gap: var(--space-2); }
+/* Semaines de pré-saison (#225). */
+.preseason-week { margin-bottom: var(--space-5); scroll-margin-top: calc(var(--topbar-height) + var(--space-4)); }
+.preseason-week h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: 0; }
+.preseason-missing { color: var(--color-warning); }
+.preseason-warnings { margin-block: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-warning); border-radius: var(--radius-control); background: color-mix(in srgb, var(--color-warning) 10%, transparent); }
+.preseason-warnings ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
+.preseason-matches { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+.preseason-matches li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--color-border); }
+.preseason-swap { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.preseason-swap label { display: grid; gap: var(--space-1); flex: 1 1 12rem; max-width: 20rem; font-weight: 600; }
+.preseason-swap select { width: 100%; padding: var(--space-2) var(--space-3); }
+.preseason-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-5); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.preseason-actions form { display: grid; gap: var(--space-2); justify-items: start; }
+.preseason-swap + .field-hint { margin-top: var(--space-3); }
