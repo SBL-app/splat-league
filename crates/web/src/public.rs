@@ -109,12 +109,18 @@ struct Home {
     user: Option<Viewer>,
     organization: String,
     summary: HomeSummary,
+    /// Inscriptions : (fermées ?, date de fermeture automatique).
+    closes: Option<(bool, String)>,
 }
 
 pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
     let org = current_organization(&state).await?;
-    let summary = home_summary(&state.db, org.id, Timestamp::now()).await?;
-    Ok(render(&Home { user: username(&state, &jar).await?, organization: org.name, summary }))
+    let now = Timestamp::now();
+    let summary = home_summary(&state.db, org.id, now).await?;
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let closes_at = summary.registration.as_ref().and_then(|s| s.closes_at);
+    let closes = closes_at.map(|at| (at <= now, fmt_datetime(&splat_db::ts(at), &tz)));
+    Ok(render(&Home { user: username(&state, &jar).await?, organization: org.name, summary, closes }))
 }
 
 // ---------- Saisons ----------

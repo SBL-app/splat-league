@@ -55,7 +55,7 @@ pub fn match_status_badge(status: MatchStatus) -> Badge {
 pub fn season_status_badge(status: SeasonStatus) -> Badge {
     match status {
         SeasonStatus::Draft => badge("en préparation", Tone::Neutral),
-        SeasonStatus::Registration => badge("inscriptions ouvertes", Tone::Info),
+        SeasonStatus::Registration => badge("inscriptions", Tone::Info),
         SeasonStatus::Running => Badge { pulse: true, ..badge("en cours", Tone::Success) },
         SeasonStatus::Finished => badge("terminée", Tone::Neutral),
     }
@@ -89,7 +89,7 @@ mod tests {
         let b = match_status_badge(MatchStatus::Forfeit);
         assert_eq!((b.label, b.tone, b.pulse), ("forfait", Tone::Danger, false));
         let b = season_status_badge(SeasonStatus::Registration);
-        assert_eq!((b.label, b.tone, b.pulse), ("inscriptions ouvertes", Tone::Info, false));
+        assert_eq!((b.label, b.tone, b.pulse), ("inscriptions", Tone::Info, false));
         assert!(season_status_badge(SeasonStatus::Running).pulse && !season_status_badge(SeasonStatus::Finished).pulse);
     }
 }

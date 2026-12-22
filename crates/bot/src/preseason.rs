@@ -1,5 +1,5 @@
-//! Semaines de pré-saison (#225) : fil d'un match remplacé, nouvelle échéance des matchs libres. L'ouverture des fils et
-//! l'annonce d'une semaine publiée sont dans `jobs::week_start`.
+//! Semaines de pré-saison (#225) : fil d'un match remplacé, nouvelle échéance des matchs libres, minimum de
+//! matchs hors d'atteinte. L'ouverture des fils et l'annonce d'une semaine publiée sont dans `jobs::week_start`.
 
 use std::sync::Arc;
 
@@ -7,14 +7,15 @@ use anyhow::Context as _;
 use jiff::tz::TimeZone;
 use splat_db::MatchStatus;
 use splat_db::bot_events::{BotEventRow, event_message, set_event_message};
+use splat_db::notices::{team_notice, team_target};
 use splat_db::preseason_challenges::free_match_notice;
 use splat_db::week_start::members_to_remove;
 use uuid::Uuid;
 
-use crate::announcements::{Env, payload_id, register_all};
+use crate::announcements::{Env, notify_captains, notify_staff_at, payload_id, register_all};
 use crate::events::Registry;
 use crate::jobs::week_start::{ThreadGateway, day, refresh_announcement, zoned};
-use crate::messages::Message;
+use crate::messages::{Message, neutralize};
 
 const REPLACED: &str = "Les adversaires de la semaine ont changé : ce match n'aura pas lieu, ce fil ne sert plus. \
                         Les nouveaux matchs sont annoncés dans #matchs-de-la-semaine.";
@@ -80,9 +81,43 @@ pub async fn handle_deadline_changed<M: ThreadGateway>(env: &Env<M>, ev: &BotEve
     Ok(())
 }
 
+/// `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` : les matchs proposés restants ne
+/// suffisent plus pour atteindre le minimum. Le staff, puis les capitaines en message privé, sans un mot du seeding, de
+/// l'Elo ni d'un brouillon.
+pub async fn handle_minimum_unreachable<M: ThreadGateway>(env: &Env<M>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let (season, team) = (payload_id(ev, "season_id")?, payload_id(ev, "season_team_id")?);
+    let number = |k: &str| ev.payload.get(k).and_then(|v| v.as_i64()).with_context(|| format!("payload sans {k}"));
+    let (played, min) = (number("played")?, number("min")?);
+    let over = ev.payload.get("over").and_then(|v| v.as_bool()).context("payload sans over")?;
+    let Some(n) = team_notice(&env.db, team).await? else { return Ok(()) };
+    let fact = format!(
+        "**{}** ne peut plus atteindre le minimum de {min} match(s) de pré-saison avec les seuls matchs proposés \
+         ({played} joué(s) pour l'instant).",
+        neutralize(&n.name)
+    );
+    let (staff, captains) = if over {
+        (
+            "La pré-saison est terminée : à vous de forcer ou non son éligibilité.",
+            "La pré-saison est terminée : le staff décidera de la suite.".to_string(),
+        )
+    } else {
+        let link = env.link(&format!("/mon-equipe/inscription/{team}#matchs-libres")).map(|l| format!(" : {l}"));
+        (
+            "Elle peut encore jouer un match libre ; sinon, à vous de forcer ou non son éligibilité.",
+            format!("Vous pouvez encore jouer un match libre avant la fin de la pré-saison{}", link.unwrap_or(".".into())),
+        )
+    };
+    let path = format!("/admin/saisons/{season}/placement");
+    notify_staff_at(env, n.organization_id, None, &format!("{fact} {staff}"), &path).await?;
+    let to = team_target(&env.db, team).await?.captains;
+    notify_captains(env, None, &to, &format!("{fact} {captains}")).await;
+    Ok(())
+}
+
 pub fn register<M: ThreadGateway + 'static>(registry: &mut Registry, env: Arc<Env<M>>) {
     register_all!(registry, env,
         "match.replaced" => handle_replaced,
         "preseason.deadline_changed" => handle_deadline_changed,
+        "preseason.minimum_unreachable" => handle_minimum_unreachable,
     );
 }

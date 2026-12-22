@@ -7,6 +7,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
+use crate::preseason::check_rounds;
 use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
@@ -190,31 +191,43 @@ fn check_catchup(n: i32) -> Result<()> {
     if n == 1 || n == 2 { Ok(()) } else { Err(Error::InvalidSetting("catchupWeeks must be 1 or 2".into())) }
 }
 
-pub async fn create_season(db: &Db, league_id: Uuid, name: &str, first_monday: &str, catchup_weeks: i32) -> Result<Season> {
+/// Saison en brouillon. `preseason_weeks` : durée de la pré-saison, qui se termine au premier lundi (`None` : sans
+/// pré-saison) ; modifiable ensuite par [`crate::preseason::set_preseason_config`].
+pub async fn create_season(
+    db: &Db,
+    league_id: Uuid,
+    name: &str,
+    first_monday: &str,
+    catchup_weeks: i32,
+    preseason_weeks: Option<i32>,
+) -> Result<Season> {
     let first_monday = monday(first_monday)?;
     check_catchup(catchup_weeks)?;
     non_blank(name)?;
+    preseason_weeks.map(check_rounds).transpose()?;
     let org = sqlx::query_scalar!("select organization_id from leagues where id = $1", league_id)
         .fetch_optional(db)
         .await?
         .ok_or(Error::LeagueNotFound)?;
     Ok(sqlx::query_as!(
         Season,
-        r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status)
-           values ($1, $2, $3, $4, $5, 'draft')
+        r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,
+                                preseason_rounds, preseason_first_monday, preseason_required)
+           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
            returning id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
                      catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,
         first_monday as _,
-        catchup_weeks
+        catchup_weeks,
+        preseason_weeks
     )
     .fetch_one(db)
     .await?)
 }
 
-async fn season_has_schedule(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
+pub(crate) async fn season_has_schedule(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar!(
         "select exists (select 1 from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division')",
         season_id

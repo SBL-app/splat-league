@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update registration_links set used_at = $3\n         where token = $1 and season_id = $2 and used_at is null and expires_at > $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ce10c7ebdf3ada0fc4cd47cdc0e77be6391bacfb8bb69a7c3276282bb665260"
+}

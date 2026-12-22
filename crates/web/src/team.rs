@@ -18,7 +18,7 @@ use splat_db::teams::{self, InviteInfo, SkipReason};
 use splat_db::{Error, RosterMoveStatus, SeasonStatus};
 use uuid::Uuid;
 
-use crate::admin::parent;
+use crate::admin::{fmt_date, parent};
 use crate::auth::{User, current_organization, require_user};
 use crate::challenges::{self, ChallengesSection};
 use crate::me::format_date;
@@ -55,16 +55,30 @@ fn name_link(viewer: &Viewer, return_to: &str) -> Option<String> {
 struct SeasonOpt {
     id: Uuid,
     name: String,
+    /// Fermeture automatique des inscriptions ; `None` : au démarrage de la saison.
+    closes: Option<String>,
 }
 
 async fn open_seasons(state: &AppState) -> Result<Vec<SeasonOpt>, AppError> {
     let org = current_organization(state).await?;
-    Ok(list_seasons_with_divisions(&state.db, org.id)
-        .await?
-        .into_iter()
-        .filter(|s| s.status == SeasonStatus::Registration)
-        .map(|s| SeasonOpt { id: s.id, name: s.name })
-        .collect())
+    let mut open = vec![];
+    for s in list_seasons_with_divisions(&state.db, org.id).await? {
+        if s.status != SeasonStatus::Registration {
+            continue;
+        }
+        let closes_at = teams::registration_closes_at(&state.db, s.id).await?;
+        if closes_at.is_none_or(|at| Timestamp::now() < at) {
+            let closes = closes_at.map(|at| fmt_date(&splat_db::ts(at), &org.timezone));
+            open.push(SeasonOpt { id: s.id, name: s.name, closes });
+        }
+    }
+    Ok(open)
+}
+
+/// URL absolue, d'après l'origine de l'URL de rappel OAuth ; à défaut, lien relatif.
+pub(crate) fn site_url(state: &AppState, path: &str) -> String {
+    let origin = url::Url::parse(&state.config.discord_redirect_uri).map(|u| u.origin().ascii_serialization());
+    format!("{}{path}", origin.unwrap_or_default())
 }
 
 async fn timezone(state: &AppState) -> Result<TimeZone, AppError> {
@@ -116,6 +130,8 @@ pub async fn new_show(
 pub struct NewForm {
     season_id: Uuid,
     name: String,
+    /// Jeton d'un lien d'inscription exceptionnel.
+    link: Option<String>,
 }
 
 /// POST /mon-equipe/nouvelle
@@ -126,8 +142,10 @@ pub async fn new_post(
     Form(f): Form<NewForm>,
 ) -> Result<Response, AppError> {
     let user = require_user(&state, &jar, &uri).await?;
-    match svc(teams::create_team_for_season(&state.db, f.season_id, &f.name, user.id, Timestamp::now()).await)? {
+    let link = f.link.as_deref();
+    match svc(teams::create_team_for_season(&state.db, f.season_id, &f.name, user.id, link, Timestamp::now()).await)? {
         Ok(t) => Ok(Redirect::to(&manage_path(t.season_team_id)).into_response()),
+        Err(msg) if f.link.is_some() => link_page(&state, user, f.link.unwrap_or_default(), f.name, Some(msg)).await,
         Err(msg) => new_page(&state, user, f.season_id.to_string(), f.name, Some(msg), StatusCode::UNPROCESSABLE_ENTITY).await,
     }
 }
@@ -207,6 +225,8 @@ pub struct ReregisterForm {
     season_id: Uuid,
     /// Case à cocher : présente (« on ») seulement si cochée.
     copy_previous: Option<String>,
+    /// Jeton d'un lien d'inscription exceptionnel.
+    link: Option<String>,
 }
 
 fn skip_reason(r: SkipReason) -> &'static str {
@@ -228,7 +248,9 @@ pub async fn reregister_post(
     let user = require_user(&state, &jar, &parent(&uri, 3)).await?;
     let team_id = uuid(&team_id)?;
     let copy = f.copy_previous.is_some();
-    let res = teams::register_team_for_season(&state.db, team_id, f.season_id, user.id, copy, Timestamp::now()).await;
+    let res =
+        teams::register_team_for_season(&state.db, team_id, f.season_id, user.id, copy, f.link.as_deref(), Timestamp::now())
+            .await;
     match svc(res)? {
         Ok(reg) if reg.skipped.is_empty() => Ok(Redirect::to(&manage_path(reg.season_team_id)).into_response()),
         Ok(reg) => {
@@ -242,11 +264,59 @@ pub async fn reregister_post(
                 &Reregistered { user: Some(viewer_of(&state, user).await?), season_team_id: reg.season_team_id, skipped },
             ))
         }
+        Err(msg) if f.link.is_some() => link_page(&state, user, f.link.unwrap_or_default(), String::new(), Some(msg)).await,
         Err(msg) => {
             reregister_page(&state, user, team_id, f.season_id.to_string(), copy, Some(msg), StatusCode::UNPROCESSABLE_ENTITY)
                 .await
         }
     }
+}
+
+// ---------- inscription exceptionnelle ----------
+
+#[derive(Template)]
+#[template(path = "team/link.html")]
+struct LinkPage {
+    user: Option<Viewer>,
+    token: String,
+    season_id: Uuid,
+    season_name: String,
+    /// Équipes que le joueur peut réinscrire.
+    teams: Vec<teams::ReregistrableTeam>,
+    name_value: String,
+    name_link: Option<String>,
+    error: Option<String>,
+}
+
+/// Formulaires d'inscription d'une nouvelle équipe et de réinscription, qui portent le jeton du lien.
+async fn link_page(
+    state: &AppState,
+    user: User,
+    token: String,
+    name_value: String,
+    error: Option<String>,
+) -> Result<Response, AppError> {
+    let Some((season_id, season_name)) = teams::registration_link_season(&state.db, &token, Timestamp::now()).await? else {
+        let msg = "Ce lien d'inscription n'est pas ou plus valable : demande un nouveau lien à un admin.";
+        return Err(AppError::status(StatusCode::NOT_FOUND, msg));
+    };
+    let org = current_organization(state).await?;
+    let teams = teams::my_teams(&state.db, user.id, org.id).await?.1;
+    let viewer = viewer_of(state, user).await?;
+    let name_link = name_link(&viewer, &format!("/inscriptions/{token}"));
+    let status = if error.is_some() { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    Ok(page(status, &LinkPage { user: Some(viewer), token, season_id, season_name, teams, name_value, name_link, error }))
+}
+
+/// GET /inscriptions/{token} : lien exceptionnel créé par un admin après la fermeture des inscriptions.
+pub async fn link_show(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(token): Path<String>,
+) -> Result<Response, AppError> {
+    let user = require_user(&state, &jar, &uri).await?;
+    link_page(&state, user, token, String::new(), None).await
 }
 
 // ---------- gestion du roster ----------
@@ -450,9 +520,7 @@ pub async fn invite_create(
     let id = uuid(&id)?;
     match svc(teams::create_invite(&state.db, id, user.id, Timestamp::now()).await)? {
         Ok((token, expires_at)) => {
-            // Origine du site déduite de l'URL de rappel OAuth ; à défaut, lien relatif.
-            let origin = url::Url::parse(&state.config.discord_redirect_uri).map(|u| u.origin().ascii_serialization());
-            let url = format!("{}/invitations/{token}", origin.unwrap_or_default());
+            let url = site_url(&state, &format!("/invitations/{token}"));
             let expires = format_date(expires_at, &timezone(&state).await?);
             manage_page(&state, user, id, StatusCode::OK, None, Some(InviteView { url, expires }), "").await
         }

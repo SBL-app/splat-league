@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::match_scores::{division_matches, games_of, scores};
 use crate::players::{NameEntry, player_profile};
 use crate::standings::{DivisionLink, StandingLine, division_standings};
-use crate::teams::{RosterMember, team_roster};
+use crate::teams::{RosterMember, registration_closes_at, team_roster};
 use crate::{
     Db, DivisionKind, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts,
 };
@@ -44,6 +44,8 @@ pub struct RegistrationSeason {
     pub name: String,
     /// Équipes inscrites, par ordre alphabétique (leur nombre = `teams.len()`).
     pub teams: Vec<TeamName>,
+    /// Fermeture automatique des inscriptions ; `None` : au démarrage de la saison.
+    pub closes_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +94,12 @@ pub async fn home_summary(db: &Db, organization_id: Uuid, now: Timestamp) -> Res
         None => None,
     };
     let registration = match latest(SeasonStatus::Registration).await? {
-        Some(s) => Some(RegistrationSeason { teams: registered_teams(db, s.id).await?, id: s.id, name: s.name }),
+        Some(s) => Some(RegistrationSeason {
+            teams: registered_teams(db, s.id).await?,
+            closes_at: registration_closes_at(db, s.id).await?,
+            id: s.id,
+            name: s.name,
+        }),
         None => None,
     };
     let finished = sqlx::query_as!(

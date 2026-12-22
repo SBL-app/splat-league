@@ -91,11 +91,22 @@ async fn organisation(db: PgPool) {
 async fn saisons_et_transitions(db: PgPool) {
     let s = Seed::new(db).await;
     assert_eq!(list_leagues(&s.db, s.org).await.unwrap().len(), 1);
-    let season = create_season(&s.db, s.league, "S1", "2027-01-04", 1).await.unwrap();
+    let season = create_season(&s.db, s.league, "S1", "2027-01-04", 1, None).await.unwrap();
     assert_eq!(season.status, SeasonStatus::Draft);
     assert_eq!(season.first_monday_str(), "2027-01-04");
-    assert!(matches!(create_season(&s.db, s.league, "S", "2027-01-05", 1).await, Err(Error::NotAMonday(_))));
-    assert!(matches!(create_season(&s.db, s.league, "S", "2027-01-04", 3).await, Err(Error::InvalidSetting(_))));
+    assert!(matches!(create_season(&s.db, s.league, "S", "2027-01-05", 1, None).await, Err(Error::NotAMonday(_))));
+    assert!(matches!(create_season(&s.db, s.league, "S", "2027-01-04", 3, None).await, Err(Error::InvalidSetting(_))));
+
+    // Avec pré-saison : elle finit au premier lundi, et elle est obligatoire.
+    let pre = create_season(&s.db, s.league, "P", "2027-02-01", 1, Some(4)).await.unwrap();
+    let config = splat_db::preseason::preseason_config(&s.db, pre.id).await.unwrap().unwrap();
+    assert_eq!((config.rounds, config.first_monday.as_str(), config.min_matches), (4, "2027-01-04", None));
+    assert_eq!(splat_db::preseason::preseason_config(&s.db, season.id).await.unwrap(), None);
+    assert_eq!(s.count("select count(*) from seasons where preseason_required").await, 1);
+    for weeks in [0, 17] {
+        let r = create_season(&s.db, s.league, "S", "2027-02-01", 1, Some(weeks)).await;
+        assert!(matches!(r, Err(Error::InvalidSetting(_))));
+    }
 
     let id = season.id;
     let up = update_season(&s.db, id, SeasonPatch { name: Some("S1 bis".into()), catchup_weeks: Some(2), ..Default::default() })

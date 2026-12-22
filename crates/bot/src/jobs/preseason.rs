@@ -3,6 +3,7 @@
 //! n'est plus repris. Le staff est prévenu par `preseason.draft_ready`, enfilé avec le brouillon.
 
 use splat_db::preseason::{create_preseason, due_week_drafts, generate_due_draft, preseasons_to_create};
+use splat_db::preseason_placement::warn_unreachable_minimum;
 
 use super::JobCtx;
 
@@ -29,6 +30,15 @@ pub async fn draft(ctx: JobCtx) -> anyhow::Result<()> {
         }
     }
     anyhow::ensure!(failed == 0, "{failed} brouillon(s) en échec");
+    Ok(())
+}
+
+/// Après l'échéance et le brouillon : un match « non joué » ne compte plus parmi les matchs restants.
+pub async fn minimum(ctx: JobCtx) -> anyhow::Result<()> {
+    let warned = warn_unreachable_minimum(&ctx.db, ctx.now).await?;
+    if warned > 0 {
+        tracing::info!("pré-saison : {warned} équipe(s) ne peuvent plus atteindre le minimum de matchs");
+    }
     Ok(())
 }
 

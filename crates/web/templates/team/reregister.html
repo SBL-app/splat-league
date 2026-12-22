@@ -12,7 +12,7 @@
 <form method="post" action="/mon-equipe/reinscription/{{ team_id }}" class="team-form">
   {% call ui::field(label="Saison", for_id="season_id") %}
   <select id="season_id" name="season_id" required>
-    {% for s in seasons %}<option value="{{ s.id }}"{% if s.id.to_string() == season_value %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    {% for s in seasons %}<option value="{{ s.id }}"{% if s.id.to_string() == season_value %} selected{% endif %}>{{ s.name }}{% if let Some(c) = s.closes %} (inscriptions jusqu'au {{ c }}){% endif %}</option>{% endfor %}
   </select>
   {% endcall %}
   <div class="field">

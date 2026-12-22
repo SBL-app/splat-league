@@ -14,7 +14,7 @@ Vocabulaire du projet. Les termes du modèle de base (Division, Semaine, Match, 
 
 Règles : `SPEC.md` §16.
 
-- **Pré-saison** : phase optionnelle avant la saison régulière, où les matchs confirment ou contredisent le niveau estimé des équipes.
+- **Pré-saison** : phase qui précède la saison régulière (activée par défaut, obligatoire si elle existe), où les matchs confirment ou contredisent le niveau estimé des équipes.
 - **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`. Les matchs de pré-saison n'y comptent pas.
 - **Seeding** : liste ordonnée de toutes les équipes, coupée en divisions. Le **premier seeding** précède les matchs, le **second seeding** fixe les divisions de la saison régulière.
 - **Division provisoire** : tranche du premier seeding. Repère de niveau, pas une inscription en division.
@@ -27,8 +27,9 @@ Règles : `SPEC.md` §16.
 - **Résultat inattendu** : victoire contre une équipe prévue au-dessus, ou défaite contre une équipe prévue en dessous.
 - **Repos** : semaine sans match proposé quand le nombre d'équipes est impair. Ne rapporte rien.
 - **Match non joué** : match de pré-saison non joué à l'échéance ; sans forfait, report, sanction ni effet sur l'Elo. `DeadlineOutcome::NotPlayed` (`crates/core/src/postpone.rs`).
-- **Éligibilité** : droit d'une équipe à être placée en saison régulière (inscrite, roster d'au moins 4 joueurs, minimum de matchs joués si la pré-saison est obligatoire).
+- **Éligibilité** : droit d'une équipe à être placée en saison régulière (inscrite, roster d'au moins 4 joueurs, minimum de matchs joués).
 - **Forçage d'éligibilité** : décision de l'admin qui contourne le minimum de matchs d'une équipe, mais pas le roster minimum ni l'inscription.
+- **Inscription exceptionnelle** : inscription d'une équipe après la fermeture automatique, par un lien à usage unique créé par un admin. `registration_links`.
 - **Conteneur de pré-saison** : ligne de `divisions` de type `preseason` (`rank = 0`), non affichée comme une division, qui porte les semaines et les matchs de la pré-saison.
 
 ## Import SplatNet 3

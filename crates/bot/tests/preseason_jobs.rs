@@ -160,6 +160,27 @@ async fn sans_seeding_le_brouillon_reste_vide_et_le_staff_le_sait(db: sqlx::PgPo
     assert_eq!(round_matches(&s, 1).await.len(), 2);
 }
 
+/// Minimum 2 sur 3 semaines : un match non joué puis un autre, une seule alerte par équipe malgré les tours suivants
+/// (chaque tour repart de la base, comme après un redémarrage).
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn minimum_hors_d_atteinte_signale_une_fois_par_equipe(db: sqlx::PgPool) {
+    let (s, season) = setup(db).await;
+    seed(&s, season).await;
+    create_preseason(&s.db, season).await.unwrap();
+    s.preseason_maps().await;
+    for (index, monday) in [(1, SEMAINE_1), (2, RONDE_2)] {
+        tick(&s, monday).await;
+        publish_week(&s.db, season, index, at(monday)).await.unwrap();
+    }
+    let warned = "select count(*) from bot_events where kind = 'preseason.minimum_unreachable'";
+    tick(&s, "2027-01-17T22:59:00Z").await;
+    assert_eq!(s.count(warned).await, 0, "la semaine 2 peut encore se jouer");
+    for now in ["2027-01-17T23:00:00Z", "2027-01-17T23:01:00Z", "2027-01-25T10:00:00Z"] {
+        tick(&s, now).await;
+        assert_eq!(s.count(warned).await, 4, "{now}");
+    }
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn match_non_joue_a_l_echeance_passe_non_joue_sans_sanction(db: sqlx::PgPool) {
     let (s, season) = setup(db).await;

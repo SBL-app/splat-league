@@ -456,6 +456,11 @@ Sections 2 à 7 faites, choisissez selon votre base :
 2. **[Outil]** Pour `Libre1#0081`, `Libre2#0082` et `Libre3#0083` :
    `recette rejoindre --invitation '<lien>' --joueur 'Libre1#0081'`
 3. **Constater** : quatre joueurs dans votre équipe ; huit équipes inscrites sur la page publique de la saison.
+4. **Constater** : la date de fermeture des inscriptions sur `/mon-equipe/nouvelle`, l'accueil et la page de la saison en
+   administration (3 semaines, minimum 2 : début de la semaine 2). Changez le minimum : la date suit. Remettez-le.
+5. Plus tard, en semaine 2 : **[Site]** `/mon-equipe/nouvelle` ne propose plus la saison. Page de la saison →
+   « Créer un lien d'inscription exceptionnel ». **Constater** : ouvert avec un compte Discord sans équipe dans la saison, le
+   lien permet une seule inscription ; un lien annulé ou déjà utilisé est refusé.
 
 ### 9.2 Premier seeding
 

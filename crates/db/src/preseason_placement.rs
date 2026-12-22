@@ -8,7 +8,8 @@ use splat_core::roster::ROSTER_MIN;
 use uuid::Uuid;
 
 use crate::admin::load_season;
-use crate::{Db, Error, Result, SeasonStatus};
+use crate::bot_events::enqueue_bot_event;
+use crate::{Db, Error, Result, SeasonStatus, Ts, ts};
 
 /// Effet d'un appel à [`crate::second_seeding::validate_second_seeding`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,13 +23,65 @@ pub struct PlacementOutcome {
     pub empty_divisions: Vec<(Uuid, String)>,
 }
 
-/// Minimum de matchs : 0 si la pré-saison n'est pas obligatoire, ⌈semaines / 2⌉ si aucun n'est configuré.
-pub(crate) fn required_matches(weeks: i32, required: bool, min_matches: Option<i32>) -> i64 {
-    match (required, min_matches) {
-        (false, _) => 0,
-        (true, Some(m)) => m as i64,
-        (true, None) => default_min_preseason_matches(weeks as usize) as i64,
+/// Minimum de matchs, ⌈semaines / 2⌉ si aucun n'est configuré ; 0 sans pré-saison (`weeks` = 0). Une pré-saison est
+/// toujours obligatoire : la colonne `preseason_required` n'est plus lue (#242).
+pub(crate) fn required_matches(weeks: i32, min_matches: Option<i32>) -> i64 {
+    min_matches.map_or(default_min_preseason_matches(weeks as usize) as i64, i64::from)
+}
+
+/// Signale, une seule fois par équipe, celles qui ne peuvent plus atteindre le minimum avec les matchs proposés restants :
+/// événement `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` (`over` : pré-saison finie,
+/// donc plus de match libre possible). Équipes à l'éligibilité forcée exclues. Renvoie le nombre d'équipes signalées.
+///
+/// Le message part aussi aux capitaines : le calcul ne lit que ce qui est public. Une semaine pas encore publiée compte
+/// comme un match possible, même si le brouillon met l'équipe au repos.
+pub async fn warn_unreachable_minimum(db: &Db, now: jiff::Timestamp) -> Result<usize> {
+    let mut tx = db.begin().await?;
+    let teams = sqlx::query!(
+        r#"select st.id, st.organization_id, st.season_id, s.preseason_rounds as "weeks!", s.preseason_min_matches,
+                  (select count(*) from matches m where m.division_id = d.id and st.id in (m.team_a_id, m.team_b_id)
+                     and m.status in ('validated', 'forfeit') and match_visible(m)) as "played!",
+                  (select count(*) from weeks w where w.division_id = d.id and case
+                     when w.published_at is null then w.ends_at >= $1
+                     else exists (select 1 from matches m where m.week_id = w.id and st.id in (m.team_a_id, m.team_b_id)
+                                  and m.preseason_origin = 'proposed'
+                                  and m.status not in ('validated', 'forfeit', 'not_played')) end) as "remaining!",
+                  not exists (select 1 from weeks w where w.division_id = d.id and w.ends_at >= $1) as "over!"
+           from season_teams st join seasons s on s.id = st.season_id
+           join divisions d on d.season_id = s.id and d.kind = 'preseason'
+           where s.status = 'registration' and s.preseason_rounds is not null and not st.preseason_forced
+             and st.preseason_min_warned_at is null
+           order by st.id"#,
+        ts(now) as Ts
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut warned = 0;
+    for t in teams {
+        let min = required_matches(t.weeks, t.preseason_min_matches);
+        if t.played + t.remaining >= min {
+            continue;
+        }
+        // Deux bots en même temps (déploiement) : le second attend ici, puis ne trouve plus rien à marquer.
+        let marked = sqlx::query!(
+            "update season_teams set preseason_min_warned_at = $2
+             where id = $1 and preseason_min_warned_at is null and not preseason_forced",
+            t.id,
+            ts(now) as Ts
+        )
+        .execute(&mut *tx)
+        .await?;
+        if marked.rows_affected() == 0 {
+            continue;
+        }
+        let payload = serde_json::json!({
+            "season_id": t.season_id, "season_team_id": t.id, "played": t.played, "min": min, "over": t.over,
+        });
+        enqueue_bot_event(&mut tx, t.organization_id, "preseason.minimum_unreachable", &payload).await?;
+        warned += 1;
     }
+    tx.commit().await?;
+    Ok(warned)
 }
 
 pub(crate) fn eligibility_of(

@@ -286,6 +286,48 @@ async fn import_partiel_puis_complet(db: PgPool) {
     assert_eq!(events(&db).await, [final_event]);
 }
 
+/// Pré-saison (cartes imposées, saison en inscription) : un match proposé publié ou un match libre s'importe comme un autre.
+async fn importe_en_pre_saison(db: PgPool, origin: &str) {
+    let s = seed(&db).await;
+    let intent = (origin == "proposed").then_some("confirm_level");
+    for sql in [
+        "update seasons set status = 'registration', first_monday = '2027-02-01', preseason_rounds = 4,
+                preseason_first_monday = '2027-01-04', preseason_required = true",
+        "update season_teams set division_id = null",
+        "update divisions set kind = 'preseason', rank = 0",
+    ] {
+        sqlx::query(sql).execute(&db).await.unwrap();
+    }
+    // Un match libre se joue même si sa semaine n'est pas publiée.
+    sqlx::query("update weeks set kind = 'preseason', published_at = case when $1 = 'proposed' then starts_at end")
+        .bind(origin)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update matches set kind = 'preseason', preseason_origin = $1::match_origin, preseason_intent = $2::match_intent",
+    )
+    .bind(origin)
+    .bind(intent)
+    .execute(&db)
+    .await
+    .unwrap();
+    let fake = Fake::new((0..4).map(|i| battle(i * 10, STAGES[i as usize], Side::A)).collect());
+    assert_eq!(cycle(&db, &fake, 45).await, vec![(s.match_id, Import(Decided(Validate)))]);
+    assert_eq!(status(&db, s.match_id).await, "validated");
+    assert_eq!(games(&db, s.match_id).await.len(), 4);
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_propose_de_pre_saison_importe(db: PgPool) {
+    importe_en_pre_saison(db, "proposed").await;
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn match_libre_de_pre_saison_importe(db: PgPool) {
+    importe_en_pre_saison(db, "free").await;
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn score_manuel_divergent_l_import_fait_foi(db: PgPool) {
     let s = seed(&db).await;
