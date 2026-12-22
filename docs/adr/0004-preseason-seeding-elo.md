@@ -21,6 +21,8 @@ Les rondes suisses de l'ADR 0002 ignorent ce que le staff sait déjà. La ronde 
 
 Maximum a posteriori d'un modèle de Bradley-Terry sur les manches. Pour chaque équipe, `r` est attiré vers son point de départ (écart-type 130). La probabilité de gagner une manche contre une équipe est `1 / (1 + 10^(-0,45 × écart / 400))`. Points de départ espacés de 22 par place. Ces trois constantes sont un réglage initial, à revoir sur les données réelles.
 
+**Matchs très déséquilibrés.** Quand deux équipes sont séparées d'au moins deux divisions provisoires (D1 contre D3, D2 contre D4), le match est ignoré par le calcul si la favorite gagne une part des manches supérieure ou égale à la part attendue. Cette part se calcule avec les points de départ : elle est fixe, donc l'optimum reste unique et indépendant de l'ordre des matchs. Dans les autres cas (victoire trop serrée de la favorite, victoire de l'autre équipe), le match compte entièrement, pour les deux équipes. Un match ignoré par l'Elo reste un match joué : il compte pour le minimum de matchs et figure dans l'historique. Le nombre de matchs et de revanches n'est pas plafonné.
+
 ## Justification
 
 Simulation de 600 pré-saisons par cas (36 équipes, 5 divisions, 4 semaines ; niveaux et bruit inventés). Nombre moyen d'équipes dans la mauvaise division :
@@ -33,9 +35,19 @@ Simulation de 600 pré-saisons par cas (36 équipes, 5 divisions, 4 semaines ; n
 
 Le gain du score est faible mais net (0,6 à 0,9 équipe, intervalle à 95 % de ± 0,2), y compris quand l'équipe qui mène se relâche. Un simple décalage de places après une victoire surprise n'améliorait pas le seeding.
 
+Sans la règle des matchs très déséquilibrés, accumuler des 4-0 contre une équipe très faible fait beaucoup monter : la 18e de 36 équipes passe 1re après 50 victoires contre la dernière, si personne d'autre ne joue. La règle ne vise pas la précision, elle a même un léger coût. Simulation de 400 pré-saisons, nombre moyen d'équipes dans la mauvaise division :
+
+| Adversaires | Sans la règle | Avec |
+|---|---|---|
+| Proches | 12,54 | 12,56 |
+| Tirés au hasard | 12,85 | 13,18 |
+
+Ces chiffres viennent d'une variante un peu plus sévère, qui ignore toute victoire de la favorite à deux divisions d'écart ou plus.
+
 ## Conséquences
 
-- Le classement ne dépend ni de l'ordre des matchs ni du nombre de matchs joués contre une même équipe faible.
+- Le classement ne dépend pas de l'ordre des matchs.
+- Battre largement une équipe deux divisions plus bas ne rapporte rien, quel que soit le nombre de matchs. À une division d'écart ou moins, chaque victoire compte : une longue série de 4-0 contre la même équipe fait encore beaucoup monter.
 - Quatre matchs corrigent peu : le jugement du staff reste indispensable, et les matchs libres sont utiles.
 - Le code des rondes suisses (`crates/core/src/swiss/`) et le classement public de pré-saison sont à remplacer. Aucune pré-saison n'a encore été jouée : pas de données à reprendre.
 

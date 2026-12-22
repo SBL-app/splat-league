@@ -16,6 +16,11 @@ const PRIOR_STD_DEV: f64 = 130.0;
 const SEED_STEP: f64 = 22.0;
 /// Poids d'une manche : aplatit la courbe Elo usuelle.
 const GAME_SCALE: f64 = 0.45;
+/// Pente de la courbe logistique, par point d'Elo.
+const SLOPE: f64 = GAME_SCALE * std::f64::consts::LN_10 / 400.0;
+
+/// Écart de divisions provisoires à partir duquel un résultat attendu de la favorite est ignoré.
+const LOPSIDED_DIVISION_GAP: usize = 2;
 
 /// Milieu du premier seeding. Convention d'affichage, sans effet sur le classement.
 const MEAN_ELO: f64 = 1500.0;
@@ -47,27 +52,47 @@ pub enum RatingError {
     SelfMatch,
     #[error("score impossible en Bo7 : {0}-{1}")]
     InvalidScore(i32, i32),
+    #[error("limites de divisions provisoires non croissantes ou hors du premier seeding")]
+    InvalidDivisionLimits,
 }
 
 /// Elo de chaque équipe, dans l'ordre du classement actuel. `seeding` : premier seeding, meilleure équipe d'abord.
 /// Seuls les matchs `MatchKind::Preseason` comptent ; leur ordre est sans effet.
+///
+/// `division_limits` : nombre d'équipes placées au-dessus de chaque limite entre divisions provisoires, de haut en bas.
+/// Pour des divisions de 6, 8 et 7 équipes : `[6, 14]`. Vide : une seule division.
+///
+/// À deux divisions d'écart ou plus, un match où la favorite fait au moins aussi bien que prévu est ignoré : battre
+/// une équipe beaucoup plus faible ne rapporte rien. Les autres résultats comptent entièrement.
 pub fn compute_ratings<T: Clone + Eq + Hash>(
     seeding: &[T],
+    division_limits: &[usize],
     matches: &[PlayedMatch<T>],
 ) -> Result<Vec<TeamRating<T>>, RatingError> {
     let seeds = seed_index(seeding)?;
+    let teams = seeding.len();
+    if !division_limits.is_sorted_by(|a, b| a < b) || division_limits.iter().any(|&l| l == 0 || l >= teams) {
+        return Err(RatingError::InvalidDivisionLimits);
+    }
+    let division = |place: usize| division_limits.partition_point(|&l| l <= place);
     // Manches cumulées par paire (la mieux classée d'abord). Entiers et ordre fixe : le calcul flottant qui suit est
     // identique au bit près quel que soit l'ordre des matchs.
     let mut games: BTreeMap<(usize, usize), (i64, i64)> = BTreeMap::new();
     for m in matches.iter().filter(|m| m.kind == MatchKind::Preseason) {
         let (a, b) = check_match(&seeds, m)?;
         let (pair, won, lost) = if a < b { ((a, b), m.score_a, m.score_b) } else { ((b, a), m.score_b, m.score_a) };
+        // Part attendue d'après les points de départ, donc fixe : le calcul reste concave et indépendant de l'ordre.
+        let expected = win_probability(start_elo(teams, pair.0) - start_elo(teams, pair.1));
+        let lopsided = division(pair.1) - division(pair.0) >= LOPSIDED_DIVISION_GAP;
+        if lopsided && f64::from(won) / f64::from(won + lost) >= expected {
+            continue;
+        }
         let total = games.entry(pair).or_default();
         total.0 += i64::from(won);
         total.1 += i64::from(lost);
     }
 
-    let elos = most_likely_elos(seeding.len(), &games);
+    let elos = most_likely_elos(teams, &games);
     let ranked = ranking(&elos).into_iter().enumerate();
     Ok(ranked.map(|(i, t)| TeamRating { team_id: seeding[t].clone(), elo: elos[t], seed: t + 1, rank: i + 1 }).collect())
 }
@@ -119,11 +144,20 @@ fn ranking(elos: &[f64]) -> Vec<usize> {
     order
 }
 
+/// Point de départ d'une équipe, selon sa place (à partir de 0) dans le premier seeding.
+fn start_elo(teams: usize, place: usize) -> f64 {
+    MEAN_ELO + SEED_STEP * ((teams as f64 - 1.0) / 2.0 - place as f64)
+}
+
+/// Probabilité de gagner une manche avec cet écart d'Elo.
+fn win_probability(elo_gap: f64) -> f64 {
+    1.0 / (1.0 + (-SLOPE * elo_gap).exp())
+}
+
 /// Optimum du postérieur par la méthode de Newton. `games` : manches gagnées et perdues par la première équipe.
 fn most_likely_elos(teams: usize, games: &BTreeMap<(usize, usize), (i64, i64)>) -> Vec<f64> {
-    let slope = GAME_SCALE * std::f64::consts::LN_10 / 400.0;
     let prior_weight = 1.0 / (PRIOR_STD_DEV * PRIOR_STD_DEV);
-    let start: Vec<f64> = (0..teams).map(|i| MEAN_ELO + SEED_STEP * ((teams as f64 - 1.0) / 2.0 - i as f64)).collect();
+    let start: Vec<f64> = (0..teams).map(|i| start_elo(teams, i)).collect();
     let mut elos = start.clone();
     let mut converged = false;
     for _ in 0..MAX_ITERATIONS {
@@ -135,22 +169,22 @@ fn most_likely_elos(teams: usize, games: &BTreeMap<(usize, usize), (i64, i64)>) 
         }
         for (&(a, b), &(won, lost)) in games {
             let played = (won + lost) as f64;
-            let p = 1.0 / (1.0 + (-slope * (elos[a] - elos[b])).exp());
-            let pull = slope * (won as f64 - played * p);
+            let p = win_probability(elos[a] - elos[b]);
+            let pull = SLOPE * (won as f64 - played * p);
             gradient[a] += pull;
             gradient[b] -= pull;
-            let weight = slope * slope * played * p * (1.0 - p);
+            let weight = SLOPE * SLOPE * played * p * (1.0 - p);
             curvature[a][a] += weight;
             curvature[b][b] += weight;
             curvature[a][b] -= weight;
             curvature[b][a] -= weight;
         }
         let step = solve(curvature, gradient);
-        // Un pas entier peut dépasser l'optimum loin de lui. Tant que `slope × variation d'écart` reste ≤ 1, la
+        // Un pas entier peut dépasser l'optimum loin de lui. Tant que `SLOPE × variation d'écart` reste ≤ 1, la
         // courbure varie d'un facteur e au plus et le postérieur augmente à coup sûr.
         let max = step.iter().copied().fold(0.0, f64::max);
         let min = step.iter().copied().fold(0.0, f64::min);
-        let damping = (1.0 / (slope * (max - min))).min(1.0);
+        let damping = (1.0 / (SLOPE * (max - min))).min(1.0);
         for (elo, s) in elos.iter_mut().zip(&step) {
             *elo += damping * s;
         }
@@ -199,7 +233,16 @@ mod tests {
     }
 
     fn ratings(n: usize, matches: &[PlayedMatch<usize>]) -> Vec<TeamRating<usize>> {
-        compute_ratings(&seeding(n), matches).unwrap()
+        compute_ratings(&seeding(n), &[], matches).unwrap()
+    }
+
+    /// 36 équipes en divisions de 6, 8, 8, 7 et 7.
+    fn ratings_in_divisions(matches: &[PlayedMatch<usize>]) -> Vec<TeamRating<usize>> {
+        compute_ratings(&seeding(36), &[6, 14, 22, 29], matches).unwrap()
+    }
+
+    fn by_seed(rows: &[TeamRating<usize>], seed: usize) -> &TeamRating<usize> {
+        rows.iter().find(|r| r.seed == seed).unwrap()
     }
 
     fn elo(n: usize, matches: &[PlayedMatch<usize>], team: usize) -> f64 {
@@ -225,25 +268,27 @@ mod tests {
 
     #[test]
     fn without_match_keeps_the_first_seeding() {
-        let rows = compute_ratings(&["C", "A", "B"], &[]).unwrap();
+        let rows = compute_ratings(&["C", "A", "B"], &[], &[]).unwrap();
         assert_eq!(
             rows.iter().map(|r| (r.team_id, r.elo, r.seed, r.rank)).collect::<Vec<_>>(),
             [("C", 1522.0, 1, 1), ("A", 1500.0, 2, 2), ("B", 1478.0, 3, 3),]
         );
-        assert_eq!(compute_ratings::<usize>(&[], &[]), Ok(vec![]));
+        assert_eq!(compute_ratings::<usize>(&[], &[], &[]), Ok(vec![]));
     }
 
     #[test]
     fn match_order_and_sides_do_not_matter() {
-        let mut matches = many_matches(36);
-        let expected = ratings(36, &matches);
-        for shift in [1, 37, 123] {
-            matches.rotate_left(shift);
-            assert_eq!(ratings(36, &matches), expected);
+        for compute in [|m: &[_]| ratings(36, m), ratings_in_divisions] {
+            let mut matches = many_matches(36);
+            let expected = compute(&matches);
+            for shift in [1, 37, 123] {
+                matches.rotate_left(shift);
+                assert_eq!(compute(&matches), expected);
+            }
+            matches.reverse();
+            let swapped: Vec<_> = matches.iter().map(|m| played(m.team_b, m.team_a, m.score_b, m.score_a)).collect();
+            assert_eq!(compute(&swapped), expected);
         }
-        matches.reverse();
-        let swapped: Vec<_> = matches.iter().map(|m| played(m.team_b, m.team_a, m.score_b, m.score_a)).collect();
-        assert_eq!(ratings(36, &swapped), expected);
     }
 
     /// À l'optimum, l'attraction vers le départ compense exactement les manches gagnées de plus que prévu.
@@ -294,15 +339,35 @@ mod tests {
         assert!(elo(10, &then_loses, 6) < elo(10, &[win], 6));
     }
 
-    /// Vrai pour un écart de places suffisant seulement : le modèle atténue l'accumulation de victoires faciles,
-    /// il ne la plafonne pas. 50 victoires 4-0 peuvent faire passer devant une équipe prévue 17 places plus haut.
     #[test]
-    fn farming_a_weak_team_does_not_pass_an_unbeaten_team_far_above() {
-        for (farmer, unbeaten, games_lost) in [(30, 5, 0), (18, 1, 1), (30, 20, 1)] {
-            let mut matches = vec![played(farmer, 36, 4, games_lost); 50];
-            matches.extend((1..=4).map(|k| played(unbeaten, unbeaten + k, 4, 1)));
-            assert!(elo(36, &matches, farmer) < elo(36, &matches, unbeaten), "{farmer} dépasse {unbeaten}");
+    fn beating_a_far_weaker_team_changes_nothing() {
+        // D3 contre D5, autant de fois que l'on veut.
+        assert_eq!(ratings_in_divisions(&vec![played(18, 36, 4, 0); 50]), ratings_in_divisions(&[]));
+        // Contre les 10 dernières, seules les trois équipes de D4 comptent.
+        let last_ten: Vec<_> = (27..=36).map(|t| played(18, t, 4, 0)).collect();
+        let rows = ratings_in_divisions(&last_ten);
+        assert_eq!(rows, ratings_in_divisions(&last_ten[..3]));
+        assert!(by_seed(&rows, 18).elo > by_seed(&ratings_in_divisions(&[]), 18).elo);
+    }
+
+    #[test]
+    fn far_weaker_team_doing_better_than_expected_counts() {
+        let before = ratings_in_divisions(&[]);
+        for m in [played(18, 36, 4, 3), played(18, 36, 0, 4)] {
+            let after = ratings_in_divisions(std::slice::from_ref(&m));
+            assert_eq!(after, ratings(36, &[m]), "le match compte entièrement");
+            assert!(by_seed(&after, 18).elo < by_seed(&before, 18).elo);
+            assert!(by_seed(&after, 36).elo > by_seed(&before, 36).elo);
         }
+    }
+
+    /// Dans de petites divisions, 4-3 peut déjà dépasser la part attendue de la favorite.
+    #[test]
+    fn lopsided_rule_depends_on_the_expected_share() {
+        let compute = |m| compute_ratings(&seeding(6), &[2, 4], &[m]).unwrap();
+        assert_eq!(compute(played(1, 5, 4, 3)), ratings(6, &[]));
+        assert_ne!(compute(played(1, 5, 3, 4)), ratings(6, &[]));
+        assert_ne!(compute(played(1, 4, 4, 0)), ratings(6, &[]), "une seule division d'écart");
     }
 
     #[test]
@@ -333,7 +398,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_input() {
-        assert_eq!(compute_ratings(&[1, 2, 1], &[]), Err(RatingError::DuplicateTeams));
+        assert_eq!(compute_ratings(&[1, 2, 1], &[], &[]), Err(RatingError::DuplicateTeams));
+        for limits in [&[0][..], &[3], &[2, 1], &[1, 1]] {
+            assert_eq!(compute_ratings(&seeding(3), limits, &[]), Err(RatingError::InvalidDivisionLimits));
+        }
         for (m, error) in [
             (played(1, 9, 4, 0), RatingError::UnknownTeam),
             (played(1, 1, 4, 0), RatingError::SelfMatch),
@@ -342,7 +410,7 @@ mod tests {
             (played(1, 2, 5, 0), RatingError::InvalidScore(5, 0)),
             (played(1, 2, 4, -1), RatingError::InvalidScore(4, -1)),
         ] {
-            assert_eq!(compute_ratings(&seeding(3), std::slice::from_ref(&m)), Err(error.clone()));
+            assert_eq!(compute_ratings(&seeding(3), &[], std::slice::from_ref(&m)), Err(error.clone()));
             assert_eq!(unexpected_results(&seeding(3), &[m], &1), Err(error));
         }
     }
