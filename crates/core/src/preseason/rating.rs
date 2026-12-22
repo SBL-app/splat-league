@@ -54,6 +54,8 @@ pub enum RatingError {
     InvalidScore(i32, i32),
     #[error("les effectifs des divisions ne correspondent pas au nombre d'équipes")]
     DivisionSizesMismatch,
+    #[error("le calcul de l'Elo n'a pas convergé")]
+    NoConvergence,
 }
 
 /// Elo de chaque équipe, dans l'ordre du classement actuel. `seeding` : premier seeding, meilleure équipe d'abord.
@@ -93,7 +95,7 @@ pub fn compute_ratings<T: Clone + Eq + Hash>(
         total.1 += i64::from(lost);
     }
 
-    let elos = most_likely_elos(teams, &games);
+    let elos = most_likely_elos(teams, &games, MAX_ITERATIONS)?;
     let ranked = ranking(&elos).into_iter().enumerate();
     Ok(ranked.map(|(i, t)| TeamRating { team_id: seeding[t].clone(), elo: elos[t], seed: t + 1, rank: i + 1 }).collect())
 }
@@ -156,12 +158,15 @@ fn win_probability(elo_gap: f64) -> f64 {
 }
 
 /// Optimum du postérieur par la méthode de Newton. `games` : manches gagnées et perdues par la première équipe.
-fn most_likely_elos(teams: usize, games: &BTreeMap<(usize, usize), (i64, i64)>) -> Vec<f64> {
+fn most_likely_elos(
+    teams: usize,
+    games: &BTreeMap<(usize, usize), (i64, i64)>,
+    max_iterations: usize,
+) -> Result<Vec<f64>, RatingError> {
     let prior_weight = 1.0 / (PRIOR_STD_DEV * PRIOR_STD_DEV);
     let start: Vec<f64> = (0..teams).map(|i| start_elo(teams, i)).collect();
     let mut elos = start.clone();
-    let mut converged = false;
-    for _ in 0..MAX_ITERATIONS {
+    for _ in 0..max_iterations {
         let mut gradient: Vec<f64> = elos.iter().zip(&start).map(|(elo, s)| (s - elo) * prior_weight).collect();
         // Opposé de la hessienne : symétrique, définie positive grâce à l'attraction vers le départ.
         let mut curvature = vec![vec![0.0; teams]; teams];
@@ -181,8 +186,9 @@ fn most_likely_elos(teams: usize, games: &BTreeMap<(usize, usize), (i64, i64)>) 
             curvature[b][a] -= weight;
         }
         let step = solve(curvature, gradient);
-        // Un pas entier peut dépasser l'optimum loin de lui. Tant que `SLOPE × variation d'écart` reste ≤ 1, la
-        // courbure varie d'un facteur e au plus et le postérieur augmente à coup sûr.
+        // Loin de l'optimum, un pas entier peut le dépasser : on limite `x = SLOPE × variation d'écart` à 1. La dérivée
+        // de p(1-p) étant bornée par p(1-p), la courbure le long du pas croît au plus comme e^x. Le gain du postérieur
+        // vaut donc au moins (1 - (e - 2)) × damping × (gradient · step), positif tant que l'optimum n'est pas atteint.
         let max = step.iter().copied().fold(0.0, f64::max);
         let min = step.iter().copied().fold(0.0, f64::min);
         let damping = (1.0 / (SLOPE * (max - min))).min(1.0);
@@ -190,12 +196,10 @@ fn most_likely_elos(teams: usize, games: &BTreeMap<(usize, usize), (i64, i64)>) 
             *elo += damping * s;
         }
         if max.max(-min) < TOLERANCE {
-            converged = true;
-            break;
+            return Ok(elos.iter().map(|elo| (elo * ELO_PARTS).round() / ELO_PARTS).collect());
         }
     }
-    debug_assert!(converged, "Elo non convergé en {MAX_ITERATIONS} itérations");
-    elos.iter().map(|elo| (elo * ELO_PARTS).round() / ELO_PARTS).collect()
+    Err(RatingError::NoConvergence)
 }
 
 /// Résout `matrix × x = rhs` par élimination de Gauss, sans pivot : `matrix` est symétrique définie positive.
@@ -362,6 +366,14 @@ mod tests {
         }
     }
 
+    /// Effet de seuil voulu (ADR 0004) : une victoire moins nette que prévu fait baisser la favorite.
+    #[test]
+    fn favourite_keeps_its_elo_at_4_1_and_drops_at_4_2() {
+        let before = ratings_in_divisions(&[]);
+        assert_eq!(ratings_in_divisions(&[played(1, 15, 4, 1)]), before);
+        assert!(by_seed(&ratings_in_divisions(&[played(1, 15, 4, 2)]), 1).elo < by_seed(&before, 1).elo);
+    }
+
     /// Dans de petites divisions, 4-3 peut déjà dépasser la part attendue de la favorite.
     #[test]
     fn lopsided_rule_depends_on_the_expected_share() {
@@ -373,6 +385,15 @@ mod tests {
         assert_eq!(with_empty_division, ratings(6, &[played(1, 5, 4, 0)]), "une division vide ne creuse pas l'écart");
     }
 
+    #[test]
+    fn reports_a_missing_convergence() {
+        let games = BTreeMap::from([((0, 1), (0, 4))]);
+        assert_eq!(most_likely_elos(2, &games, 1), Err(RatingError::NoConvergence));
+        assert!(most_likely_elos(2, &games, MAX_ITERATIONS).is_ok());
+    }
+
+    /// À l'échelle du tri seulement : les points de départ diffèrent tous, donc `compute_ratings` ne donne une égalité
+    /// que par coïncidence d'arrondi. Un tel cas cesserait d'en être un au moindre réglage des constantes.
     #[test]
     fn equal_elo_follows_the_first_seeding() {
         assert_eq!(ranking(&[1500.0, 1510.0, 1500.0, 1510.0]), [1, 3, 0, 2]);

@@ -237,7 +237,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 - Point de départ : la place dans le premier seeding.
 - **Recalculé sur l'ensemble des matchs** après chaque score validé ou corrigé, sans dépendre de leur ordre : battre une équipe qui perd ensuite partout perd de sa valeur.
 - **Le score compte, manche par manche** : un 4-0 pèse plus qu'un 4-3. Une défaite serrée contre une équipe nettement plus forte peut faire monter.
-- À **deux divisions provisoires d'écart ou plus**, un match où la favorite fait au moins aussi bien que prévu ne change pas l'Elo ; il reste compté comme match joué.
+- À **deux divisions provisoires d'écart ou plus**, un match où la favorite fait au moins aussi bien que prévu ne change pas l'Elo ; il reste compté comme match joué. Une victoire moins nette que prévu fait baisser la favorite.
 - L'Elo ne quitte pas la pré-saison : il ne sert ni au classement de la saison régulière, ni d'une saison à l'autre.
 
 ### Second seeding
