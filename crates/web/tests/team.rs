@@ -261,3 +261,130 @@ async fn reinscription_affiche_les_joueurs_non_repris(db: PgPool) {
     let (st, html) = c.post(&path, Some(ALICE), &format!("season_id={new}")).await;
     assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("déjà inscrite"), "{st} {html}");
 }
+
+/// Pré-saison en cours (commencée il y a une semaine, 4 semaines), « Calmars » (Alice) et « Poulpes » (Bob) à 4 joueurs.
+async fn free_match_setup(c: &Ctx) -> [String; 2] {
+    let season = c.season("Saison 1", "2099-01-05", "registration").await;
+    let container: Uuid = sqlx::query_scalar(
+        "insert into divisions (organization_id, season_id, kind, rank, name) values ($1, $2, 'preseason', 0, 'Pré-saison') returning id",
+    )
+    .bind(c.org)
+    .bind(season)
+    .fetch_one(&c.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)
+         select $1, $2, i, now() + (i - 2) * interval '7 days', now() + (i - 1) * interval '7 days' - interval '1 second', 'preseason'
+         from generate_series(1, 4) i",
+    )
+    .bind(c.org)
+    .bind(container)
+    .execute(&c.db)
+    .await
+    .unwrap();
+    let mut out = [String::new(), String::new()];
+    for (i, name) in ["Calmars", "Poulpes"].into_iter().enumerate() {
+        let team: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, $2) returning id")
+            .bind(c.org)
+            .bind(name)
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+        // Seeding fourni : il ne doit jamais apparaître côté joueur.
+        let st: Uuid = sqlx::query_scalar(
+            "insert into season_teams (organization_id, season_id, team_id, preseason_seed) values ($1, $2, $3, $4) returning id",
+        )
+        .bind(c.org)
+        .bind(season)
+        .bind(team)
+        .bind(i as i32 + 1)
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+        for k in 0..4 {
+            let user: Uuid = if k == 0 {
+                c.users[i]
+            } else {
+                sqlx::query_scalar("insert into users (discord_id, discord_username) values ($1, $1) returning id")
+                    .bind(format!("{name}{k}"))
+                    .fetch_one(&c.db)
+                    .await
+                    .unwrap()
+            };
+            sqlx::query("insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain) values ($1, $2, $3, $4, $5)")
+                .bind(c.org).bind(season).bind(st).bind(user).bind(k == 0).execute(&c.db).await.unwrap();
+        }
+        out[i] = format!("/mon-equipe/inscription/{st}");
+    }
+    out
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn defi_envoye_accepte_refuse_annule(db: PgPool) {
+    let c = setup(db).await;
+    let [calmars, poulpes] = free_match_setup(&c).await;
+    let poulpes_id = poulpes.rsplit('/').next().unwrap();
+    let anchor = |p: &str| (StatusCode::SEE_OTHER, format!("{p}#matchs-libres"));
+    let challenge = || async {
+        assert_eq!(c.post(&format!("{calmars}/defis"), Some(ALICE), &format!("opponent={poulpes_id}")).await, anchor(&calmars));
+        let id: Uuid =
+            sqlx::query_scalar("select id from preseason_challenges where status = 'pending'").fetch_one(&c.db).await.unwrap();
+        id
+    };
+
+    let (st, html) = c.get(&calmars, Some(ALICE)).await;
+    assert!(st == StatusCode::OK && html.contains("Envoyer le défi") && html.contains(">Poulpes</option>"), "{html}");
+    assert!(html.contains("pas encore définies"), "cartes non définies : message, sans blocage");
+    for secret in ["Elo", "seed", "brouillon", "provisoire", "intention"] {
+        assert!(!html.contains(secret), "{secret} visible côté joueur");
+    }
+
+    let id = challenge().await;
+    let (st, html) = c.post(&format!("{calmars}/defis"), Some(ALICE), &format!("opponent={poulpes_id}")).await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("déjà en attente"), "{html}");
+    let (_, html) = c.get("/moi", Some(BOB)).await;
+    assert!(html.contains("Calmars défie ton équipe"), "{html}");
+    // Le demandeur n'accepte pas son propre défi ; un étranger ne voit rien.
+    assert_eq!(c.post(&format!("{calmars}/defis/{id}/accepter"), Some(ALICE), "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&format!("{poulpes}/defis/{id}/accepter"), Some(CAROL), "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&format!("{poulpes}/defis/{id}/autre"), Some(BOB), "").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.post(&format!("{poulpes}/defis/{}/refuser", Uuid::new_v4()), Some(BOB), "").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.post(&format!("{calmars}/defis/{id}/annuler"), Some(ALICE), "").await, anchor(&calmars));
+
+    let id = challenge().await;
+    assert_eq!(c.post(&format!("{poulpes}/defis/{id}/refuser"), Some(BOB), "").await, anchor(&poulpes));
+
+    let id = challenge().await;
+    let (_, html) = c.get(&poulpes, Some(BOB)).await;
+    assert!(html.contains(&format!("/defis/{id}/accepter")) && html.contains(&format!("/defis/{id}/refuser")), "{html}");
+    let (st, page) = c.post(&format!("{poulpes}/defis/{id}/accepter"), Some(BOB), "").await;
+    assert!(st == StatusCode::SEE_OTHER && page.starts_with("/matchs/"), "{page}");
+    let (st, html) = c.post(&format!("{poulpes}/defis/{id}/accepter"), Some(BOB), "").await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("plus en attente"), "{html}");
+    // Page du match publique ; créneau possible au-delà de la semaine d'acceptation.
+    assert_eq!(c.get(&page, None).await.0, StatusCode::OK);
+    let (_, html) = c.get(&page, Some(BOB)).await;
+    assert!(html.contains("Match libre, à jouer pendant la pré-saison"), "{html}");
+    assert!(!html.contains("Demander un report"), "pas de report en pré-saison");
+    let day = (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(12 * 24)).to_string();
+    let form = format!("starts_at={}T21:00", &day[..10]);
+    assert_eq!(c.post(&format!("{page}/creneaux"), Some(BOB), &form).await, (StatusCode::SEE_OTHER, page.clone()));
+    let (_, html) = c.get(&calmars, Some(ALICE)).await;
+    assert!(html.contains(&page) && html.contains(">Poulpes</option>"), "revanche : {html}");
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn pas_de_defi_hors_pre_saison(db: PgPool) {
+    let c = setup(db).await;
+    let [calmars, poulpes] = free_match_setup(&c).await;
+    sqlx::query("update weeks set starts_at = starts_at - interval '60 days', ends_at = ends_at - interval '60 days'")
+        .execute(&c.db)
+        .await
+        .unwrap();
+    let (_, html) = c.get(&calmars, Some(ALICE)).await;
+    assert!(!html.contains("Matchs libres"), "{html}");
+    let form = format!("opponent={}", poulpes.rsplit('/').next().unwrap());
+    let (st, html) = c.post(&format!("{calmars}/defis"), Some(ALICE), &form).await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("aucune pré-saison en cours"), "{html}");
+}

@@ -120,6 +120,8 @@ pub enum Error {
     MatchNotSchedulable,
     #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
     SlotOutOfWeek,
+    #[error("le créneau doit tomber avant la fin de la pré-saison, dans le futur")]
+    SlotAfterPreseason,
     #[error("créneau introuvable")]
     SlotNotFound,
     #[error("créneau plus ouvert ou dépassé")]
@@ -163,6 +165,20 @@ pub enum Error {
     PreseasonLaterRoundExists,
     #[error("appariement de pré-saison impossible : {0}")]
     PreseasonPairing(splat_core::swiss::pairing::SwissPairingError),
+    #[error("aucune pré-saison en cours : les matchs libres ne sont pas ouverts")]
+    PreseasonNotInProgress,
+    #[error("une équipe ne peut pas se défier elle-même")]
+    SelfChallenge,
+    #[error("les deux équipes ne sont pas inscrites à la même saison")]
+    ChallengeOtherSeason,
+    #[error("« {0} » n'a pas les 4 joueurs nécessaires à un match de pré-saison")]
+    ChallengeRosterTooSmall(String),
+    #[error("un défi est déjà en attente entre ces deux équipes")]
+    ChallengeExists,
+    #[error("défi introuvable")]
+    ChallengeNotFound,
+    #[error("ce défi n'est plus en attente")]
+    ChallengeNotPending,
 
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),

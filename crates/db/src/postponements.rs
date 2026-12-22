@@ -23,7 +23,8 @@ struct MatchRow {
     kind: MatchKind,
     status: MatchStatus,
     week_kind: WeekKind,
-    week_ends_at: Ts,
+    /// Échéance : fin de la semaine, ou de la pré-saison pour un match libre.
+    deadline: Ts,
 }
 
 /// Verrouille le match pour la durée de la transaction.
@@ -38,7 +39,8 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow>
     sqlx::query_as!(
         MatchRow,
         r#"select m.organization_id, m.division_id, m.team_a_id, m.team_b_id, m.kind as "kind: MatchKind",
-                  m.status as "status: MatchStatus", w.kind as "week_kind: WeekKind", w.ends_at as "week_ends_at: Ts"
+                  m.status as "status: MatchStatus", w.kind as "week_kind: WeekKind",
+                  case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as "deadline!: Ts"
            from matches m join weeks w on w.id = m.week_id
            where m.id = $1"#,
         match_id
@@ -257,7 +259,7 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
     // Départage (#82) : ni report automatique (aucun rattrapage après lui) ni forfait, le staff tranche.
     if m.kind == MatchKind::Tiebreak
         || !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress)
-        || now <= m.week_ends_at.to_jiff()
+        || now <= m.deadline.to_jiff()
     {
         return Ok(None);
     }
@@ -348,12 +350,13 @@ pub async fn matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>>
     .await?)
 }
 
-/// Matchs de pré-saison à passer « non joués » par [`apply_deadline`] : non terminés, semaine échue, quel que soit
-/// le statut de la saison (la pré-saison se joue pendant les inscriptions).
+/// Matchs de pré-saison à passer « non joués » par [`apply_deadline`] : non terminés, semaine échue (match libre : la
+/// pré-saison entière), quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
 pub async fn preseason_matches_past_deadline(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select m.id from matches m join weeks w on w.id = m.week_id
-         where m.kind = 'preseason' and m.status in ('unscheduled', 'scheduled', 'in_progress') and w.ends_at < $1
+         where m.kind = 'preseason' and m.status in ('unscheduled', 'scheduled', 'in_progress')
+           and case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end < $1
          order by w.ends_at, m.id",
         crate::ts(now) as Ts
     )

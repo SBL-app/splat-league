@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.status as \"status: _\", ta.name as challenger, tb.name as challenged, c.challenged_id\n           from preseason_challenges c\n           join season_teams sa on sa.id = c.challenger_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = c.challenged_id join teams tb on tb.id = sb.team_id\n           where c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "challenge_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "accepted",
+                "declined",
+                "cancelled"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "challenger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "challenged",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "challenged_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "challenged_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "001ad2df761057ed7336c820bb2163a04c6a48468fea2bb31d1f4747684a3ae9"
+}

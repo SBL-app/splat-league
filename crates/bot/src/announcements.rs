@@ -23,7 +23,7 @@ pub struct Env<M> {
 }
 
 impl<M> Env<M> {
-    fn link(&self, path: &str) -> Option<String> {
+    pub(crate) fn link(&self, path: &str) -> Option<String> {
         (!self.site_url.is_empty()).then(|| format!("{}{path}", self.site_url))
     }
 }
@@ -200,7 +200,7 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
 
 /// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé. Jamais fatal
 /// (échecs journalisés) : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
-async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) {
+pub(crate) async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) {
     let captains: Vec<String> = captains.iter().filter(|c| user_mention(c).is_some()).cloned().collect();
     if let Some(thread) = thread {
         let mentions: Vec<String> = captains.iter().filter_map(|c| user_mention(c)).collect();

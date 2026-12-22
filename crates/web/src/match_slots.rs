@@ -44,6 +44,8 @@ pub struct SlotsSection {
     pub(crate) slots: Vec<SlotLine>,
     pub(crate) can_propose: bool,
     pub(crate) can_set: bool,
+    /// Match libre : jouable jusqu'à la fin de la pré-saison.
+    pub(crate) free: bool,
     pub(crate) week: String,
     pub(crate) min: String,
     pub(crate) max: String,
@@ -109,14 +111,15 @@ pub async fn section(
             }
         })
         .collect();
-    let (start, end) = (m.week.starts_at.to_jiff(), m.week.ends_at.to_jiff());
+    let (start, end) = (m.week.starts_at.to_jiff(), m.deadline.to_jiff());
     let (error, value) = flash.map(|f| (f.error, f.value)).unwrap_or_default();
     Ok(Some(SlotsSection {
         match_id: m.id,
         slots,
         can_propose: side.is_some() && unscheduled,
         can_set: staff && matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled),
-        week: format!("du {} au {}", fmt_date(&m.week.starts_at, tz), fmt_date(&m.week.ends_at, tz)),
+        free: m.free,
+        week: format!("du {} au {}", fmt_date(&m.week.starts_at, tz), fmt_date(&m.deadline, tz)),
         min: input_value(start, tz),
         max: input_value(end, tz),
         error,
@@ -153,9 +156,13 @@ async fn finish(
             Err(AppError::status(StatusCode::FORBIDDEN, e.to_string()))
         }
         Err(Error::MatchNotFound) => Err(AppError::status(StatusCode::NOT_FOUND, "Match introuvable")),
-        Err(e @ (Error::SlotOutOfWeek | Error::SlotNotFound | Error::SlotNotOpen | Error::MatchNotSchedulable)) => {
-            flash(state, jar, match_id, e.to_string(), value).await
-        }
+        Err(
+            e @ (Error::SlotOutOfWeek
+            | Error::SlotAfterPreseason
+            | Error::SlotNotFound
+            | Error::SlotNotOpen
+            | Error::MatchNotSchedulable),
+        ) => flash(state, jar, match_id, e.to_string(), value).await,
         Err(e) => Err(e.into()),
     }
 }
