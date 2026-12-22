@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct on (t.id) t.id, t.name, st.id as season_team_id\n         from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id\n         where t.organization_id = $1 order by t.id, s.first_monday desc, st.created_at desc",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c20f9ad09ee177c8310b76884586e093aab96f20f429aafef32311ad7bf65907"
+}

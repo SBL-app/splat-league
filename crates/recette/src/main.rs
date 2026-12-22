@@ -6,12 +6,14 @@ use std::process::ExitCode;
 
 use anyhow::{Result, anyhow, bail};
 use jiff::Timestamp;
+use splat_db::DivisionKind;
 use splat_recette as r;
 use uuid::Uuid;
 
 const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
-  amorcer --guild-id <id> --admin-role-id <id> --staff-role-id <id> [--premier-lundi AAAA-MM-JJ]
-  avancer (--heures N | --jours N | --semaine N | --realigner oui)
+  amorcer --guild-id <id> --admin-role-id <id> --staff-role-id <id> [--premier-lundi AAAA-MM-JJ] [--pre-saison <semaines>]
+  nouvelle-saison --pre-saison <semaines>              (base déjà amorcée : nouvelle saison, équipes fictives réinscrites)
+  avancer (--heures N | --jours N | --semaine N | --semaine-pre-saison N | --realigner oui)
   matchs
   jouer --match <id> --score A-B                       (deux équipes fictives : tout le match)
   proposer-creneau --match <id> --dans-minutes N [--equipe <nom>]
@@ -19,6 +21,8 @@ const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
   saisir-score --match <id> --score A-B [--equipe <nom>]
   confirmer-score --match <id>
   accepter-report --match <id>
+  defier --equipe <nom> --adversaire <nom>             (match libre de pré-saison)
+  repondre-defi --equipe <nom> [--adversaire <nom>] [--refuser oui]
   repondre-transfert --joueur <pseudo> [--refuser oui]
   quitter-equipe --joueur <pseudo>
   rejoindre --invitation <lien> --joueur <pseudo>
@@ -56,9 +60,11 @@ async fn run() -> Result<()> {
             admin_role_id: req("admin-role-id")?.into(),
             staff_role_id: req("staff-role-id")?.into(),
             premier_lundi: get("premier-lundi").map(Into::into),
+            pre_saison: get("pre-saison").map(str::parse).transpose()?,
         };
         r::amorcer(&db, &a, now).await?;
-        println!("Base amorcée : organisation « Ligue de recette {} », saison en inscription, 2 divisions.", r::MARQUEUR);
+        let format = a.pre_saison.map_or("2 divisions".into(), |n| format!("pré-saison de {n} semaine(s)"));
+        println!("Base amorcée : organisation « Ligue de recette {} », saison en inscription, {format}.", r::MARQUEUR);
         for (i, (nom, n)) in r::EQUIPES.iter().enumerate() {
             println!(
                 "  Fictifs {nom} : {n} joueurs, pseudos {nom}1#{:04} … {nom}{n}#{:04}",
@@ -76,25 +82,29 @@ async fn run() -> Result<()> {
             let fois = |v: &str, n: i64| -> Result<i64> {
                 v.parse::<i64>()?.checked_mul(n).ok_or_else(|| anyhow!("décalage trop grand"))
             };
-            let secondes = match (get("heures"), get("jours"), get("semaine"), get("realigner")) {
-                (Some(h), None, None, None) => fois(h, 3600)?,
-                (None, Some(j), None, None) => fois(j, 86_400)?,
-                (None, None, Some(s), None) => r::secondes_jusqu_a_semaine(&rec, s.parse()?, now).await?,
-                (None, None, None, Some(_)) => match r::desalignees(&rec).await?.first() {
+            let secondes = match flags.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>()[..] {
+                [("heures", h)] => fois(h, 3600)?,
+                [("jours", j)] => fois(j, 86_400)?,
+                [("semaine", s)] => r::secondes_jusqu_a_semaine(&rec, DivisionKind::Division, s.parse()?, now).await?,
+                [("semaine-pre-saison", s)] => {
+                    r::secondes_jusqu_a_semaine(&rec, DivisionKind::Preseason, s.parse()?, now).await?
+                }
+                [("realigner", _)] => match r::desalignees(&rec).await?.first() {
                     Some(d) => d.a_avancer,
                     None => {
                         println!("Décalage cumulé déjà multiple de 7 jours : rien à faire.");
                         return Ok(());
                     }
                 },
-                _ => bail!("avancer : une seule option parmi --heures, --jours, --semaine, --realigner"),
+                _ => bail!("avancer : une seule option parmi --heures, --jours, --semaine, --semaine-pre-saison, --realigner"),
             };
             let (lignes, desalignees) = r::avancer(&rec, secondes).await?;
             println!("Dates décalées de {} h {} min ({lignes} lignes).", secondes / 3600, secondes % 3600 / 60);
             for d in desalignees {
                 println!(
-                    "Attention : « {} » : décalage cumulé non multiple de 7 jours. Des playoffs générées maintenant ne \
-                     suivraient pas le calendrier décalé ; avant de les lancer : `avancer --realigner oui` (+{} h {} min).",
+                    "Attention : « {} » : décalage cumulé non multiple de 7 jours. Des playoffs générées ou une durée de \
+                     pré-saison modifiée maintenant ne suivraient pas le calendrier décalé ; avant : `avancer --realigner oui` \
+                     (+{} h {} min).",
                     d.saison,
                     d.a_avancer / 3600,
                     d.a_avancer % 3600 / 60
@@ -108,6 +118,17 @@ async fn run() -> Result<()> {
         "saisir-score" => r::saisir_score(&rec, match_id()?, req("score")?, get("equipe"), now).await?,
         "confirmer-score" => r::confirmer_score(&rec, match_id()?, now).await?,
         "accepter-report" => r::accepter_report(&rec, match_id()?).await?,
+        "nouvelle-saison" => {
+            let (nom, equipes) = r::nouvelle_saison(&rec, req("pre-saison")?.parse()?, now).await?;
+            println!("« {nom} » ouverte aux inscriptions. Équipes réinscrites : {}.", equipes.join(", "));
+        }
+        "defier" => r::defier(&rec, req("equipe")?, req("adversaire")?, now).await?,
+        "repondre-defi" => {
+            let equipe = req("equipe")?;
+            if let Some(m) = r::repondre_defi(&rec, equipe, get("adversaire"), get("refuser").is_none(), now).await? {
+                println!("Match libre : {m}");
+            }
+        }
         "repondre-transfert" => r::repondre_transfert(&rec, req("joueur")?, get("refuser").is_none(), now).await?,
         "quitter-equipe" => r::quitter_equipe(&rec, req("joueur")?, now).await?,
         "rejoindre" => r::rejoindre(&rec, req("invitation")?, req("joueur")?, now).await?,

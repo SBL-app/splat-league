@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set first_monday = first_monday - 7 * $2::int,\n                        preseason_first_monday = preseason_first_monday - 7 * $2::int where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4adbc3549d9e335463d78bc4814e1c887433641572d08df5f9771adff1ce54d3"
+}
