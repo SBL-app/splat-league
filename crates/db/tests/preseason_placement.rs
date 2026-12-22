@@ -134,7 +134,7 @@ async fn non_eligible_bye_et_forcage(db: PgPool) {
     // L'admin a le dernier mot : D, non éligible, placée en D1.
     let d1 = s.division(season, 1).await;
     let out = validate_season_placement(&s.db, season, &[(d, Some(d1))]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0 });
+    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
     assert_eq!(division_of(&s, d).await, Some(d1));
 }
 
@@ -170,10 +170,10 @@ async fn validation(db: PgPool) {
     let small = s.team_with_players(season, "C", None, 3).await.0;
 
     let out = validate_season_placement(&s.db, season, &[(a, Some(d1))]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0 });
+    assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
     assert_eq!(division_of(&s, a).await, Some(d1));
     let out = validate_season_placement(&s.db, season, &[(a, None)]).await.unwrap();
-    assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1 });
+    assert_eq!(out, PlacementOutcome { placed: 0, unplaced: 1, ..Default::default() });
     assert_eq!(division_of(&s, a).await, None);
 
     // Erreurs : aucune écriture, y compris pour B placée dans le même appel.

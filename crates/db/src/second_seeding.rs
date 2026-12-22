@@ -1,0 +1,180 @@
+//! Comparaison du classement prévu et du classement actuel, puis validation du second seeding (SPEC §16, ADR 0004).
+//!
+//! Contrat : réservé au rôle admin, contrôlé par l'appelant. Rien de ce module n'est public.
+
+use std::collections::{HashMap, HashSet};
+
+use splat_core::preseason::rating::unexpected_results;
+use splat_core::swiss::eligibility::EligibilityVerdict;
+use uuid::Uuid;
+
+use crate::admin::{create_division_on, load_season};
+use crate::placement::assign_in_tx;
+use crate::preseason::lock_season;
+use crate::preseason_placement::{PlacementOutcome, eligibility_of, required_matches};
+use crate::seeding::{check_split, current_standing, division_at, ensure_not_started, team_names};
+use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus};
+
+#[derive(Debug, Clone)]
+pub struct SeedingComparison {
+    /// Dans l'ordre du classement actuel.
+    pub teams: Vec<ComparedTeam>,
+    /// Effectifs des divisions provisoires.
+    pub division_sizes: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ComparedTeam {
+    pub season_team_id: Uuid,
+    pub team_name: String,
+    pub elo: f64,
+    /// Place et division prévues (premier seeding), 1-based.
+    pub expected_rank: usize,
+    pub expected_division: usize,
+    /// Place et zone actuelles (Elo), 1-based.
+    pub current_rank: usize,
+    pub current_division: usize,
+    /// Motif de non-éligibilité, affichable tel quel.
+    pub ineligible: Option<String>,
+    /// Éligibilité forcée par l'admin.
+    pub forced: bool,
+    /// Matchs visibles contre des équipes du seeding, résultats inattendus d'abord, puis par semaine.
+    pub matches: Vec<ComparedMatch>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ComparedMatch {
+    pub match_id: Uuid,
+    pub week: i32,
+    /// `None` : match créé avant le seeding (rondes suisses).
+    pub origin: Option<MatchOrigin>,
+    pub status: MatchStatus,
+    /// `season_teams.id` ; ses places sont dans [`SeedingComparison::teams`].
+    pub opponent: Uuid,
+    pub opponent_name: String,
+    /// (équipe, adversaire) ; match validé ou forfait seulement.
+    pub score: Option<(i32, i32)>,
+    /// Victoire contre une équipe prévue au-dessus, ou défaite contre une équipe prévue en dessous.
+    pub unexpected: bool,
+}
+
+/// Classement prévu et classement actuel, avec les matchs qui expliquent les écarts. Lecture seule.
+/// Les équipes pas encore placées sont dans [`crate::seeding::FirstSeeding::to_place`].
+pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingComparison> {
+    let mut conn = db.acquire().await?;
+    let standing = current_standing(&mut conn, season_id).await?;
+    let names = team_names(&mut conn, season_id).await?;
+    let teams = sqlx::query!(
+        r#"select st.id, st.preseason_forced, s.preseason_rounds, s.preseason_required, s.preseason_min_matches,
+                  (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as "size!"
+           from season_teams st join seasons s on s.id = st.season_id where st.season_id = $1"#,
+        season_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let info: HashMap<Uuid, (i32, Option<MatchOrigin>)> = sqlx::query!(
+        r#"select m.id, w.index, m.preseason_origin as "origin: MatchOrigin" from matches m join weeks w on w.id = m.week_id
+           join divisions d on d.id = m.division_id where d.season_id = $1 and d.kind = 'preseason'"#,
+        season_id
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, (r.index, r.origin)))
+    .collect();
+    let (ids, played) = standing.validated();
+
+    let mut out = vec![];
+    for r in &standing.ratings {
+        let id = r.team_id;
+        let unexpected: HashSet<Uuid> = unexpected_results(&standing.seeding, &played, &id)
+            .map_err(|e| Error::InvalidSetting(e.to_string()))?
+            .into_iter()
+            .map(|i| ids[i])
+            .collect();
+        let mut matches = vec![];
+        for m in standing.matches.iter().filter(|m| m.team_a_id == id || m.team_b_id == id) {
+            let home = m.team_a_id == id;
+            let opponent = if home { m.team_b_id } else { m.team_a_id };
+            // Match créé entre les deux lectures : visible à la prochaine.
+            let Some(&(week, origin)) = info.get(&m.id) else { continue };
+            matches.push(ComparedMatch {
+                match_id: m.id,
+                week,
+                origin,
+                status: m.status,
+                opponent,
+                opponent_name: names.get(&opponent).cloned().unwrap_or_default(),
+                score: standing.scores.get(&m.id).map(|s| if home { (s.a, s.b) } else { (s.b, s.a) }),
+                unexpected: unexpected.contains(&m.id),
+            });
+        }
+        matches.sort_by_key(|m| (!m.unexpected, m.week));
+        let t = teams.iter().find(|t| t.id == id).ok_or(Error::UnknownSeasonTeam(id))?;
+        let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_required, t.preseason_min_matches);
+        let done = matches.iter().filter(|m| m.score.is_some()).count() as i64;
+        out.push(ComparedTeam {
+            season_team_id: id,
+            team_name: names.get(&id).cloned().unwrap_or_default(),
+            elo: r.elo,
+            expected_rank: r.seed,
+            expected_division: division_at(&standing.division_sizes, r.seed) + 1,
+            current_rank: r.rank,
+            current_division: division_at(&standing.division_sizes, r.rank) + 1,
+            ineligible: match eligibility_of(t.size, done, min, t.preseason_forced)? {
+                EligibilityVerdict::Ineligible { label, .. } => Some(label),
+                EligibilityVerdict::Eligible { .. } => None,
+            },
+            forced: t.preseason_forced,
+            matches,
+        });
+    }
+    Ok(SeedingComparison { teams: out, division_sizes: standing.division_sizes })
+}
+
+/// Valide le second seeding (ou l'unique seeding d'une saison sans pré-saison) : la liste `order`, coupée selon
+/// `division_sizes`, remplit les divisions de rang 1, 2, 3… Celles qui manquent sont créées (« Division N ») ; les
+/// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
+/// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
+///
+/// Mêmes droits et limites que [`crate::placement::assign_season_teams`] : saison en inscription ou en cours, division
+/// sans calendrier, roster minimum. L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
+/// crée pas dans une saison en cours.
+pub async fn validate_second_seeding(
+    db: &Db,
+    season_id: Uuid,
+    order: &[Uuid],
+    division_sizes: &[usize],
+) -> Result<PlacementOutcome> {
+    check_split(order, division_sizes)?;
+    let mut tx = db.begin().await?;
+    lock_season(&mut tx, season_id).await?;
+    let season = load_season(&mut tx, season_id).await?;
+    if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
+        return Err(Error::SeasonNotEditable(season.status));
+    }
+    let existing =
+        sqlx::query!("select rank, id, name from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let all = sqlx::query_scalar!("select id from season_teams where season_id = $1", season_id).fetch_all(&mut *tx).await?;
+    let mut assignments: Vec<(Uuid, Option<Uuid>)> = all.into_iter().filter(|t| !order.contains(t)).map(|t| (t, None)).collect();
+    let mut rest = order;
+    for (rank, &size) in (1..).zip(division_sizes) {
+        let division = match existing.iter().find(|d| d.rank == rank) {
+            Some(d) => d.id,
+            None => {
+                ensure_not_started(season.status)?;
+                create_division_on(&mut tx, &season, &format!("Division {rank}"), rank).await?.id
+            }
+        };
+        let (teams, others) = rest.split_at(size);
+        assignments.extend(teams.iter().map(|t| (*t, Some(division))));
+        rest = others;
+    }
+    let (placed, unplaced) = assign_in_tx(&mut tx, &season, &assignments).await?;
+    tx.commit().await?;
+    let used = division_sizes.len() as i32;
+    let empty_divisions = existing.into_iter().filter(|d| d.rank > used).map(|d| (d.id, d.name)).collect();
+    Ok(PlacementOutcome { placed, unplaced, empty_divisions })
+}
