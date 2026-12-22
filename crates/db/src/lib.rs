@@ -24,6 +24,7 @@ pub mod public;
 pub mod reminders;
 pub mod scores;
 pub mod season;
+pub mod second_seeding;
 pub mod seeding;
 pub mod slots;
 pub mod staff_queue;
