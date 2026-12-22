@@ -9,15 +9,13 @@
 {% endif %}
 
 {% if !c.pending.is_empty() %}
-{% call data::table(caption="Défis en attente") %}
-<thead><tr><th scope="col">Équipe</th><th scope="col">Défi</th>{% if is_captain %}<th scope="col">Actions</th>{% endif %}</tr></thead>
-<tbody>
+<h3>Défis en attente</h3>
+<ul class="team-challenges-list">
   {% for p in c.pending %}
-  <tr>
-    <td>{{ p.opponent }}</td>
-    <td>{% if p.sent %}{% call data::status_badge("neutral", false) %}envoyé{% endcall %}{% else %}{% call data::status_badge("warning", false) %}reçu{% endcall %}{% endif %}</td>
+  <li>
+    <span><strong>{{ p.opponent }}</strong> {% if p.sent %}{% call data::status_badge("neutral", false) %}envoyé{% endcall %}{% else %}{% call data::status_badge("warning", false) %}reçu{% endcall %}{% endif %}</span>
     {% if is_captain %}
-    <td><div class="team-actions">
+    <div class="team-actions">
       {% if p.sent %}
       <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/defis/{{ p.id }}/annuler">
         {% call ui::button(variant="secondary") %}Annuler{% endcall %}
@@ -30,12 +28,11 @@
         {% call ui::button(variant="danger") %}Refuser{% endcall %}
       </form>
       {% endif %}
-    </div></td>
+    </div>
     {% endif %}
-  </tr>
+  </li>
   {% endfor %}
-</tbody>
-{% endcall %}
+</ul>
 {% endif %}
 
 {% if is_captain %}
@@ -62,10 +59,10 @@
 
 {% if !c.matches.is_empty() %}
 {% call data::table(caption="Matchs libres de l'équipe") %}
-<thead><tr><th scope="col">Adversaire</th><th scope="col">Statut</th><th scope="col">Heure</th><th scope="col">Match</th></tr></thead>
+<thead><tr><th scope="col">Adversaire</th><th scope="col">Statut</th><th scope="col">Heure</th></tr></thead>
 <tbody>
   {% for m in c.matches %}
-  <tr><td>{{ m.opponent }}</td><td>{% call data::match_status_badge(m.status) %}{% endcall %}</td><td>{{ m.when }}</td><td><a href="/matchs/{{ m.id }}" aria-label="Voir le match contre {{ m.opponent }}">Voir</a></td></tr>
+  <tr><td><a href="/matchs/{{ m.id }}">{{ m.opponent }}</a></td><td>{% call data::match_status_badge(m.status) %}{% endcall %}</td><td>{{ m.when }}</td></tr>
   {% endfor %}
 </tbody>
 {% endcall %}
