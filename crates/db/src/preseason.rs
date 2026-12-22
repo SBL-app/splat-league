@@ -687,8 +687,8 @@ pub async fn preseason_admin(db: &Db, season_id: Uuid) -> Result<PreseasonAdmin>
 /// Plafond du nombre de rondes : ⌈log₂ N⌉ suggéré, 16 rondes suffisent à 65 536 équipes.
 pub const PRESEASON_MAX_ROUNDS: i32 = 16;
 
-/// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en inscription. Une fois une ronde
-/// générée, le nombre de rondes et le premier lundi sont figés ; avant, un conteneur vide est supprimé pour être
+/// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en inscription. Dès qu'un
+/// match existe, proposé ou libre, le nombre de rondes et le premier lundi sont figés ; avant, un conteneur vide est supprimé pour être
 /// recréé à la génération de la ronde 1.
 pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&PreseasonConfig>) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -728,10 +728,10 @@ pub async fn set_preseason_config(db: &Db, season_id: Uuid, config: Option<&Pres
         .fetch_one(&mut *tx)
         .await?;
         if used && config.is_none() {
-            return invalid("une ronde est déjà générée : la pré-saison ne peut plus être désactivée");
+            return invalid("une semaine ou un match libre existe déjà : la pré-saison ne peut plus être désactivée");
         }
         if used {
-            return invalid("une ronde est déjà générée : nombre de rondes et premier lundi ne changent plus");
+            return invalid("une semaine ou un match libre existe déjà : nombre de rondes et premier lundi ne changent plus");
         }
         sqlx::query!("delete from divisions where id = $1", container).execute(&mut *tx).await?;
     }

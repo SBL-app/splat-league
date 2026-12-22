@@ -390,6 +390,61 @@ async fn equipe_tardive_joue_la_semaine_suivante_sans_etre_au_repos(db: PgPool) 
     assert!(d.rest.is_some_and(|r| !late.contains(&r)), "les équipes tardives jouent");
 }
 
+/// Semaine sans brouillon où un match libre existe déjà.
+async fn week_with_free_match(db: PgPool) -> (Seed, Uuid, Vec<Uuid>, Uuid) {
+    let (s, season, t) = seeded(db, &[2, 3], 2).await;
+    let free = free_match(&s, 1, t[0], t[4]).await;
+    (s, season, t, free)
+}
+
+async fn free_ids(s: &Seed) -> Vec<Uuid> {
+    sqlx::query_scalar("select id from matches where preseason_origin = 'free'").fetch_all(&s.db).await.unwrap()
+}
+
+#[sqlx::test]
+async fn match_libre_seul_la_semaine_reste_a_generer(db: PgPool) {
+    let (s, season, _, free) = week_with_free_match(db).await;
+    assert_eq!(due_week_drafts(&s.db, at(S1)).await.unwrap(), [(season, 1)]);
+    let round = async || preseason_admin(&s.db, season).await.unwrap().rounds.remove(0);
+    assert!(!round().await.drafted);
+    assert!(matches!(publish_week(&s.db, season, 1, at(S1)).await, Err(Error::PreseasonDraftEmpty)), "rien de proposé");
+
+    let d = generate_due_draft(&s.db, season, 1, at(S1)).await.unwrap().unwrap();
+    assert_eq!(d.matches, 2);
+    assert!(round().await.drafted && due_week_drafts(&s.db, at(S1)).await.unwrap().is_empty());
+    assert_eq!(free_ids(&s).await, [free]);
+}
+
+#[sqlx::test]
+async fn match_libre_garde_quand_le_brouillon_est_refait_echange_ou_publie(db: PgPool) {
+    let (s, season, _, free) = week_with_free_match(db).await;
+    draft(&s, season, 1).await;
+    draft(&s, season, 1).await;
+    assert_eq!(free_ids(&s).await, [free], "brouillon refait");
+    let (a, b): (Uuid, Uuid) =
+        sqlx::query_as("select team_a_id, team_b_id from matches where id = $1").bind(free).fetch_one(&s.db).await.unwrap();
+    let p = pairs(&s, season, 1).await.into_iter().filter(|x| *x != (a, b)).collect::<Vec<_>>();
+    // Selon le tirage, l'échange passe ou crée une revanche : le match libre ne bouge dans aucun cas.
+    let _ = swap_teams(&s.db, season, 1, p[0].1, p[1].1, at(S1)).await;
+    let same = sqlx::query_as::<_, (Uuid, Uuid)>("select team_a_id, team_b_id from matches where id = $1").bind(free);
+    assert_eq!(same.fetch_one(&s.db).await.unwrap(), (a, b), "échange");
+    publish_week(&s.db, season, 1, at(S1)).await.unwrap();
+    assert_eq!(free_ids(&s).await, [free], "publication");
+}
+
+#[sqlx::test]
+async fn match_libre_garde_quand_la_configuration_change(db: PgPool) {
+    let (s, season, _, free) = week_with_free_match(db).await;
+    let config = PreseasonConfig { rounds: 3, first_monday: "2027-01-04".into(), required: false, min_matches: None };
+    for c in [Some(&config), None] {
+        assert!(matches!(set_preseason_config(&s.db, season, c).await, Err(Error::InvalidSetting(_))));
+    }
+    let container = create_preseason(&s.db, season).await.unwrap().division_id;
+    let clear = splat_db::admin::clear_division_schedule(&s.db, container).await;
+    assert!(matches!(clear, Err(Error::DivisionNotFound)), "le conteneur ne s'efface pas comme un calendrier");
+    assert_eq!(free_ids(&s).await, [free]);
+}
+
 #[sqlx::test]
 async fn conteneur_hors_des_divisions_et_des_classements(db: PgPool) {
     let (s, season, _) = seeded(db, &[4], 1).await;
