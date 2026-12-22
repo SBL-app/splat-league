@@ -62,12 +62,13 @@ pub fn registry() -> Vec<Job> {
         // Après la validation automatique et l'échéance : un match décidé à ce tour fait avancer le tableau au même
         // tour ; avant `week-start`, qui crée les fils des nouveaux matchs.
         Job::new("playoffs-advance", playoffs::run),
-        // Après `week-deadline` : les matchs reportés ont rejoint le rattrapage avant son annonce.
-        Job::new("week-start", week_start::run),
-        Job::new("thread-members", week_start::run_members),
         Job::new("weekly-standings", weekly_standings::run),
         Job::new("thursday-nudge", reminders::run_nudge),
         Job::new("match-reminder", reminders::run_reminder),
+        // Après `week-deadline` : les matchs reportés ont rejoint le rattrapage avant son annonce. En dernier : beaucoup
+        // d'appels Discord (fils, membres), qui ne retardent ainsi que le tour suivant.
+        Job::new("week-start", week_start::run),
+        Job::new("thread-members", week_start::run_members),
     ]
 }
 

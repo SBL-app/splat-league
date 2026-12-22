@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.index, (w.published_at is not null) as \"published!\", w.starts_at <= $3 as \"started!\",\n                      exists (select 1 from matches m where m.week_id = w.id and m.preseason_origin = 'free') as \"free!\"\n               from weeks w where w.division_id = $1 and w.index > $2 order by w.index",
+  "query": "select w.index, (w.published_at is not null) as \"published!\", w.starts_at <= $3 as \"started!\",\n                      exists (select 1 from matches m where m.week_id = w.id and m.preseason_origin = 'free') as \"free!\",\n                      exists (select 1 from matches m where m.week_id = w.id) as \"drafted!\"\n               from weeks w where w.division_id = $1 and w.index > $2 order by w.index",
   "describe": {
     "columns": [
       {
@@ -31,6 +31,12 @@
         "name": "free!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "drafted!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -44,8 +50,9 @@
       false,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "bf6242c352ed9a969cd11f3412fe05cb64dc118233601c9ef9a7a67e1b84cb0d"
+  "hash": "ff4804ab46b740bc34e79c41e63dab6e9c622dd2d7b56112e2577da1d4796381"
 }

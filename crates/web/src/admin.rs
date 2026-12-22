@@ -549,7 +549,7 @@ pub async fn preseason_post(
         user,
         &id,
         None,
-        preseason::set_preseason_config(&state.db, sid, config.as_ref(), jiff::Timestamp::now()).await,
+        preseason::set_preseason_config(&state.db, sid, config.as_ref(), false, jiff::Timestamp::now()).await,
     )
     .await
 }

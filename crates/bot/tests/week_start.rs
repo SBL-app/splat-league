@@ -206,7 +206,7 @@ async fn semaine_annoncee_une_seule_fois_et_fil_non_recree(db: PgPool) {
         assert!(annonce.contains("**Les Pieuvres** – **Les Calamars** : à planifier · <#900>"), "{annonce}");
         assert_eq!(log.posts.len(), 2);
         // Seul le premier message porte des boutons : « Proposer un créneau » tant que le match est à planifier.
-        assert_eq!(log.buttons, [vec![format!("v1:slot:propose:{}", w.m), format!("v1:postpone:request:{}", w.m)]]);
+        assert_eq!(log.buttons, [vec![format!("v1:slot:propose:{}", w.m), format!("v1:postpone:request:{}", w.m)], vec![]]);
     }
     assert_eq!(members(&fake), ["11", "12", "21", "99"], "roster des deux équipes puis référent");
     let (thread, first): (Option<String>, Option<String>) =
@@ -335,4 +335,38 @@ async fn creneau_propose_avant_le_fil_poste_a_sa_creation(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(id.as_deref(), Some("501"));
+}
+
+/// 18 matchs aux noms les plus longs : plusieurs messages, tous les matchs cités une fois, aucun message tronqué.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn longue_annonce_decoupee(db: PgPool) {
+    let w = world(db).await;
+    // 32 caractères, tous échappés par `neutralize`.
+    sqlx::query("update teams set name = rpad(case name when 'Les Pieuvres' then '*' else '_' end, 32, '*')")
+        .execute(&w.db)
+        .await
+        .unwrap();
+    sqlx::query("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id) select organization_id, division_id, week_id, week_id, team_a_id, team_b_id from matches, generate_series(1, 17) where id = $1")
+        .bind(w.m).execute(&w.db).await.unwrap();
+    let fake = Fake::default();
+    assert_eq!(announce(&w, &fake, "2027-01-04T08:00:00Z").await, 1);
+    let log = fake.log.lock().unwrap();
+    let posts: Vec<&String> = log.posts.iter().filter(|(c, _)| c == "800").map(|(_, t)| t).collect();
+    assert!(posts.len() > 1);
+    assert!(posts.iter().all(|t| t.chars().count() < 2000 && t.starts_with("**Semaine 1**") && t.ends_with('>')), "{posts:?}");
+    for thread in 900..918 {
+        assert_eq!(posts.iter().filter(|t| t.contains(&format!("<#{thread}>"))).count(), 1, "{thread}");
+    }
+}
+
+/// Semaine annoncée avant la migration 0020 : ses lignes reprises, sans message connu, ne relancent rien.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_annoncee_avant_la_table_des_annonces(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("update weeks set announced_at = now() where id = $1").bind(w.weeks[0]).execute(&w.db).await.unwrap();
+    sqlx::query("update matches set discord_thread_id = '900'").execute(&w.db).await.unwrap();
+    let sql = include_str!("../../db/migrations/0020_week_announcements.sql");
+    let backfill = &sql[sql.find("INSERT INTO").unwrap()..];
+    sqlx::query(backfill).execute(&w.db).await.unwrap();
+    assert_eq!(announce(&w, &Fake::default(), "2027-01-04T08:00:00Z").await, 0);
 }

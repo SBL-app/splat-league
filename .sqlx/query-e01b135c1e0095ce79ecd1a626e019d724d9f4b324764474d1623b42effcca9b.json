@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct u.discord_id from roster_entries r join users u on u.id = r.user_id\n         where r.season_team_id = any($2)\n           and not exists (select 1 from division_staff s join weeks w on w.division_id = s.division_id\n                           where w.id = $1 and s.user_id = r.user_id)\n         order by u.discord_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "discord_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e01b135c1e0095ce79ecd1a626e019d724d9f4b324764474d1623b42effcca9b"
+}

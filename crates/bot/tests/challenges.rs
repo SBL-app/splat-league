@@ -11,8 +11,8 @@ use splat_bot::announcements::Env;
 use splat_bot::challenges::{handle_accepted, handle_created, register};
 use splat_bot::divisions::GuildChannels;
 use splat_bot::events::{Registry, process_batch};
-use splat_bot::jobs::reminders::send_nudges;
-use splat_bot::jobs::week_start::{ThreadGateway, announce_due};
+use splat_bot::jobs::reminders::{send_nudges, send_reminders};
+use splat_bot::jobs::week_start::{ThreadGateway, announce_due, sync_members};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
 use splat_db::bot_events::{BotEventRow, MAX_ATTEMPTS, Origin, claim_bot_events};
 use splat_db::preseason::{
@@ -34,6 +34,10 @@ struct Log {
     channels: Vec<String>,
     /// Le prochain `post_message` échoue (panne Discord).
     fail_next_post: bool,
+    /// Un `post_message` échoue après autant de réussites.
+    fail_after: Option<usize>,
+    /// (salon, message, contenu) réécrits.
+    edits: Vec<(String, String, String)>,
     /// Serveur Discord introuvable : aucun salon ne peut être créé.
     no_guild: bool,
     /// Messages privés fermés.
@@ -59,10 +63,18 @@ impl ThreadMessenger for Fake {
     async fn post_message(&self, channel: &str, msg: &Message) -> anyhow::Result<String> {
         let mut log = self.0.lock().unwrap();
         anyhow::ensure!(!std::mem::take(&mut log.fail_next_post), "panne");
+        match log.fail_after {
+            Some(0) => {
+                log.fail_after = None;
+                anyhow::bail!("panne");
+            }
+            n => log.fail_after = n.map(|n| n - 1),
+        }
         log.posts.push((channel.into(), msg.content.clone(), msg.buttons.len()));
         Ok((500 + log.posts.len()).to_string())
     }
-    async fn edit_message(&self, _: &str, _: &str, _: &Message) -> anyhow::Result<()> {
+    async fn edit_message(&self, channel: &str, id: &str, msg: &Message) -> anyhow::Result<()> {
+        self.0.lock().unwrap().edits.push((channel.into(), id.into(), msg.content.clone()));
         Ok(())
     }
     async fn pin_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
@@ -345,8 +357,19 @@ async fn semaine_publiee_fils_et_annonce_une_seule_fois(db: sqlx::PgPool) {
     let (w, season, _) = drafted(db).await;
     // Match libre de la même semaine, sans fil : `challenge.accepted` s'en charge, pas `week-start`.
     accept_challenge(&w.s.db, w.challenge().await, w.caps[1], at(NOW)).await.unwrap();
+    // Brouillon : tous les appels Discord possibles, aucun ne part (`swap_teams` compris).
+    let d = w.proposed().await;
+    let _ = swap_teams(&w.s.db, season, 1, d[0].1, d[1].1, at(NOW)).await;
     assert_eq!(w.week_start(NOW).await, 0, "brouillon : rien");
-    assert!(w.fake.0.lock().unwrap().channels.is_empty());
+    w.events().await;
+    send_nudges(&w.s.db, &w.fake, at("2027-01-08T12:00:00Z")).await.unwrap();
+    send_reminders(&w.s.db, &w.fake, at(NOW)).await.unwrap();
+    sync_members(&w.s.db, &w.fake, at(NOW)).await.unwrap();
+    {
+        let log = w.fake.0.lock().unwrap();
+        assert!(log.channels.is_empty() && log.threads.is_empty() && log.posts.is_empty());
+        assert!(log.members.is_empty() && log.dms.is_empty() && log.edits.is_empty());
+    }
 
     publish_week(&w.s.db, season, 1, at(NOW)).await.unwrap();
     assert_eq!(w.week_start(NOW).await, 1);
@@ -387,33 +410,66 @@ async fn adversaires_echanges_apres_l_annonce(db: sqlx::PgPool) {
     // Un joueur parti depuis était encore dans le fil.
     sqlx::query("update roster_entries set left_at = now() where season_team_id = $1 and not is_captain and user_id = (select user_id from roster_entries where season_team_id = $1 and not is_captain limit 1)")
         .bind(before[0].1).execute(&w.s.db).await.unwrap();
+    // Un référent qui joue aussi garde l'accès : staff.
+    let referent: Uuid = sqlx::query_scalar(
+        "insert into division_staff (organization_id, division_id, user_id)
+         select m.organization_id, m.division_id, r.user_id from matches m join roster_entries r on r.season_team_id = m.team_b_id
+         where m.id = $1 limit 1 returning user_id",
+    )
+    .bind(before[0].0)
+    .fetch_one(&w.s.db)
+    .await
+    .unwrap();
+    let referent: String =
+        sqlx::query_scalar("select discord_id from users where id = $1").bind(referent).fetch_one(&w.s.db).await.unwrap();
+    let origin = w.fake.0.lock().unwrap().posts.last().unwrap().1.clone();
     swap_teams(&w.s.db, season, 1, before[0].2, before[1].2, at(NOW)).await.unwrap();
 
     let posts = w.fake.0.lock().unwrap().posts.len();
     w.events().await;
     w.events().await;
-    for (.., thread) in &before {
-        assert!(w.inside(thread.as_deref().unwrap()).is_empty(), "ancien fil vidé, joueur parti compris");
-    }
+    let left: HashSet<String> = before.iter().flat_map(|m| w.inside(m.3.as_deref().unwrap())).collect();
+    assert_eq!(left, HashSet::from([referent.clone()]), "anciens fils vidés, joueur parti compris");
     {
         let log = w.fake.0.lock().unwrap();
         assert_eq!(log.posts.len(), posts + 2, "un avis par ancien fil");
         assert!(log.posts[posts].1.contains("ce match n'aura pas lieu"));
+        // L'annonce d'origine ne mène plus aux anciens fils.
+        let (channel, id, text) = log.edits.last().unwrap();
+        assert_eq!((channel.as_str(), id.as_str()), ("703", "503"));
+        assert!(origin.contains("<#901>") && !text.contains("<#") && text.contains("adversaires ont changé"), "{text}");
+        assert!(text.contains("Au repos"), "la ligne du repos reste : {text}");
     }
 
     assert_eq!(w.week_start(NOW).await, 1);
     let after = w.proposed().await;
     for (id, a, b, thread) in &after {
         assert!(before.iter().all(|x| x.0 != *id && x.3 != *thread), "nouveau match, nouveau fil");
-        assert!(w.inside(thread.as_deref().unwrap()).is_subset(&w.players(&[*a, *b]).await));
+        assert!(
+            w.inside(thread.as_deref().unwrap()).is_subset(&(&w.players(&[*a, *b]).await | &HashSet::from([referent.clone()])))
+        );
     }
     {
         let log = w.fake.0.lock().unwrap();
         let text = &log.posts.last().unwrap().1;
         assert!(text.starts_with("**Pré-saison, semaine 1 : changement d'adversaires**"), "{text}");
         assert_eq!(text.matches("à planifier").count(), 2, "{text}");
+        assert!(!text.contains("Au repos"), "seulement dans la première annonce : {text}");
     }
     assert_eq!(w.week_start(NOW).await, 0);
+
+    // Échange avec l'équipe au repos : le message qui la cite est corrigé aussi.
+    let rest: Uuid = sqlx::query_scalar("select season_team_id from preseason_byes").fetch_one(&w.s.db).await.unwrap();
+    swap_teams(&w.s.db, season, 1, after[0].1, rest, at(NOW)).await.unwrap();
+    let name: String = sqlx::query_scalar("select t.name from season_teams s join teams t on t.id = s.team_id where s.id = $1")
+        .bind(after[0].1)
+        .fetch_one(&w.s.db)
+        .await
+        .unwrap();
+    w.events().await;
+    let log = w.fake.0.lock().unwrap();
+    let last = log.edits.iter().rfind(|e| e.1 == "503").unwrap();
+    assert!(last.2.contains(&format!("Au repos : **{name}**")), "{}", last.2);
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -423,7 +479,7 @@ async fn nouvelle_duree_annoncee_dans_le_fil_des_matchs_libres(db: sqlx::PgPool)
     handle_accepted(&w.env, &w.fake, &w.event("challenge.accepted").await).await.unwrap();
     let season: Uuid = sqlx::query_scalar("select id from seasons").fetch_one(&w.s.db).await.unwrap();
     let config = PreseasonConfig { rounds: 4, first_monday: "2027-01-04".into(), required: false, min_matches: None };
-    set_preseason_config(&w.s.db, season, Some(&config), at(NOW)).await.unwrap();
+    set_preseason_config(&w.s.db, season, Some(&config), false, at(NOW)).await.unwrap();
     let posts = w.fake.0.lock().unwrap().posts.len();
     w.events().await;
     w.events().await;
@@ -431,4 +487,28 @@ async fn nouvelle_duree_annoncee_dans_le_fil_des_matchs_libres(db: sqlx::PgPool)
     assert_eq!(log.posts.len(), posts + 1);
     let (thread, text, _) = log.posts.last().unwrap();
     assert!(thread == "901" && text.contains("au plus tard le dimanche 31 janvier"), "{text}");
+}
+
+/// 18 matchs aux noms longs, panne au deuxième message : la reprise ne répète ni le premier ni aucun match.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn longue_annonce_reprise_apres_une_panne(db: sqlx::PgPool) {
+    let (w, season, _) = drafted(db).await;
+    sqlx::query("update teams set name = rpad(left(name, 3), 32, '*')").execute(&w.s.db).await.unwrap();
+    sqlx::query("insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, preseason_origin, preseason_intent) select organization_id, division_id, week_id, week_id, team_a_id, team_b_id, kind, preseason_origin, preseason_intent from matches, generate_series(1, 8)")
+        .execute(&w.s.db).await.unwrap();
+    publish_week(&w.s.db, season, 1, at(NOW)).await.unwrap();
+    // 18 premiers messages, puis une seule annonce passe.
+    w.fake.0.lock().unwrap().fail_after = Some(19);
+    assert!(announce_due(&w.s.db, &w.fake, &w.fake, "", at(NOW)).await.is_err());
+    assert_eq!(w.week_start(NOW).await, 1);
+    assert_eq!(w.week_start(NOW).await, 0);
+    let log = w.fake.0.lock().unwrap();
+    let posts: Vec<&String> = log.posts.iter().filter(|p| p.0 == "703").map(|p| &p.1).collect();
+    assert!(posts.len() > 1 && posts.iter().all(|t| t.chars().count() < 2000), "{}", posts.len());
+    assert!(posts.iter().all(|t| !t.contains("changement")), "reprise, pas un échange");
+    assert_eq!(log.threads.len(), 18);
+    for thread in 901..919 {
+        assert_eq!(posts.iter().filter(|t| t.contains(&format!("<#{thread}>"))).count(), 1, "{thread}");
+    }
+    assert_eq!(posts.iter().filter(|t| t.contains("Au repos")).count(), 1);
 }

@@ -619,13 +619,15 @@ pub async fn due_week_drafts(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid,
 ///
 /// Semaine publiée : refusé si un des matchs touchés est planifié ou joué. Chaque match touché est supprimé et recréé :
 /// ses créneaux disparaissent, et ni l'ancien fil Discord ni ses boutons ne mènent au nouveau match. Un match qui avait
-/// un fil enfile `match.replaced` `{thread_id, team_a_id, team_b_id}` (retrait des joueurs) ; `week-start` ouvre les nouveaux fils.
+/// un fil ou une annonce enfile `match.replaced` `{week_id, thread_id, announcement_ids, team_a_id, team_b_id}` (retrait
+/// des joueurs, annonce corrigée) ; `week-start` ouvre les nouveaux fils.
 pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, now: jiff::Timestamp) -> Result<()> {
     let mut tx = db.begin().await?;
     let week = lock_week(&mut tx, season_id, index, now).await?;
     // Verrou : un créneau accepté au même moment passe avant (match planifié, échange refusé) ou trouve le match disparu.
     let matches = sqlx::query!(
-        r#"select id, team_a_id, team_b_id, status as "status: MatchStatus", discord_thread_id
+        r#"select id, team_a_id, team_b_id, status as "status: MatchStatus", discord_thread_id,
+                  (select a.message_id from week_announcements a where a.week_id = $1 and a.match_id = matches.id) as announcement_id
            from matches where week_id = $1 and preseason_origin = 'proposed' order by id for update"#,
         week.id
     )
@@ -651,6 +653,15 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
             t
         }
     };
+    // L'équipe au repos change : le message qui la cite est à corriger aussi.
+    let rest_message = if rest.is_some_and(|r| r == x || r == y) {
+        sqlx::query_scalar!("select message_id from week_announcements where week_id = $1 and match_id is null", week.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten()
+    } else {
+        None
+    };
     let met = met(&mut tx, &week, now).await?;
     let standing = current_standing(&mut tx, season_id).await?;
     for m in &matches {
@@ -671,8 +682,12 @@ pub async fn swap_teams(db: &Db, season_id: Uuid, index: i32, x: Uuid, y: Uuid, 
         if week.published {
             sqlx::query!("delete from matches where id = $1", m.id).execute(&mut *tx).await?;
             insert_proposed(&mut tx, &week, a, b, intent).await?;
-            if let Some(thread) = &m.discord_thread_id {
-                let payload = serde_json::json!({ "thread_id": thread, "team_a_id": m.team_a_id, "team_b_id": m.team_b_id });
+            let announcements: Vec<&String> = m.announcement_id.iter().chain(&rest_message).collect();
+            if m.discord_thread_id.is_some() || !announcements.is_empty() {
+                let payload = serde_json::json!({
+                    "week_id": week.id, "thread_id": m.discord_thread_id, "announcement_ids": announcements,
+                    "team_a_id": m.team_a_id, "team_b_id": m.team_b_id,
+                });
                 enqueue_bot_event(&mut tx, week.organization_id, "match.replaced", &payload).await?;
             }
             continue;
@@ -803,11 +818,13 @@ pub const PRESEASON_MAX_ROUNDS: i32 = 16;
 
 /// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en
 /// inscription. Dès qu'un match existe, proposé ou libre, la pré-saison ne se désactive plus et son premier lundi est
-/// figé ; la durée reste modifiable (voir [`resize`]).
+/// figé ; la durée reste modifiable (voir [`resize`]). `drop_drafts` : l'admin accepte de perdre le brouillon des semaines
+/// retirées ; sans cela, `Error::PreseasonDraftRemoval` et rien ne change.
 pub async fn set_preseason_config(
     db: &Db,
     season_id: Uuid,
     config: Option<&PreseasonConfig>,
+    drop_drafts: bool,
     now: jiff::Timestamp,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -856,7 +873,7 @@ pub async fn set_preseason_config(
             Some(c) if used && s.preseason_first_monday.as_ref() != Some(&c.first_monday) => {
                 return invalid("une semaine ou un match libre existe déjà : le premier lundi ne change plus");
             }
-            Some(c) => resize(&mut tx, s.organization_id, container, c, used, now).await?,
+            Some(c) => resize(&mut tx, (s.organization_id, container), c, used, drop_drafts, now).await?,
         }
     }
     sqlx::query!(
@@ -886,15 +903,15 @@ pub async fn set_preseason_config(
 /// Aligne les semaines du conteneur sur la configuration ; les cartes déjà définies sont gardées. `used` : un match ou un
 /// repos existe, le premier lundi n'a alors pas changé.
 ///
-/// Une semaine retirée perd son brouillon ; refusé si elle est publiée, commencée ou porte un match libre. L'échéance
+/// Une semaine retirée perd son brouillon, si `drop_drafts` ; refusé si elle est publiée, commencée ou porte un match libre. L'échéance
 /// des matchs libres suit la nouvelle fin : refusé si l'un d'eux est planifié après, ses créneaux ouverts plus tardifs
 /// sont retirés, et `preseason.deadline_changed` `{match_id}` prévient le fil de chaque match à jouer.
 async fn resize(
     conn: &mut PgConnection,
-    organization_id: Uuid,
-    container: Uuid,
+    (organization_id, container): (Uuid, Uuid),
     c: &PreseasonConfig,
     used: bool,
+    drop_drafts: bool,
     now: jiff::Timestamp,
 ) -> Result<()> {
     let org = load_organization(conn, organization_id).await?;
@@ -904,7 +921,8 @@ async fn resize(
     if used {
         let removed = sqlx::query!(
             r#"select w.index, (w.published_at is not null) as "published!", w.starts_at <= $3 as "started!",
-                      exists (select 1 from matches m where m.week_id = w.id and m.preseason_origin = 'free') as "free!"
+                      exists (select 1 from matches m where m.week_id = w.id and m.preseason_origin = 'free') as "free!",
+                      exists (select 1 from matches m where m.week_id = w.id) as "drafted!"
                from weeks w where w.division_id = $1 and w.index > $2 order by w.index"#,
             container,
             c.rounds,
@@ -912,14 +930,21 @@ async fn resize(
         )
         .fetch_all(&mut *conn)
         .await?;
+        let mut drafts = vec![];
         for w in removed {
             let reason = match (w.published, w.free, w.started) {
                 (true, ..) => "est publiée",
                 (_, true, _) => "porte un match libre",
                 (.., true) => "a déjà commencé",
-                _ => continue,
+                _ => {
+                    drafts.extend(w.drafted.then(|| w.index.to_string()));
+                    continue;
+                }
             };
             return Err(Error::InvalidSetting(format!("la semaine {} {reason} : elle ne peut plus être retirée", w.index)));
+        }
+        if !drafts.is_empty() && !drop_drafts {
+            return Err(Error::PreseasonDraftRemoval(drafts.join(", ")));
         }
         // Verrou des matchs avant leurs créneaux, comme `slots`.
         let open = sqlx::query!(
@@ -942,8 +967,16 @@ async fn resize(
         )
         .execute(&mut *conn)
         .await?;
-        // Nouvelle dernière semaine : la relance du jeudi est à refaire.
-        sqlx::query!("update matches set nudge_sent_at = null where id = any($1)", &ids).execute(&mut *conn).await?;
+        // Prolongation : la relance du jeudi, faite la dernière semaine, est à refaire.
+        sqlx::query!(
+            "update matches set nudge_sent_at = null where id = any($1) and nudge_sent_at is not null
+             and $2 > (select max(ends_at) from weeks where division_id = $3)",
+            &ids,
+            ts(end) as crate::Ts,
+            container
+        )
+        .execute(&mut *conn)
+        .await?;
         for m in open.iter().filter(|m| m.discord_thread_id.is_some()) {
             let payload = serde_json::json!({ "match_id": m.id });
             enqueue_bot_event(conn, organization_id, "preseason.deadline_changed", &payload).await?;
