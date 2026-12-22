@@ -346,8 +346,19 @@ async fn joueur_passe_par_deux_equipes(db: PgPool) {
     assert!(html.find(">Récente<").unwrap() < html.find(">Ancienne<").unwrap(), "{html}");
 }
 
+/// SPEC §16 : ni classement, ni seeding, Elo, brouillon ou intention sur une page publique.
+fn assert_no_staff_data(html: &str) {
+    let html = html.to_lowercase();
+    for forbidden in ["classement", "buchholz", "seeding", "brouillon", "intention", "confirmer le niveau", "tester la limite"] {
+        assert!(!html.contains(forbidden), "{forbidden} sur une page publique : {html}");
+    }
+    for word in ["elo", "rang"] {
+        assert!(!html.split(|c: char| !c.is_alphanumeric()).any(|w| w == word), "{word} sur une page publique : {html}");
+    }
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
+async fn pre_saison_matchs_publies_sans_classement(db: PgPool) {
     use splat_db::preseason::{create_preseason, generate_week_draft, publish_week};
     let w = world(db).await;
     let season = w.season("Hiver", "registration").await;
@@ -393,7 +404,7 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
         .bind(container).execute(&w.db).await.unwrap();
 
     let (_, html) = w.get(&format!("/divisions/{container}")).await;
-    assert!(html.contains("Ronde pas encore publiée."), "{html}");
+    assert!(html.contains("Aucun match publié."), "{html}");
     let empty = html;
 
     // Brouillon : la page publique ne change pas.
@@ -427,12 +438,9 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
     let (st, html) = w.get(&format!("/divisions/{container}")).await;
     assert_eq!(st, StatusCode::OK);
     for e in [
-        ">Classement suisse</caption>",
-        "Buchholz",
-        "Ronde 1",
-        "Ronde 2",
-        "bye (exemptée)",
-        "4 – 0",
+        "Semaine 1",
+        "Semaine 2",
+        "repos",
         "validé",
         "non joué",
         &format!("/matchs/{played}"),
@@ -440,12 +448,14 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
     }
-    assert_eq!(html.matches("bye (exemptée)").count(), 2, "{html}");
+    assert_eq!(html.matches(">repos<").count(), 2, "{html}");
     assert!(!html.contains("SECRET-DISCORD") && !html.contains(">Points<"));
+    assert_no_staff_data(&html);
 
     let (_, html) = w.get(&format!("/saisons/{season}")).await;
+    assert_no_staff_data(&html);
     assert!(html.contains(&format!("<a href=\"/divisions/{container}\">Pré-saison</a>")), "{html}");
     let (st, html) = w.get(&format!("/matchs/{played}")).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(html.contains("Ronde 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
+    assert!(html.contains("Semaine 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
 }

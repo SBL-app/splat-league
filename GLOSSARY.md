@@ -12,7 +12,7 @@ Vocabulaire du projet. Les termes du modèle de base (Division, Semaine, Match, 
 
 ## Pré-saison
 
-Règles : `SPEC.md` §16. Le code suit encore les anciennes règles (rondes suisses, `crates/core/src/swiss/`) tant que les tickets de l'ADR 0004 ne sont pas livrés.
+Règles : `SPEC.md` §16.
 
 - **Pré-saison** : phase optionnelle avant la saison régulière, où les matchs confirment ou contredisent le niveau estimé des équipes.
 - **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`. Les matchs de pré-saison n'y comptent pas.

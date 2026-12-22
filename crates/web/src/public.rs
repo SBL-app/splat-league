@@ -10,8 +10,8 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::public::{
-    HomeSummary, MatchPage, PlayerPage, PreseasonStandings, ScheduleMatch, SeasonPage, SwissLine, TeamEntry, TeamName, TeamPage,
-    TeamRef, division_schedule, home_summary, match_page, player_page, preseason_page, season_page, team_page, teams_directory,
+    HomeSummary, MatchPage, PlayerPage, PreseasonHead, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, TeamRef,
+    division_schedule, home_summary, match_page, player_page, preseason_page, season_page, team_page, teams_directory,
 };
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
@@ -83,7 +83,7 @@ fn week_label(index: i32, kind: WeekKind) -> String {
         WeekKind::Catchup => format!("Semaine {index} (rattrapage)"),
         WeekKind::Tiebreak => format!("Semaine {index} (départage)"),
         WeekKind::Playoff => format!("Semaine {index} (playoffs)"),
-        WeekKind::Preseason => format!("Ronde {index} (pré-saison)"),
+        WeekKind::Preseason => format!("Semaine {index} (pré-saison)"),
     }
 }
 
@@ -301,12 +301,6 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
 
 // ---------- Pré-saison ----------
 
-struct SwissRow {
-    rank: i32,
-    line: SwissLine,
-    not_played: usize,
-}
-
 struct RoundView {
     label: String,
     period: String,
@@ -315,43 +309,30 @@ struct RoundView {
     bye: Option<TeamRef>,
 }
 
+/// Matchs publiés et résultats seulement : aucun classement, seeding, Elo, brouillon ni intention (SPEC §16).
 #[derive(Template)]
 #[template(path = "public/preseason.html")]
 struct Preseason {
     user: Option<Viewer>,
     crumbs: Vec<BreadcrumbItem>,
     season_name: String,
-    rows: Vec<SwissRow>,
-    rounds: Vec<RoundView>,
+    weeks: Vec<RoundView>,
 }
 
 async fn preseason(
     state: &AppState,
     jar: &CookieJar,
     id: Uuid,
-    p: PreseasonStandings,
+    p: PreseasonHead,
     tz: &TimeZone,
 ) -> Result<Html<String>, AppError> {
     let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Pré-saison"))?;
-    let not_played = |st: Uuid| {
-        schedule
-            .weeks
-            .iter()
-            .flat_map(|w| &w.matches)
-            .filter(|m| m.status == MatchStatus::NotPlayed && (m.team_a.season_team_id == st || m.team_b.season_team_id == st))
-            .count()
-    };
-    let rows = p
-        .rows
-        .into_iter()
-        .map(|line| SwissRow { rank: line.row.rank as i32, not_played: not_played(line.row.team_id), line })
-        .collect();
     let now = Timestamp::now();
-    let rounds = schedule
+    let weeks = schedule
         .weeks
         .into_iter()
         .map(|w| RoundView {
-            label: format!("Ronde {}", w.index),
+            label: format!("Semaine {}", w.index),
             period: format!("du {} au {}", fmt_date(&w.starts_at, tz), fmt_date(&w.ends_at, tz)),
             current: w.starts_at.to_jiff() <= now && now <= w.ends_at.to_jiff(),
             rows: w.matches.into_iter().map(|m| schedule_row(m, tz)).collect(),
@@ -366,8 +347,7 @@ async fn preseason(
             BreadcrumbItem::current("Pré-saison"),
         ],
         season_name: p.season_name,
-        rows,
-        rounds,
+        weeks,
     }))
 }
 

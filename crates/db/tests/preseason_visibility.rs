@@ -100,13 +100,10 @@ async fn pages_publiques(db: PgPool) {
     check(&w, "calendrier", async || schedule().await.matches.iter().map(|m| m.id).collect()).await;
     check_each(&w, "page de match", async |m| splat_db::public::match_page(db, m).await.unwrap()).await;
 
-    let byes = async || {
-        let p = splat_db::public::preseason_page(db, w.container).await.unwrap().unwrap();
-        (schedule().await.bye.is_some(), p.rows.iter().map(|r| r.row.byes).sum::<i32>())
-    };
-    assert_eq!(byes().await, (false, 0), "le repos d'un brouillon est caché, au calendrier comme au classement");
+    assert!(splat_db::public::preseason_page(db, w.container).await.unwrap().is_some(), "page de pré-saison");
+    assert!(schedule().await.bye.is_none(), "le repos d'un brouillon est caché");
     w.s.publish(w.week).await;
-    assert_eq!(byes().await, (true, 1));
+    assert!(schedule().await.bye.is_some());
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

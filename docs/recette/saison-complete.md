@@ -414,6 +414,29 @@ signale à chaque appel (« Attention : … décalage cumulé non multiple de 7 
    est qualifiée, faites les étapes 8.5 et 8.6 ; sinon, `recette jouer`. **Constater** : annonce « Playoffs », fils,
    tour suivant créé jusqu'à la finale.
 
+### 8.14 Facultatif : pré-saison (#219, SPEC §16)
+
+La pré-saison précède la saison régulière : à dérouler **sur une saison à part** (ou avant 8.3), car elle se joue avant
+le placement. Elle n'est pas dans la liste de #95, cette étape est donc facultative. `splat-recette` décale déjà les
+dates des tables de pré-saison (`preseason_byes`, `preseason_challenges`, `preseason_first_monday`) : `avancer` suffit.
+
+1. **[Site]** `/admin/saisons/<saison>/pre-saison` : activez la pré-saison, 3 semaines. Puis `/admin/saisons/<saison>/placement` :
+   premier seeding (classez toutes les équipes, coupez en divisions provisoires) et enregistrez.
+2. **[Outil]** `recette avancer --semaine 1`. **Constater** : le staff est prévenu du brouillon de la semaine 1 ;
+   **la page publique de la pré-saison ne montre encore aucun match** (fenêtre privée).
+3. **[Site]** Écran des semaines : échangez deux adversaires si vous le souhaitez, saisissez les cartes, puis publiez.
+   **Constater** : fils Discord ouverts et matchs annoncés ; la page publique `/divisions/<conteneur de pré-saison>`
+   liste les matchs de la semaine 1, avec un éventuel repos.
+4. **[Site]** Connecté en capitaine, défiez une équipe depuis « Mon équipe » ; **[Outil]** acceptez au nom de
+   l'adversaire. **Constater** : un match libre apparaît sur la page publique, et son fil Discord est ouvert.
+5. **[Outil]** `recette jouer --match <match de pré-saison> --score 4-1`. **Constater** : le résultat s'affiche sur
+   la page publique.
+6. **Constater, fenêtre privée** : la page de pré-saison et la page de la saison ne contiennent **aucun classement**,
+   ni seeding, ni Elo, ni brouillon, ni intention.
+7. **[Site]** Après la dernière semaine : second seeding (classement Elo actuel, écart avec le classement prévu,
+   résultats inattendus), puis validation. **Constater** : les divisions sont créées et les équipes placées ;
+   rien n'est placé avant la validation.
+
 ## 9. Compte rendu à poster sur #95
 
 Aucune donnée personnelle : n'y mettez que les comptes fictifs et « le propriétaire ». Ne collez ni jeton ni

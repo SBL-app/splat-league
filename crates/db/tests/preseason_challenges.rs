@@ -339,6 +339,9 @@ async fn compte_pour_le_minimum_de_matchs(db: PgPool) {
             .await
             .unwrap();
     }
-    let rows = splat_db::preseason::preseason_standings(&s.db, season).await.unwrap();
-    assert!(rows.iter().all(|r| r.played == 2), "{rows:?}");
+    splat_db::seeding::save_first_seeding(&s.db, season, &[a.st, b.st], &[2], None).await.unwrap();
+    let cmp = splat_db::second_seeding::seeding_comparison(&s.db, season).await.unwrap();
+    for t in &cmp.teams {
+        assert_eq!(t.matches.iter().filter(|m| m.score.is_some()).count(), 2, "{}", t.team_name);
+    }
 }

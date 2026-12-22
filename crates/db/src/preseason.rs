@@ -6,15 +6,12 @@
 //! la ligne de la saison (seule) : les écritures d'une même saison sont ainsi sérialisées.
 //!
 //! Contrat : le rôle admin est contrôlé par l'appelant.
-//!
-//! Le classement suisse ([`preseason_standings`]) ne sert plus qu'à la page publique que #227 remplace.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use splat_core::preseason::pairing::{Intention, ProposalError, ProposalInput, WeekProposal, propose_week};
 use splat_core::roster::ROSTER_MIN;
 use splat_core::standings::{PlayedMatch, compute_standings};
-use splat_core::swiss::{SwissResult, SwissStandingRow, compute_swiss_standings};
 use splat_core::time::build_season_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -135,55 +132,6 @@ async fn participants(conn: &mut PgConnection, season_id: Uuid) -> Result<Vec<(U
     .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().map(|r| (r.id, r.team_id)).collect())
-}
-
-/// Ce que les semaines publiées apprennent au classement suisse.
-#[derive(Default)]
-struct History {
-    results: Vec<SwissResult<Uuid>>,
-    /// Équipes apparaissant dans un match ou un repos.
-    teams: HashSet<Uuid>,
-}
-
-async fn history(conn: &mut PgConnection, container: Uuid) -> Result<History> {
-    let ms = division_matches(&mut *conn, container).await?;
-    let score = scores(&mut *conn, &ms).await?;
-    let byes = sqlx::query_scalar!(
-        "select b.season_team_id from preseason_byes b join weeks w on w.id = b.week_id
-         where w.division_id = $1 and w.published_at is not null",
-        container
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut h = History::default();
-    for m in &ms {
-        h.teams.extend([m.team_a_id, m.team_b_id]);
-        h.results.push(match score.get(&m.id) {
-            Some(sc) => SwissResult::Played { team_a: m.team_a_id, team_b: m.team_b_id, score_a: sc.a, score_b: sc.b },
-            // Non validé (en retard, planifié, non joué…) : compte comme non joué, jamais comme une absence.
-            None => SwissResult::NotPlayed { team_a: m.team_a_id, team_b: m.team_b_id },
-        });
-    }
-    for team_id in byes {
-        h.teams.insert(team_id);
-        h.results.push(SwissResult::Bye { team_id });
-    }
-    Ok(h)
-}
-
-fn swiss(ids: &[Uuid], h: &History) -> Result<Vec<SwissStandingRow<Uuid>>> {
-    let mut teams: Vec<Uuid> = ids.iter().copied().chain(h.teams.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
-    teams.sort();
-    compute_swiss_standings(&teams, &h.results).map_err(|e| Error::InvalidSetting(e.to_string()))
-}
-
-/// Classement suisse courant de la pré-saison (semaines publiées).
-pub async fn preseason_standings(db: &Db, season_id: Uuid) -> Result<Vec<SwissStandingRow<Uuid>>> {
-    let mut conn = db.acquire().await?;
-    let container = container_id(&mut conn, season_id).await?.ok_or(Error::PreseasonMissing)?;
-    let ids: Vec<Uuid> = participants(&mut conn, season_id).await?.into_iter().map(|p| p.0).collect();
-    let h = history(&mut conn, container).await?;
-    swiss(&ids, &h)
 }
 
 /// Division et classement final d'une équipe la saison précédente (#6 US 23).
@@ -751,7 +699,7 @@ pub struct PreseasonConfig {
     /// `AAAA-MM-JJ` : un lundi antérieur au premier lundi de la saison régulière.
     pub first_monday: String,
     pub required: bool,
-    /// `None` : ⌈rondes / 2⌉ si la pré-saison est obligatoire.
+    /// `None` : ⌈semaines / 2⌉ si la pré-saison est obligatoire.
     pub min_matches: Option<i32>,
 }
 
@@ -768,7 +716,7 @@ pub struct PreseasonRound {
 #[derive(Debug, Clone)]
 pub struct PreseasonAdmin {
     pub config: Option<PreseasonConfig>,
-    /// Équipes inscrites : base du nombre de rondes suggéré.
+    /// Équipes inscrites : base du nombre de semaines suggéré.
     pub team_count: usize,
     /// Vide tant que le conteneur n'est pas créé.
     pub rounds: Vec<PreseasonRound>,

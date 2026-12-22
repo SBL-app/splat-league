@@ -7,8 +7,8 @@ pub struct EligibilityInput {
     /// Inscrite à la saison.
     pub registered: bool,
     pub roster_size: i64,
-    /// Matchs de pré-saison réellement joués. Byes exclus (c'est `SwissStandingRow::played`) :
-    /// l'appelant passe déjà un compte sans les byes.
+    /// Matchs de pré-saison réellement joués. Repos et matchs non joués exclus :
+    /// l'appelant passe déjà ce compte.
     pub played_matches: i64,
     /// 0 = pré-saison non obligatoire : aucun minimum.
     pub min_matches: i64,
@@ -39,6 +39,11 @@ pub enum EligibilityVerdict {
 pub enum EligibilityError {
     #[error("valeur négative")]
     Negative,
+}
+
+/// Minimum de matchs joués par défaut quand la pré-saison est obligatoire : ⌈semaines / 2⌉.
+pub fn default_min_preseason_matches(weeks: usize) -> usize {
+    weeks.div_ceil(2)
 }
 
 /// Ordre d'évaluation : `NotRegistered` → `RosterBelowMin` → `NotEnoughMatches`.
@@ -108,6 +113,11 @@ mod tests {
             check(EligibilityInput { played_matches: 0, min_matches: 0, ..input() }),
             EligibilityVerdict::Eligible { forced: false }
         );
+    }
+
+    #[test]
+    fn minimum_par_defaut() {
+        assert_eq!([1, 2, 3, 4, 5].map(default_min_preseason_matches), [1, 1, 2, 2, 3]);
     }
 
     #[test]

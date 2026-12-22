@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use splat_core::preseason::eligibility::EligibilityVerdict;
 use splat_core::preseason::rating::unexpected_results;
-use splat_core::swiss::eligibility::EligibilityVerdict;
 use uuid::Uuid;
 
 use crate::admin::{create_division_on, load_season};
@@ -55,7 +55,7 @@ pub struct ComparedTeam {
 pub struct ComparedMatch {
     pub match_id: Uuid,
     pub week: i32,
-    /// `None` : match créé avant le seeding (rondes suisses).
+    /// `None` : match créé avant le seeding.
     pub origin: Option<MatchOrigin>,
     pub status: MatchStatus,
     /// `season_teams.id` ; ses places sont dans [`SeedingComparison::teams`].

@@ -52,7 +52,7 @@ async fn semaine_et_match_de_preseason(db: PgPool) {
     let sql = "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status)
                values ($1, $2, $3, $3, $4, $5, 'preseason', 'not_played')";
     sqlx::query(sql).bind(s.org).bind(c).bind(w).bind(a).bind(b).execute(&s.db).await.unwrap();
-    // Insertion du code des rondes suisses : ni origine ni intention.
+    // Match créé avant le seeding : ni origine ni intention.
     let sql = "select count(*) from matches where preseason_origin is null and preseason_intent is null";
     assert_eq!(s.count(sql).await, 1);
 }

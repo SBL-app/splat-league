@@ -1,4 +1,4 @@
-//! Départage par groupes d'équipes à égalité, partagé entre le classement de saison et le classement suisse.
+//! Départage par groupes d'équipes à égalité, utilisé par le classement de saison.
 
 /// Scinde chaque groupe (≥ 2 équipes) en sous-groupes par clé décroissante ; ordre des groupes conservé.
 pub fn refine<T: Clone + PartialEq>(groups: Vec<Vec<T>>, key: impl Fn(&T, &[T]) -> i64) -> Vec<Vec<T>> {

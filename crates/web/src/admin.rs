@@ -276,7 +276,7 @@ struct PreseasonView {
 async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonView, AppError> {
     let config = preseason::preseason_admin(&state.db, season_id).await?.config;
     let weeks = config.as_ref().map_or(preseason::PRESEASON_DEFAULT_WEEKS, |c| c.rounds);
-    let default_min = splat_core::swiss::seeding::default_min_preseason_matches(weeks as usize);
+    let default_min = splat_core::preseason::eligibility::default_min_preseason_matches(weeks as usize);
     Ok(PreseasonView { config, weeks, default_min })
 }
 
