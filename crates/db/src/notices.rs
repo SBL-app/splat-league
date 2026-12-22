@@ -30,7 +30,7 @@ pub async fn match_notice(db: &Db, match_id: Uuid) -> Result<Option<MatchNotice>
            join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
-           where m.id = $1"#,
+           where m.id = $1 and match_visible(m)"#,
         match_id
     )
     .fetch_optional(db)
@@ -155,7 +155,7 @@ pub struct TeamTarget {
 pub async fn team_target(db: &Db, season_team_id: Uuid) -> Result<TeamTarget> {
     let thread_id = sqlx::query_scalar!(
         "select m.discord_thread_id from matches m join weeks w on w.id = m.week_id
-         where (m.team_a_id = $1 or m.team_b_id = $1) and m.discord_thread_id is not null
+         where (m.team_a_id = $1 or m.team_b_id = $1) and m.discord_thread_id is not null and match_visible(m)
          order by w.starts_at desc, m.created_at desc, m.id limit 1",
         season_team_id
     )

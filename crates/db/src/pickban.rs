@@ -27,7 +27,7 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     sqlx::query_as!(
         Head,
         r#"select m.organization_id, m.week_id, m.team_a_id, m.team_b_id, m.status as "status: _", o.pickban_timeout_sec
-           from matches m join organizations o on o.id = m.organization_id where m.id = $1 for update of m"#,
+           from matches m join organizations o on o.id = m.organization_id where m.id = $1 and match_visible(m) for update of m"#,
         match_id
     )
     .fetch_optional(conn)

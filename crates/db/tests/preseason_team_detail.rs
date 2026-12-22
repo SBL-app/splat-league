@@ -55,6 +55,9 @@ async fn joue_non_joue_bye_et_saison_precedente(db: PgPool) {
     // R1 : A bat B 4-1, C exempté. R2 : C - A non joué. R3 : A exemptée.
     let w1 = week(&s, container, 1).await;
     s.played_match(container, w1, a, b, "preseason", "ABAAA", None).await;
+    for round in 1..=3 {
+        s.publish(week(&s, container, round).await).await;
+    }
     for (round, team) in [(1, c), (3, a)] {
         sqlx::query("insert into preseason_byes (organization_id, week_id, season_team_id) values ($1, $2, $3)")
             .bind(s.org)

@@ -65,7 +65,7 @@ pub async fn propose_season_placement(db: &Db, season_id: Uuid, division_sizes: 
                 (true, None) => default_min_preseason_matches(rounds as usize) as i64,
             };
             let h = match container_id(&mut conn, season_id).await? {
-                Some(c) => history(&mut conn, c, None).await?,
+                Some(c) => history(&mut conn, c).await?,
                 None => History::default(),
             };
             let ids: Vec<Uuid> = teams.iter().map(|t| t.id).collect();
@@ -301,7 +301,8 @@ pub async fn preseason_team_detail(db: &Db, season_id: Uuid, season_team_id: Uui
         })
         .collect::<Result<_>>()?;
     let byes = sqlx::query_scalar!(
-        "select w.index from preseason_byes b join weeks w on w.id = b.week_id where w.division_id = $1 and b.season_team_id = $2",
+        "select w.index from preseason_byes b join weeks w on w.id = b.week_id
+         where w.division_id = $1 and b.season_team_id = $2 and w.published_at is not null",
         container,
         season_team_id
     )

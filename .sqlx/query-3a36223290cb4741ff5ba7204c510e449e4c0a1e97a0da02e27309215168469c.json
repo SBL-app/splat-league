@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select league_id, first_monday as \"first_monday: SqlDate\", preseason_division_sizes as sizes,\n                  preseason_seeding_frozen_at as \"frozen_at: Ts\"\n           from seasons where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "league_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "league_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "first_monday: SqlDate",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "first_monday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sizes",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_division_sizes"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "frozen_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_seeding_frozen_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "3a36223290cb4741ff5ba7204c510e449e4c0a1e97a0da02e27309215168469c"
+}

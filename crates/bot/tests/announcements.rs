@@ -401,6 +401,31 @@ async fn egalite_sans_equipe_lisible_ne_poste_rien(db: PgPool) {
     assert_eq!(pending(&w.db).await, 0, "traité sans échec");
 }
 
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn brouillon_de_pre_saison_annonce_au_staff_seulement(db: PgPool) {
+    let w = world(db, "Les Pieuvres", "validated").await;
+    let season = Uuid::new_v4();
+    let long: Vec<String> = (0..200).map(|i| format!("revanche d'un match libre : @everyone {i}")).collect();
+    for (matches, warnings) in [(3, json!([])), (0, json!(["aucun appariement"])), (3, json!(long))] {
+        let payload = json!({ "season_id": season, "week": 2, "matches": matches, "warnings": warnings });
+        enqueue(&w, "preseason.draft_ready", payload).await;
+    }
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["900"; 3], "salon staff");
+    let text = |i: usize| sent[i].1.content.as_str();
+    assert!(text(0).starts_with("<@&800> Pré-saison, semaine 2 : brouillon de 3 match(s)"), "{}", text(0));
+    assert!(text(0).ends_with(&format!("https://ligue.test/admin/saisons/{season}#pre-saison")), "{}", text(0));
+    assert!(text(1).contains("aucun match proposé") && text(1).contains("- aucun appariement"), "{}", text(1));
+    assert!(text(2).chars().count() < 2000 && text(2).contains("autre(s) avertissement(s)"), "{}", text(2));
+    assert!(!text(2).contains("@everyone"), "{}", text(2));
+
+    let payload = json!({ "season_id": season, "week": 2, "matches": 0, "warnings": ["score invalide"], "retry": true });
+    enqueue(&w, "preseason.draft_ready", payload).await;
+    let sent = drain(&w.db).await.sent();
+    let c = &sent[0].1.content;
+    assert!(c.contains("automatiquement une fois le problème corrigé") && c.contains("- score invalide"), "{c}");
+}
+
 async fn enqueue(w: &World, kind: &str, payload: serde_json::Value) {
     enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, kind, &payload).await.unwrap();
 }

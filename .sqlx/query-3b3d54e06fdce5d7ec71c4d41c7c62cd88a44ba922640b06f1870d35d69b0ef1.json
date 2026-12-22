@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select preseason_division_sizes from seasons where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "preseason_division_sizes",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_division_sizes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "3b3d54e06fdce5d7ec71c4d41c7c62cd88a44ba922640b06f1870d35d69b0ef1"
+}

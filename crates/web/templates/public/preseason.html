@@ -48,7 +48,7 @@
         <td>{% call data::status_badge("info") %}bye (exemptée){% endcall %}</td><td>–</td>
       </tr>
       {% endif %}
-      {% if w.rows.is_empty() && w.bye.is_none() %}<tr><td colspan="6">Ronde pas encore générée.</td></tr>{% endif %}
+      {% if w.rows.is_empty() && w.bye.is_none() %}<tr><td colspan="6">Ronde pas encore publiée.</td></tr>{% endif %}
     </tbody>
   {% endcall %}
   <p class="page-division-period">{{ w.period }}</p>

@@ -277,6 +277,7 @@ async fn echeance_preseason_non_joue_sans_autre_ecriture(db: PgPool) {
     let w = world(db).await;
     sqlx::query("update seasons set status = 'registration'").execute(&w.s.db).await.unwrap();
     let m = insert_match(&w.s, w.division, w.week, w.a, w.b, "preseason").await;
+    sqlx::query("update matches set preseason_origin = 'free' where id = $1").bind(m).execute(&w.s.db).await.unwrap();
     assert_eq!(apply_deadline(&w.s.db, m, at(AFTER)).await.unwrap(), Some(DeadlineOutcome::NotPlayed));
     assert_eq!(week_of(&w, m).await, (w.week, w.week, "not_played".into()));
     assert_eq!(w.s.count("select count(*) from postponements").await, 0);

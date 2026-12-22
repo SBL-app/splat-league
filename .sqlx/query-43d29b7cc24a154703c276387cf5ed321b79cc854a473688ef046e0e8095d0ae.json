@@ -1,0 +1,201 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select organization_id, division_id, kind as \"kind: _\", playoff_round, forfeit_loser,\n                  historical_score_a, historical_score_b,\n                  week_id, team_a_id, team_b_id, status as \"status: _\", reported_by, validation_deadline as \"validation_deadline: _\"\n           from matches m where id = $1 and match_visible(m) for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "match_kind",
+            "kind": {
+              "Enum": [
+                "regular",
+                "tiebreak",
+                "playoff",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "playoff_round",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "playoff_round"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "forfeit_loser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "forfeit_loser"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "historical_score_a",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "historical_score_a"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "historical_score_b",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "historical_score_b"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "week_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "team_a_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_a_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "team_b_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_b_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit",
+                "not_played"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "reported_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "reported_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "validation_deadline: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "validation_deadline"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "43d29b7cc24a154703c276387cf5ed321b79cc854a473688ef046e0e8095d0ae"
+}
