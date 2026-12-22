@@ -156,3 +156,29 @@ async fn echeance_de_semaine_staff_apres_la_fin_et_idempotente(db: PgPool) {
         assert_eq!(status(&db, saison_finie).await, "scheduled", "saison terminée : aucune sanction");
     }
 }
+
+/// Une tâche plus longue que la période : le tour suivant attend, jamais deux passages en parallèle.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn deux_passages_ne_se_chevauchent_jamais(db: PgPool) {
+    let (active, most, runs) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (a, m, r) = (active.clone(), most.clone(), runs.clone());
+    let slow = Job::new("lente", move |_| {
+        let (a, m, r) = (a.clone(), m.clone(), r.clone());
+        async move {
+            m.fetch_max(a.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            a.fetch_sub(1, Ordering::SeqCst);
+            r.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    });
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let period = std::time::Duration::from_millis(5);
+    let task = tokio::spawn(splat_bot::jobs::run_every(period, db, None, vec![slow], rx));
+    while runs.load(Ordering::SeqCst) < 3 {
+        tokio::time::sleep(period).await;
+    }
+    tx.send(true).unwrap();
+    task.await.unwrap();
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+}

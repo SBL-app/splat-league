@@ -83,6 +83,10 @@ en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une 
    (pas d'annonce si la semaine n'a aucun match) ;
 3. `announced_at` est écrit.
 
+Une annonce longue est découpée en messages de 1 800 caractères au plus, titre répété. Chaque message est enregistré dès
+son envoi dans `week_announcements` (migration `0020`), avec les matchs qu'il porte : après une panne, seuls les matchs
+restants sont annoncés.
+
 Un match reporté garde son fil ; l'avis de report y est posté au moment de la décision (#89), pas ici.
 
 Cet ordre évite les doublons au rejeu : un crash ne peut redoubler que l'annonce. Tant que la semaine est en cours, un
@@ -98,6 +102,12 @@ Un utilisateur absent du serveur (invitation refusée) est journalisé et ignor�
 
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
+
+**Durée d'un passage** : les tâches de la boucle de 60 s s'exécutent l'une après l'autre, et le tour suivant attend la fin
+du précédent (ticks manqués sautés) : deux passages de `week-start` ne se chevauchent jamais dans un processus. Ouvrir 18
+fils demande environ 200 appels Discord ; `week-start` et `thread-members` passent donc en dernier. Un passage long ne
+retarde que le tour suivant : rappels et échéances de quelques minutes au plus. Les délais de pick/ban et la file
+d'événements ont leur propre boucle.
 
 ## Relance du jeudi et rappel 1 h avant (#94)
 
@@ -133,13 +143,16 @@ avertissement, ni seeding dans les messages. Les matchs libres n'y figurent pas 
 
 | Événement | Émis par | Effet |
 |---|---|---|
-| `match.replaced` `{thread_id, team_a_id, team_b_id}` | `swap_teams` sur une semaine publiée, pour chaque match remplacé qui avait un fil | Avis dans l'ancien fil, puis retrait de tous les joueurs des deux équipes, partis compris. Le fil reste, pour le staff |
+| `match.replaced` `{week_id, thread_id, announcement_ids, team_a_id, team_b_id}` | `swap_teams` sur une semaine publiée, pour chaque match remplacé qui avait un fil ou une annonce | Avis dans l'ancien fil, retrait des joueurs des deux équipes, partis compris (sauf les référents), puis correction des messages d'annonce concernés. Le fil reste, pour le staff |
 | `preseason.deadline_changed` `{match_id}` | `set_preseason_config` (durée modifiée), pour chaque match libre à jouer qui a un fil | Nouvelle échéance dans le fil du match |
 
 Échange après publication : les matchs touchés sont supprimés et recréés, donc les boutons de l'ancien fil répondent « match
 introuvable ». Au tour suivant, `week-start` ouvre les fils des nouveaux matchs et poste « changement d'adversaires » avec
-ces matchs seulement. L'annonce d'origine n'est pas modifiée. Le retrait est limité aux joueurs que le bot connaît : une
-personne invitée à la main par le staff reste dans l'ancien fil.
+ces matchs seulement. Dans l'annonce d'origine, les matchs remplacés disparaissent, l'équipe au repos est mise à jour et
+une ligne renvoie à la nouvelle annonce.
+
+**Écart connu** : le bot retire les joueurs passés par les deux équipes, pas les membres réels du fil. Les lister exige
+l'intent privilégié `GUILD_MEMBERS`. Une personne invitée à la main, hors de ces équipes, reste dans l'ancien fil.
 
 Aucune permission supplémentaire : le bot a créé ces fils privés, il peut en retirer des membres.
 

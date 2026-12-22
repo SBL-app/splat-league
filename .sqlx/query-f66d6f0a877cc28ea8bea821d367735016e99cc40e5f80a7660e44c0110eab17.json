@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, team_a_id, team_b_id, status as \"status: MatchStatus\", discord_thread_id\n           from matches where week_id = $1 and preseason_origin = 'proposed' order by id for update",
+  "query": "select id, team_a_id, team_b_id, status as \"status: MatchStatus\", discord_thread_id,\n                  (select a.message_id from week_announcements a where a.week_id = $1 and a.match_id = matches.id) as announcement_id\n           from matches where week_id = $1 and preseason_origin = 'proposed' order by id for update",
   "describe": {
     "columns": [
       {
@@ -74,6 +74,12 @@
             "name": "discord_thread_id"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "announcement_id",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -86,8 +92,9 @@
       false,
       false,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "23a00b7cd992f52b087695e8e1e3c7966085bb45909717b4332af0066ac8e953"
+  "hash": "f66d6f0a877cc28ea8bea821d367735016e99cc40e5f80a7660e44c0110eab17"
 }

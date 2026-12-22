@@ -202,7 +202,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 2. **Matchs** : proposés par l'outil entre équipes de niveau proche, et libres entre équipes volontaires. L'**Elo** évolue avec les résultats.
 3. **Second seeding** : l'admin part du classement Elo actuel, le compare au classement prévu, l'ajuste, puis valide les divisions.
 
-- Pré-saison **optionnelle**, activée par saison, avant la saison régulière. **4 semaines** par défaut, durée modifiable par saison (y compris en cours, sans déborder sur la saison régulière). Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée.
+- Pré-saison **optionnelle**, activée par saison, avant la saison régulière. **4 semaines** par défaut, durée modifiable par saison (y compris en cours, sans déborder sur la saison régulière). Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; retirer une semaine qui a un brouillon demande une confirmation.
 - Les divisions provisoires servent de repère : elles ne séparent pas les équipes et n'engagent pas le placement final.
 
 ### Seeding
@@ -220,7 +220,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 - Si aucun appariement ne respecte ces règles, l'écart de division est élargi, et le staff en est averti.
 - Nombre impair : une équipe est au **repos**. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un, quitte à élargir l'écart de division. Seule exception : si aucun appariement n'est possible autrement, un second repos est anticipé et le staff en est averti. Un repos ne rapporte rien.
 - La semaine est d'abord un **brouillon** : généré le lundi 00:00, le staff est prévenu, l'admin échange des adversaires s'il le souhaite, puis **publie**. Rien n'est visible des joueurs avant. La publication exige les cartes de la semaine ; elle ouvre les fils Discord et annonce les matchs.
-- Après publication, l'admin peut encore échanger des adversaires tant que les matchs concernés ne sont **pas planifiés**. Ces matchs sont remplacés : leurs créneaux proposés sont perdus, les joueurs sont retirés des anciens fils, de nouveaux fils s'ouvrent.
+- Après publication, l'admin peut encore échanger des adversaires tant que les matchs concernés ne sont **pas planifiés**. Ces matchs sont remplacés : leurs créneaux proposés sont perdus, l'annonce est corrigée, les joueurs des deux équipes sont retirés des anciens fils, de nouveaux fils s'ouvrent. Une personne invitée à la main par le staff reste dans l'ancien fil : le bot ne peut pas lister les membres d'un fil.
 
 ### Matchs libres
 
