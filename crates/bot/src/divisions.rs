@@ -40,7 +40,12 @@ fn division_id(ev: &BotEventRow) -> anyhow::Result<Uuid> {
 
 /// Idempotent : chaque identifiant est enregistré dès sa création, un rejeu ne recrée que ce qui manque ou a été supprimé.
 pub async fn handle_created<G: GuildChannels>(db: &Db, discord: &G, ev: &BotEventRow) -> anyhow::Result<()> {
-    let Some(t) = division_discord_target(db, division_id(ev)?).await? else { return Ok(()) };
+    ensure_channels(db, discord, division_id(ev)?).await
+}
+
+/// Crée la catégorie et les salons qui manquent (aussi pour le conteneur de pré-saison, créé sans événement).
+pub async fn ensure_channels<G: GuildChannels>(db: &Db, discord: &G, division: Uuid) -> anyhow::Result<()> {
+    let Some(t) = division_discord_target(db, division).await? else { return Ok(()) };
     let id = t.division.id;
     let known = |stored: &Option<String>| stored.clone();
 

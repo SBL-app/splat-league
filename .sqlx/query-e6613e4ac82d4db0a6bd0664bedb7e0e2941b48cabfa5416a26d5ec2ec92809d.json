@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id from matches m join weeks w on w.id = m.week_id\n         where m.kind = 'preseason' and match_visible(m) and m.status in ('unscheduled', 'scheduled', 'in_progress') and w.ends_at < $1\n         order by w.ends_at, m.id",
+  "query": "insert into preseason_challenges (organization_id, challenger_id, challenged_id, created_by, created_at)\n         values ($1, $2, $3, $4, $5) returning id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "matches",
+            "table": "preseason_challenges",
             "name": "id"
           }
         }
@@ -17,6 +17,10 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
         "Timestamptz"
       ]
     },
@@ -24,5 +28,5 @@
       false
     ]
   },
-  "hash": "f0291b7abeacc252edc72c4443390eecf8f9f18b948f710daec3ec8de7118da2"
+  "hash": "e6613e4ac82d4db0a6bd0664bedb7e0e2941b48cabfa5416a26d5ec2ec92809d"
 }

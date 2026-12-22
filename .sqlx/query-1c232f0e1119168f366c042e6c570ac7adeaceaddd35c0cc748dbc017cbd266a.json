@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id as season_team_id, t.name from season_teams st join teams t on t.id = st.team_id\n         where st.season_id = $1 and st.id <> $2\n           and (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) >= $3\n           and not exists (select 1 from preseason_challenges c where c.status = 'pending'\n                           and ((c.challenger_id = st.id and c.challenged_id = $2) or (c.challenger_id = $2 and c.challenged_id = st.id)))\n         order by lower(t.name), t.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1c232f0e1119168f366c042e6c570ac7adeaceaddd35c0cc748dbc017cbd266a"
+}

@@ -22,6 +22,7 @@ Règles : `SPEC.md` §16. Le code suit encore les anciennes règles (rondes suis
 - **Elo** : estimation du niveau d'une équipe, qui part du premier seeding et se recalcule sur tous les matchs de pré-saison.
 - **Match proposé** : match choisi par l'outil, ajusté par l'admin, puis publié. Un par équipe et par semaine.
 - **Match libre** : match de pré-saison convenu entre deux capitaines. Sans limite.
+- **Défi** : proposition de match libre d'une équipe à une autre, en attente jusqu'à ce qu'elle soit acceptée, refusée ou annulée.
 - **Intention** : raison d'un match proposé, « confirmer le niveau » ou « tester la limite ». Réservée au staff.
 - **Résultat inattendu** : victoire contre une équipe prévue au-dessus, ou défaite contre une équipe prévue en dessous.
 - **Repos** : semaine sans match proposé quand le nombre d'équipes est impair. Ne rapporte rien. Remplace le « bye ».

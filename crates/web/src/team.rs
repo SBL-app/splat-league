@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::admin::parent;
 use crate::auth::{User, current_organization, require_user};
+use crate::challenges::{self, ChallengesSection};
 use crate::me::format_date;
 use crate::pages::{Viewer, viewer_of};
 use crate::status::move_kind_label;
@@ -31,12 +32,14 @@ fn svc<T>(r: splat_db::Result<T>) -> Result<Result<T, String>, AppError> {
         Ok(v) => Ok(Ok(v)),
         Err(Error::Sqlx(e)) => Err(e.into()),
         Err(Error::NotCaptain | Error::NotAMember) => Err(AppError::status(StatusCode::FORBIDDEN, "Accès refusé")),
-        Err(e @ (Error::TeamNotFound | Error::SeasonNotFound)) => Err(AppError::status(StatusCode::NOT_FOUND, e.to_string())),
+        Err(e @ (Error::TeamNotFound | Error::SeasonNotFound | Error::ChallengeNotFound)) => {
+            Err(AppError::status(StatusCode::NOT_FOUND, e.to_string()))
+        }
         Err(e) => Ok(Err(e.to_string())),
     }
 }
 
-fn uuid(raw: &str) -> Result<Uuid, AppError> {
+pub(crate) fn uuid(raw: &str) -> Result<Uuid, AppError> {
     raw.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))
 }
 
@@ -68,7 +71,7 @@ async fn timezone(state: &AppState) -> Result<TimeZone, AppError> {
     Ok(TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(TimeZone::UTC))
 }
 
-fn manage_path(season_team_id: Uuid) -> String {
+pub(crate) fn manage_path(season_team_id: Uuid) -> String {
     format!("/mon-equipe/inscription/{season_team_id}")
 }
 
@@ -321,6 +324,8 @@ struct Manage {
     error: Option<String>,
     invite: Option<InviteView>,
     moves: Option<MovesView>,
+    /// Matchs libres, pendant la pré-saison.
+    challenges: Option<ChallengesSection>,
 }
 
 /// Page de gestion : lecture pour les membres (403 sinon), actions affichées aux capitaines.
@@ -396,6 +401,7 @@ async fn manage_page(
             error,
             invite,
             moves,
+            challenges: challenges::section(state, season_team_id, now, &tz).await?,
         },
     ))
 }
@@ -420,7 +426,7 @@ pub async fn manage(
 }
 
 /// Exécute une action de roster : succès → retour à la page de gestion, erreur métier → 422 avec message.
-async fn act(
+pub(crate) async fn act(
     state: &AppState,
     user: User,
     id: Uuid,

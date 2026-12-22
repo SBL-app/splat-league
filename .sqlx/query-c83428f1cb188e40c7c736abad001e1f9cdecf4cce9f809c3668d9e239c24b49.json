@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.division_id, m.original_week_id, m.preseason_origin is not distinct from 'free' as \"free!\",\n                      case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as \"deadline!: Ts\"\n               from matches m join weeks w on w.id = m.week_id where m.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "original_week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "original_week_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "free!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "deadline!: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "c83428f1cb188e40c7c736abad001e1f9cdecf4cce9f809c3668d9e239c24b49"
+}

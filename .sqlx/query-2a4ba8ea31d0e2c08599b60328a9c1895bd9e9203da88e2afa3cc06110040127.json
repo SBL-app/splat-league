@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select division_id, original_week_id from matches where id = $1",
+  "query": "select challenger_id, challenged_id from preseason_challenges where id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "division_id",
+        "name": "challenger_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "matches",
-            "name": "division_id"
+            "table": "preseason_challenges",
+            "name": "challenger_id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "original_week_id",
+        "name": "challenged_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "matches",
-            "name": "original_week_id"
+            "table": "preseason_challenges",
+            "name": "challenged_id"
           }
         }
       }
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "6cdc8491fd6c48b29bfcca388ea0e1c39c8efcd3b2242bcde7a844f3a1807403"
+  "hash": "2a4ba8ea31d0e2c08599b60328a9c1895bd9e9203da88e2afa3cc06110040127"
 }

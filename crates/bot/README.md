@@ -119,11 +119,35 @@ heure (`set_schedule`) remet `reminder_sent_at` à zéro : relance et rappel son
 
 Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
 
-- `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue passe « non joué » (`not_played`),
+- `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue (match libre : la pré-saison
+  entière) passe « non joué » (`not_played`),
   sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
 - `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
   si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
   précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.
+
+## Matchs libres de pré-saison (#226)
+
+Événements enfilés par `crates/db/src/preseason_challenges.rs`, dans la transaction ; code : `crates/bot/src/challenges.rs`.
+
+| Événement | Émis par | Effet |
+|---|---|---|
+| `challenge.created` `{challenge_id}` | `create_challenge` | Message privé aux capitaines de l'équipe défiée, avec le lien vers la page de l'équipe ; rien si le défi n'est plus en attente. Rien non plus si un message est réellement parti (noté dans `bot_events.discord_message_id`) pour un défi annulé de la même équipe vers la même adversaire, créé dans les 24 h précédentes |
+| `challenge.accepted` `{match_id}` | `accept_challenge` | Fil privé `<A> vs <B> — match libre` (mêmes membres et boutons qu'un match normal, sans report), puis annonce dans `#matchs-de-la-semaine` de la pré-saison |
+
+Le conteneur de pré-saison est créé sans `division.created` : ses salons sont créés au premier match libre accepté
+(`divisions::ensure_channels`). Rejeu de `challenge.accepted` : le fil (`matches.discord_thread_id`), son premier message
+(`matches.discord_first_message_id`) et l'annonce (`bot_events.discord_message_id`) déjà enregistrés ne sont pas refaits.
+Chacun est enregistré juste après l'appel Discord : un crash entre les deux peut le doubler, fil compris (au moins une
+fois, comme les autres gestionnaires). De même, un crash avant `processed_at` peut doubler les messages privés de
+`challenge.created`.
+
+Salons impossibles à créer (serveur introuvable, permission manquante) : `challenge.accepted` échoue avec un `last_error`
+explicite, puis est abandonné à la 5e tentative (`failed_at`). Le match reste planifiable et jouable sur le site, sans fil. Un message privé refusé est journalisé sans échec : le défi reste affiché dans « Mon espace » du site.
+
+Un match libre se joue jusqu'à la fin de la pré-saison : `thread-members` suit son fil jusque-là, et `thursday-nudge` le
+relance le jeudi de la dernière semaine. Relance, rappel et membres valent aussi pour une saison en inscription, pendant
+laquelle se joue la pré-saison. Aucune permission supplémentaire.
 
 ## Planification dans le fil de match (#87)
 

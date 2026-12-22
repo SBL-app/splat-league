@@ -28,6 +28,8 @@ pub const KINDS: &[&str] = &[
     "match.deadline_applied",
     "match.import_divergent",
     "team.no_nintendo_link",
+    "challenge.created",
+    "challenge.accepted",
     "preseason.draft_ready",
 ];
 

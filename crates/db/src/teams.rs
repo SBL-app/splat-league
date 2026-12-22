@@ -435,7 +435,7 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
 
 const INVITE_VALIDITY_SECS: i64 = 7 * 24 * 3600;
 
-async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i64> {
+pub(crate) async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i64> {
     Ok(sqlx::query_scalar!(
         r#"select count(*) as "n!" from roster_entries where season_team_id = $1 and left_at is null"#,
         season_team_id

@@ -8,6 +8,7 @@ use poise::serenity_prelude as serenity;
 use splat_db::Db;
 
 pub mod announcements;
+pub mod challenges;
 pub mod divisions;
 pub mod events;
 pub mod heartbeat;
@@ -23,14 +24,16 @@ pub mod slots;
 /// Registre de la file d'événements tel qu'en production : un gestionnaire pour chaque `splat_db::bot_events::KINDS`.
 pub fn event_registry(db: &Db, http: std::sync::Arc<serenity::Http>, site_url: &str) -> events::Registry {
     let mut handlers = events::Registry::new();
-    divisions::register(&mut handlers, db.clone(), std::sync::Arc::new(divisions::SerenityChannels(http.clone())));
+    let channels = std::sync::Arc::new(divisions::SerenityChannels(http.clone()));
+    divisions::register(&mut handlers, db.clone(), channels.clone());
     let env = announcements::Env { db: db.clone(), discord: messages::SerenityMessenger(http), site_url: site_url.to_string() };
     let env = std::sync::Arc::new(env);
     announcements::register(&mut handlers, env.clone());
     // Après `announcements` : prend le relais de `match.result_final` (nettoyage du fil, puis l'annonce).
     scores::register(&mut handlers, env.clone());
     postponements::register(&mut handlers, env.clone());
-    slots::register(&mut handlers, env);
+    slots::register(&mut handlers, env.clone());
+    challenges::register(&mut handlers, env, channels);
     handlers
 }
 

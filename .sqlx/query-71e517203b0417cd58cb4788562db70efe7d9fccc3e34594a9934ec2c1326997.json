@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.division_id, m.week_id, d.weekly_channel_id, ta.name as team_a, tb.name as team_b, m.status as \"status: _\",\n                  m.discord_thread_id as thread_id, m.discord_first_message_id as first_message_id,\n                  (select max(x.ends_at) from weeks x where x.division_id = m.division_id) as \"ends_at!: Ts\", o.timezone\n           from matches m\n           join divisions d on d.id = m.division_id\n           join organizations o on o.id = m.organization_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.id = $1 and m.preseason_origin = 'free'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "week_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "weekly_channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "weekly_channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "team_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "team_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit",
+                "not_played"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "thread_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "first_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_first_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "ends_at!: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "timezone"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      false
+    ]
+  },
+  "hash": "71e517203b0417cd58cb4788562db70efe7d9fccc3e34594a9934ec2c1326997"
+}
