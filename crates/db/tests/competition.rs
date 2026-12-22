@@ -72,16 +72,22 @@ async fn configuration_des_semaines(db: PgPool) {
     set_week_config(&s.db, w, &imposed()).await.unwrap();
     assert_eq!(s.count("select count(*) from week_pools").await, 0, "retour en imposé : listes nettoyées");
 
-    let status = season_weeks_config_status(&s.db, season).await.unwrap();
+    let status = season_weeks_config_status(&s.db, season, splat_db::DivisionKind::Division).await.unwrap();
     assert_eq!(status[0].state, WeekConfigState::Partial);
     assert_eq!(status[1].state, WeekConfigState::Missing);
-    assert_eq!(set_season_week_config(&s.db, season, 1, &pickban()).await.unwrap(), 3);
-    assert_eq!(season_weeks_config_status(&s.db, season).await.unwrap()[0].state, WeekConfigState::Configured);
+    assert_eq!(set_season_week_config(&s.db, season, splat_db::DivisionKind::Division, 1, &pickban()).await.unwrap(), 3);
+    assert_eq!(
+        season_weeks_config_status(&s.db, season, splat_db::DivisionKind::Division).await.unwrap()[0].state,
+        WeekConfigState::Configured
+    );
 
     // Semaine figée dès qu'un match a dépassé « planifié » ; refus atomique sur la saison.
     sqlx::query("update matches set status = 'in_progress' where week_id = $1").bind(weeks[2]).execute(&s.db).await.unwrap();
     assert!(matches!(set_week_config(&s.db, weeks[2], &imposed()).await, Err(Error::WeekLocked)));
-    assert!(matches!(set_season_week_config(&s.db, season, 1, &imposed()).await, Err(Error::WeekLocked)));
+    assert!(matches!(
+        set_season_week_config(&s.db, season, splat_db::DivisionKind::Division, 1, &imposed()).await,
+        Err(Error::WeekLocked)
+    ));
     assert_eq!(week_config(&s.db, weeks[0]).await.unwrap(), Some(pickban()));
 }
 

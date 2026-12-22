@@ -7,7 +7,7 @@ use splat_core::{Mode, StageId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Db, Error, MapMode, Result, Ts, Week, WeekKind};
+use crate::{Db, DivisionKind, Error, MapMode, Result, Ts, Week, WeekKind};
 
 /// Liste de cartes d'un mode en pick/ban ; `stages: None` = toutes les cartes du jeu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +177,9 @@ pub(crate) async fn week_config_on(conn: &mut PgConnection, week_id: Uuid) -> Re
 }
 
 async fn write_week(conn: &mut PgConnection, week: &Week, config: &WeekConfig) -> Result<()> {
+    if week.kind == WeekKind::Preseason && matches!(config, WeekConfig::Pickban { .. }) {
+        return Err(Error::PreseasonPickban);
+    }
     let locked = sqlx::query_scalar!(
         "select exists (select 1 from matches where week_id = $1
            and status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit'))",
@@ -248,26 +251,34 @@ pub async fn set_week_config(db: &Db, week_id: Uuid, config: &WeekConfig) -> Res
     Ok(())
 }
 
-async fn season_weeks(conn: &mut PgConnection, season_id: Uuid, index: Option<i32>) -> Result<Vec<Week>> {
+/// `kind` : semaines des divisions, ou celles de la pré-saison.
+async fn season_weeks(conn: &mut PgConnection, season_id: Uuid, kind: DivisionKind, index: Option<i32>) -> Result<Vec<Week>> {
     Ok(sqlx::query_as!(
         Week,
         r#"select w.id, w.organization_id, w.division_id, w.index, w.starts_at as "starts_at: _", w.ends_at as "ends_at: _",
                   w.kind as "kind: _", w.map_mode as "map_mode: _", w.game0_mode, w.game0_stage, w.bans_per_turn
            from weeks w join divisions d on d.id = w.division_id
-           where d.season_id = $1 and d.kind = 'division' and ($2::int is null or w.index = $2) order by w.index, d.rank"#,
+           where d.season_id = $1 and d.kind = $3 and ($2::int is null or w.index = $2) order by w.index, d.rank"#,
         season_id,
-        index
+        index,
+        kind as DivisionKind
     )
     .fetch_all(conn)
     .await?)
 }
 
-/// Même configuration pour la semaine `week_index` de toutes les divisions de la saison. Renvoie le nombre de semaines
+/// Même configuration pour la semaine `week_index` de toutes les divisions de la saison (ou de la pré-saison). Renvoie le nombre de semaines
 /// modifiées ; tout ou rien.
-pub async fn set_season_week_config(db: &Db, season_id: Uuid, week_index: i32, config: &WeekConfig) -> Result<usize> {
+pub async fn set_season_week_config(
+    db: &Db,
+    season_id: Uuid,
+    kind: DivisionKind,
+    week_index: i32,
+    config: &WeekConfig,
+) -> Result<usize> {
     validate_week_config(config)?;
     let mut tx = db.begin().await?;
-    let weeks = season_weeks(&mut tx, season_id, Some(week_index)).await?;
+    let weeks = season_weeks(&mut tx, season_id, kind, Some(week_index)).await?;
     for w in &weeks {
         write_week(&mut tx, w, config).await?;
     }
@@ -277,13 +288,14 @@ pub async fn set_season_week_config(db: &Db, season_id: Uuid, week_index: i32, c
 
 /// Vrai si un match de la semaine `week_index` d'une division de la saison a dépassé l'état « planifié » :
 /// `set_season_week_config` refuserait alors avec `Error::WeekLocked`.
-pub async fn season_week_locked(db: &Db, season_id: Uuid, week_index: i32) -> Result<bool> {
+pub async fn season_week_locked(db: &Db, season_id: Uuid, kind: DivisionKind, week_index: i32) -> Result<bool> {
     Ok(sqlx::query_scalar!(
         r#"select exists (select 1 from matches m join weeks w on w.id = m.week_id join divisions d on d.id = w.division_id
-           where d.season_id = $1 and d.kind = 'division' and w.index = $2
+           where d.season_id = $1 and d.kind = $3 and w.index = $2
            and m.status in ('in_progress', 'awaiting_validation', 'validated', 'disputed', 'staff_decision', 'forfeit')) as "locked!""#,
         season_id,
-        week_index
+        week_index,
+        kind as DivisionKind
     )
     .fetch_one(db)
     .await?)
@@ -307,10 +319,10 @@ pub struct SeasonWeekConfigStatus {
     pub config: Option<WeekConfig>,
 }
 
-/// État de configuration de chaque semaine de la saison, toutes divisions confondues.
-pub async fn season_weeks_config_status(db: &Db, season_id: Uuid) -> Result<Vec<SeasonWeekConfigStatus>> {
+/// État de configuration de chaque semaine de la saison, toutes divisions confondues (ou de la pré-saison).
+pub async fn season_weeks_config_status(db: &Db, season_id: Uuid, kind: DivisionKind) -> Result<Vec<SeasonWeekConfigStatus>> {
     let mut conn = db.acquire().await?;
-    let weeks = season_weeks(&mut conn, season_id, None).await?;
+    let weeks = season_weeks(&mut conn, season_id, kind, None).await?;
     let ids: Vec<Uuid> = weeks.iter().map(|w| w.id).collect();
     let (games, pools) = games_and_pools(&mut conn, &ids).await?;
     let mut out: Vec<(SeasonWeekConfigStatus, usize, usize)> = vec![];

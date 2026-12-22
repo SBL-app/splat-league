@@ -83,6 +83,10 @@ en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une 
    (pas d'annonce si la semaine n'a aucun match) ;
 3. `announced_at` est écrit.
 
+Une annonce longue est découpée en messages de 1 800 caractères au plus, titre répété. Chaque message est enregistré dès
+son envoi dans `week_announcements` (migration `0020`), avec les matchs qu'il porte : après une panne, seuls les matchs
+restants sont annoncés.
+
 Un match reporté garde son fil ; l'avis de report y est posté au moment de la décision (#89), pas ici.
 
 Cet ordre évite les doublons au rejeu : un crash ne peut redoubler que l'annonce. Tant que la semaine est en cours, un
@@ -98,6 +102,12 @@ Un utilisateur absent du serveur (invitation refusée) est journalisé et ignor�
 
 Permissions Discord ajoutées : **Créer des fils privés** (`CREATE_PRIVATE_THREADS`, `1 << 36`) ; « Envoyer des messages
 dans les fils » est déjà accordée (#91). Total : `permissions=343597386768`.
+
+**Durée d'un passage** : les tâches de la boucle de 60 s s'exécutent l'une après l'autre, et le tour suivant attend la fin
+du précédent (ticks manqués sautés) : deux passages de `week-start` ne se chevauchent jamais dans un processus. Ouvrir 18
+fils demande environ 200 appels Discord ; `week-start` et `thread-members` passent donc en dernier. Un passage long ne
+retarde que le tour suivant : rappels et échéances de quelques minutes au plus. Les délais de pick/ban et la file
+d'événements ont leur propre boucle.
 
 ## Relance du jeudi et rappel 1 h avant (#94)
 
@@ -115,16 +125,36 @@ Un match sans fil attend le tour suivant. L'horodatage est écrit après l'envoi
 le message. Le passage en rattrapage (`move_to_catchup`) remet `nudge_sent_at` et `reminder_sent_at` à zéro, une nouvelle
 heure (`set_schedule`) remet `reminder_sent_at` à zéro : relance et rappel sont refaits. Aucune permission supplémentaire.
 
-## Pré-saison (#27)
+## Pré-saison : brouillon, publication, échéance (#223, #225)
 
-Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseason.rs`), sans message Discord :
+Tâches de `crates/bot/src/jobs/preseason.rs`, sans message Discord direct :
 
 - `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue (match libre : la pré-saison
   entière) passe « non joué » (`not_played`),
   sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
-- `preseason-round` : une ronde `index >= 2` commencée, sans match ni bye, est générée (`generate_preseason_round`), même
-  si des matchs de la ronde précédente ne sont pas joués. Jamais la ronde 1 (lancée par le staff) ; une ronde dont la
-  précédente n'est pas générée attend. Plusieurs rondes manquées : une par tour.
+- `preseason-draft` : le lundi 00:00, crée le conteneur si besoin et génère le brouillon de la semaine en cours. Le staff
+  est prévenu par `preseason.draft_ready` ; rien n'est visible des joueurs avant la publication sur le site.
+
+**Publication** : `week-start` traite aussi les semaines de pré-saison publiées et pas finies (saison en inscription ou en
+cours), dans la minute, même publiées avant leur lundi. Il crée d'abord les salons qui manquent
+(`divisions::ensure_channels`, un appel à la fois avec `challenge.accepted`), puis suit l'ordre d'une semaine normale : fils
+privés `<A> vs <B> — pré-saison S<index>`, annonce (équipe au repos comprise), `announced_at`. Ni intention, ni
+avertissement, ni seeding dans les messages. Les matchs libres n'y figurent pas : `challenge.accepted` s'en charge.
+
+| Événement | Émis par | Effet |
+|---|---|---|
+| `match.replaced` `{week_id, thread_id, announcement_ids, team_a_id, team_b_id}` | `swap_teams` sur une semaine publiée, pour chaque match remplacé qui avait un fil ou une annonce | Avis dans l'ancien fil, retrait des joueurs des deux équipes, partis compris (sauf les référents), puis correction des messages d'annonce concernés. Le fil reste, pour le staff |
+| `preseason.deadline_changed` `{match_id}` | `set_preseason_config` (durée modifiée), pour chaque match libre à jouer qui a un fil | Nouvelle échéance dans le fil du match |
+
+Échange après publication : les matchs touchés sont supprimés et recréés, donc les boutons de l'ancien fil répondent « match
+introuvable ». Au tour suivant, `week-start` ouvre les fils des nouveaux matchs et poste « changement d'adversaires » avec
+ces matchs seulement. Dans l'annonce d'origine, les matchs remplacés disparaissent, l'équipe au repos est mise à jour et
+une ligne renvoie à la nouvelle annonce.
+
+**Écart connu** : le bot retire les joueurs passés par les deux équipes, pas les membres réels du fil. Les lister exige
+l'intent privilégié `GUILD_MEMBERS`. Une personne invitée à la main, hors de ces équipes, reste dans l'ancien fil.
+
+Aucune permission supplémentaire : le bot a créé ces fils privés, il peut en retirer des membres.
 
 ## Matchs libres de pré-saison (#226)
 
@@ -136,7 +166,7 @@ Tâches `preseason-deadline` et `preseason-round` (`crates/bot/src/jobs/preseaso
 | `challenge.accepted` `{match_id}` | `accept_challenge` | Fil privé `<A> vs <B> — match libre` (mêmes membres et boutons qu'un match normal, sans report), puis annonce dans `#matchs-de-la-semaine` de la pré-saison |
 
 Le conteneur de pré-saison est créé sans `division.created` : ses salons sont créés au premier match libre accepté
-(`divisions::ensure_channels`). Rejeu de `challenge.accepted` : le fil (`matches.discord_thread_id`), son premier message
+ou à la première semaine publiée (`divisions::ensure_channels`). Rejeu de `challenge.accepted` : le fil (`matches.discord_thread_id`), son premier message
 (`matches.discord_first_message_id`) et l'annonce (`bot_events.discord_message_id`) déjà enregistrés ne sont pas refaits.
 Chacun est enregistré juste après l'appel Discord : un crash entre les deux peut le doubler, fil compris (au moins une
 fois, comme les autres gestionnaires). De même, un crash avant `processed_at` peut doubler les messages privés de

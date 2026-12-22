@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set nudge_sent_at = null where id = any($1) and nudge_sent_at is not null\n             and $2 > (select max(ends_at) from weeks where division_id = $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d392bf52984a81933bbd4b7557716f386042adfa9afa588bd8e9dd2cb73df17"
+}

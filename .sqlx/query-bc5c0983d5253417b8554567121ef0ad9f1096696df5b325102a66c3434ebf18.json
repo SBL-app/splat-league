@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)\n             values ($1, $2, $3, $4, $5, 'preseason')\n             on conflict (division_id, index) do update set starts_at = excluded.starts_at, ends_at = excluded.ends_at, drafted_at = null\n             where weeks.starts_at <> excluded.starts_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc5c0983d5253417b8554567121ef0ad9f1096696df5b325102a66c3434ebf18"
+}

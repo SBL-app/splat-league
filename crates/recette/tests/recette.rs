@@ -188,7 +188,7 @@ async fn preparer(db: &PgPool, d1: [&str; 4]) -> Saison {
         assert_eq!(season::generate_division_schedule(db, *d).await.unwrap(), (4, 6));
     }
     for (i, c) in [imposed(), pickban(), imposed(), imposed()].iter().enumerate() {
-        set_season_week_config(db, season, i as i32 + 1, c).await.unwrap();
+        set_season_week_config(db, season, splat_db::DivisionKind::Division, i as i32 + 1, c).await.unwrap();
     }
     admin::set_season_status(db, season, SeasonStatus::Running).await.unwrap();
     Saison { rec, season, me, mine, divs }

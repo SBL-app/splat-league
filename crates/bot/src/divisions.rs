@@ -43,8 +43,13 @@ pub async fn handle_created<G: GuildChannels>(db: &Db, discord: &G, ev: &BotEven
     ensure_channels(db, discord, division_id(ev)?).await
 }
 
+/// Un appel à la fois : la file d'événements et `week-start` peuvent demander en même temps les salons de la pré-saison,
+/// le second doit voir ceux du premier.
+static ENSURING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Crée la catégorie et les salons qui manquent (aussi pour le conteneur de pré-saison, créé sans événement).
 pub async fn ensure_channels<G: GuildChannels>(db: &Db, discord: &G, division: Uuid) -> anyhow::Result<()> {
+    let _one_at_a_time = ENSURING.lock().await;
     let Some(t) = division_discord_target(db, division).await? else { return Ok(()) };
     let id = t.division.id;
     let known = |stored: &Option<String>| stored.clone();

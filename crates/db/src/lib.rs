@@ -21,6 +21,7 @@ pub mod postponements;
 pub mod preseason;
 pub mod preseason_challenges;
 pub mod preseason_placement;
+pub mod preseason_weeks;
 pub mod public;
 pub mod reminders;
 pub mod scores;

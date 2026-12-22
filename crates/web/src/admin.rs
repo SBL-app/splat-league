@@ -12,7 +12,7 @@ use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonO
 use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
-use splat_db::{Error, League, SeasonStatus, UserRef, WeekKind, season};
+use splat_db::{DivisionKind, Error, League, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
@@ -541,7 +541,14 @@ pub async fn preseason_post(
             return season_page(&state, user, &id, SeasonQuery::default(), e).await;
         }
     };
-    outcome(&state, user, &id, None, preseason::set_preseason_config(&state.db, sid, config.as_ref()).await).await
+    outcome(
+        &state,
+        user,
+        &id,
+        None,
+        preseason::set_preseason_config(&state.db, sid, config.as_ref(), false, jiff::Timestamp::now()).await,
+    )
+    .await
 }
 
 #[derive(Deserialize, Default)]
@@ -621,7 +628,7 @@ pub async fn semaines(
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let overview = overview(&state, &id).await?;
     let tz = current_organization(&state).await?.timezone;
-    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, DivisionKind::Division).await?;
     let now = jiff::Timestamp::now();
     let weeks = status
         .iter()
@@ -798,10 +805,10 @@ async fn semaine_page(
     let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
     let index: i32 = index.parse().map_err(|_| not_found())?;
     let tz = current_organization(state).await?.timezone;
-    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, DivisionKind::Division).await?;
     let current = status.iter().find(|w| w.index == index).ok_or_else(not_found)?;
     let previous = status.iter().find(|w| w.index == index - 1);
-    let locked = week_config::season_week_locked(&state.db, overview.season.id, index).await?;
+    let locked = week_config::season_week_locked(&state.db, overview.season.id, DivisionKind::Division, index).await?;
     let mut info = None;
     let form = match form {
         Some(f) => f,
@@ -895,7 +902,9 @@ pub async fn semaine_post(
     let form = WeekForm::from_fields(&fields);
     let result = match form.to_config() {
         Err(msg) => Err(msg),
-        Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, number, &config).await)?.map(|_| ()),
+        Ok(config) => {
+            svc(week_config::set_season_week_config(&state.db, sid, DivisionKind::Division, number, &config).await)?.map(|_| ())
+        }
     };
     match result {
         Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/semaines?saved={number}")).into_response()),

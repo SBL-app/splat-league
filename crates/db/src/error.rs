@@ -165,6 +165,12 @@ pub enum Error {
     PreseasonWeekOver,
     #[error("aucun match proposé dans cette semaine : rien à publier")]
     PreseasonDraftEmpty,
+    #[error("cartes imposées de la semaine non définies : définissez-les avant de publier")]
+    PreseasonMapsMissing,
+    #[error("pas de pick/ban en pré-saison : choisissez des cartes imposées")]
+    PreseasonPickban,
+    #[error("le brouillon de la semaine {0} serait supprimé : confirmation nécessaire")]
+    PreseasonDraftRemoval(String),
     #[error("échange impossible : {0}")]
     PreseasonSwap(&'static str),
     #[error("matchs de pré-saison impossibles à proposer : {0}")]

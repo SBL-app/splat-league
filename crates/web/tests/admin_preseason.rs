@@ -179,7 +179,7 @@ async fn configuration_et_rondes(db: PgPool) {
     for min in ["3", "-1"] {
         let (st, html) =
             c.post(&config, &c.admin, &format!("enabled=1&rounds=2&first_monday=2098-12-01&min_matches={min}")).await;
-        assert!(st == StatusCode::BAD_REQUEST && html.contains("compris entre 0 et le nombre de rondes"), "minimum {min}");
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("compris entre 0 et le nombre de semaines"), "minimum {min}");
     }
     // 2 rondes à partir du 29/12 : la seconde déborderait sur la saison régulière (05/01).
     let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2098-12-29").await;
@@ -214,6 +214,11 @@ async fn configuration_et_rondes(db: PgPool) {
     assert_eq!(n, 2);
     let html = c.get(&page, &c.admin).await.1;
     assert!(html.contains("Refaire le brouillon") && html.contains(r#"value="publier""#) && !html.contains("Publiée."));
+    let (st, html) = c.post(&w1, &c.admin, "op=publier").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("cartes imposées de la semaine non définies"));
+    // Cartes exigées à la publication.
+    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select w.organization_id, w.id, n, 'SZ', 'scorch-gorge' from weeks w, generate_series(1, 7) n where w.kind = 'preseason'")
+        .execute(&c.db).await.unwrap();
     assert_eq!(c.post(&w1, &c.admin, "op=publier").await, (StatusCode::SEE_OTHER, page.clone()));
     assert!(c.get(&page, &c.admin).await.1.contains("Publiée."));
     let (st, html) = c.post(&w1, &c.admin, "op=generer").await;
@@ -222,9 +227,9 @@ async fn configuration_et_rondes(db: PgPool) {
     assert!(st == StatusCode::BAD_REQUEST && html.contains("rien à publier"));
     assert_eq!(c.post(&w1, &c.admin, "op=autre").await.0, StatusCode::BAD_REQUEST);
 
-    // Semaine générée : durée et premier lundi figés, désactivation refusée.
-    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=3&first_monday=2098-12-01").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("ne changent plus"));
+    // Semaine générée : premier lundi figé, désactivation refusée.
+    let (st, html) = c.post(&config, &c.admin, "enabled=1&rounds=2&first_monday=2098-12-08").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("le premier lundi ne change plus"));
     let (st, html) = c.post(&config, &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("ne peut plus être désactivée"));
 
@@ -307,6 +312,10 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     assert_eq!(seeds, t);
 
     // Semaine 1 publiée : figé ; l'écran s'ouvre sur le classement actuel.
+    splat_db::preseason::create_preseason(&c.db, season).await.unwrap();
+    // Cartes exigées à la publication.
+    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select w.organization_id, w.id, n, 'SZ', 'scorch-gorge' from weeks w, generate_series(1, 7) n where w.kind = 'preseason'")
+        .execute(&c.db).await.unwrap();
     for op in ["op=generer", "op=publier"] {
         let (st, _) = c.post(&format!("/admin/saisons/{season}/pre-saison/rondes/1"), &c.admin, op).await;
         assert_eq!(st, StatusCode::SEE_OTHER);
