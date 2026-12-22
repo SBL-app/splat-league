@@ -14,7 +14,7 @@ use crate::placement::assign_in_tx;
 use crate::preseason::lock_season;
 use crate::preseason_placement::{PlacementOutcome, eligibility_of, required_matches};
 use crate::seeding::{check_split, check_version, current_standing, division_at, ensure_not_started, team_names};
-use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus};
+use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus, Ts, ts};
 
 #[derive(Debug, Clone)]
 pub struct SeedingComparison {
@@ -164,24 +164,28 @@ pub struct Distribution {
     pub remaining: i64,
 }
 
-pub async fn distribution(db: &Db, season_id: Uuid) -> Result<Distribution> {
-    distribution_on(&mut *db.acquire().await?, season_id).await
+pub async fn distribution(db: &Db, season_id: Uuid, now: jiff::Timestamp) -> Result<Distribution> {
+    distribution_on(&mut *db.acquire().await?, season_id, now).await
 }
 
-/// Ouverte dès que la semaine d'index égal à la durée configurée est publiée : l'allonger ensuite la referme. Toujours
+/// Ouverte dès que la semaine d'index égal à la durée configurée est publiée, ou finie : jamais publiée, elle ne peut plus
+/// l'être. Semaines pas encore créées : même fin que `build_season_weeks`. Allonger la durée la referme. Toujours
 /// ouverte sans pré-saison, ou si la saison a commencé sans qu'aucun seeding n'ait été enregistré.
-async fn distribution_on(conn: &mut PgConnection, season_id: Uuid) -> Result<Distribution> {
+async fn distribution_on(conn: &mut PgConnection, season_id: Uuid, now: jiff::Timestamp) -> Result<Distribution> {
     let r = sqlx::query!(
         r#"select s.preseason_rounds as last_week,
                   (s.preseason_rounds is null or (s.status = 'running' and s.preseason_division_sizes is null)
-                   or exists (select 1 from weeks w join divisions d on d.id = w.division_id
-                              where d.season_id = s.id and d.kind = 'preseason' and w.index = s.preseason_rounds
-                              and w.published_at is not null)) as "open!",
+                   or coalesce((select w.published_at is not null or w.ends_at <= $2
+                                from weeks w join divisions d on d.id = w.division_id
+                                where d.season_id = s.id and d.kind = 'preseason' and w.index = s.preseason_rounds),
+                               (s.preseason_first_monday + 7 * s.preseason_rounds)::timestamp at time zone o.timezone
+                               - interval '1 millisecond' <= $2, false)) as "open!",
                   (select count(*) from matches m join divisions d on d.id = m.division_id
                    where d.season_id = s.id and d.kind = 'preseason' and match_visible(m)
                    and m.status not in ('validated', 'forfeit', 'not_played')) as "remaining!"
-           from seasons s where s.id = $1"#,
-        season_id
+           from seasons s join organizations o on o.id = s.organization_id where s.id = $1"#,
+        season_id,
+        ts(now) as Ts
     )
     .fetch_optional(conn)
     .await?
@@ -203,6 +207,7 @@ pub async fn validate_second_seeding(
     order: &[Uuid],
     division_sizes: &[usize],
     expected: Option<&str>,
+    now: jiff::Timestamp,
 ) -> Result<PlacementOutcome> {
     check_split(order, division_sizes)?;
     let mut tx = db.begin().await?;
@@ -211,7 +216,7 @@ pub async fn validate_second_seeding(
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
-    if !distribution_on(&mut tx, season_id).await?.open {
+    if !distribution_on(&mut tx, season_id, now).await?.open {
         return Err(Error::PreseasonDistributionClosed);
     }
     let conflict = match check_version(&mut tx, season_id, expected).await {

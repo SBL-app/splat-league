@@ -20,6 +20,7 @@ use splat_db::admin::SeasonOverview;
 use splat_db::placement::{PlacementBoard, placement_board};
 use splat_db::preseason::{PreviousPlacement, preseason_config};
 use splat_db::preseason_placement::set_preseason_eligibility_override;
+use splat_db::preseason_weeks::{PreseasonWeekState, preseason_weeks};
 use splat_db::second_seeding::{
     ComparedMatch, ComparedTeam, Distribution, SeedingComparison, distribution, seeding_comparison, validate_second_seeding,
 };
@@ -236,7 +237,7 @@ impl Data {
         let version = seeding_version(db, sid).await?;
         let board = svc(placement_board(db, sid).await)?.map_err(not_found)?;
         let first = svc(first_seeding(db, sid).await)?.map_err(not_found)?;
-        let distribution = svc(distribution(db, sid).await)?.map_err(not_found)?;
+        let distribution = svc(distribution(db, sid, jiff::Timestamp::now()).await)?.map_err(not_found)?;
         let preseason = preseason_config(db, sid).await?.is_some();
         let cmp = if first.saved { Some(svc(seeding_comparison(db, sid).await)?.map_err(not_found)?) } else { None };
         let older: HashMap<Uuid, String> = (board.divisions.iter().flat_map(|d| &d.teams).chain(&board.unplaced))
@@ -485,6 +486,8 @@ struct SeedingPage<'a> {
     saved: bool,
     /// Équipe tardive qui vient d'être ajoutée ou déplacée.
     added: Option<&'a SeedingTeam>,
+    /// Après cet ajout : semaines dont le brouillon, non publié, est à refaire.
+    drafts: Vec<i32>,
     /// Divisions sans équipe alors que d'autres en ont : (id, nom, supprimable).
     empty: Vec<(Uuid, String, bool)>,
     error: Option<String>,
@@ -590,6 +593,7 @@ struct Affichage {
     saved: bool,
     /// `season_teams.id` de l'équipe tardive ajoutée ou déplacée.
     added: Option<Uuid>,
+    drafts: Vec<i32>,
     error: Option<String>,
     status: StatusCode,
 }
@@ -650,6 +654,7 @@ fn show(user: Viewer, data: &Data, vue: Vue, liste: &Liste, a: Affichage) -> Res
         confirm: a.confirm.then(|| data.confirmation(vue, liste)),
         saved: a.saved,
         added: a.added.and_then(|id| data.first.order.iter().find(|t| t.season_team_id == id)),
+        drafts: a.drafts,
         empty,
         error: a.error,
     };
@@ -681,7 +686,11 @@ pub async fn seeding(
         _ => Base::Actuel,
     };
     let liste = data.initial(vue, base);
-    let a = Affichage { saved: q.saved.is_some(), added: q.ajout.and_then(|t| t.parse().ok()), ..Default::default() };
+    let mut a = Affichage { saved: q.saved.is_some(), added: q.ajout.and_then(|t| t.parse().ok()), ..Default::default() };
+    if a.added.is_some() {
+        let weeks = preseason_weeks(&state.db, data.overview.season.id, jiff::Timestamp::now()).await?;
+        a.drafts = weeks.iter().filter(|w| w.state == PreseasonWeekState::Draft && !w.over).map(|w| w.index).collect();
+    }
     Ok(show(viewer_of(&state, user).await?, &data, vue, &liste, a))
 }
 
@@ -852,7 +861,7 @@ pub async fn seeding_post(
             let (r, to) = if vue == Vue::Avant {
                 (save_first_seeding(db, sid, &liste.order, &liste.sizes, version).await, "?vue=avant&saved=1")
             } else {
-                let r = validate_second_seeding(db, sid, &liste.order, &liste.sizes, version).await;
+                let r = validate_second_seeding(db, sid, &liste.order, &liste.sizes, version, jiff::Timestamp::now()).await;
                 (r.map(|_| ()), "?vue=apres&base=enregistre&saved=1")
             };
             match r {

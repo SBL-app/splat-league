@@ -389,7 +389,7 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     }
     let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
     assert!(
-        html.contains("Lecture seule : la répartition en divisions s'ouvrira à la publication de la semaine 2")
+        html.contains("Lecture seule : la répartition en divisions s'ouvrira à la publication de la semaine 2, la dernière de la pré-saison, ou à la fin")
             && !html.contains("seeding-form")
             && !html.contains("à ajouter à la pré-saison")
             && html.contains("Prévue 1re, D1 · actuelle 1re")
@@ -430,6 +430,11 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     assert_eq!(c.post(&uri, &c.admin, &insert).await.0, StatusCode::SEE_OTHER, "double clic");
     let page = c.get(&added, &c.admin).await.1;
     assert!(page.contains("2e, Division 1") && page.contains("elle ne jouera pas avant d'en avoir 4"), "{page}");
+    // Le brouillon de la semaine 2 date d'avant l'ajout ; la semaine 1, publiée, n'est pas concernée.
+    let link =
+        format!(r#"<a href="/admin/saisons/{season}/pre-saison#semaine-2">Refaites le brouillon de la semaine 2</a> pour en"#);
+    assert!(page.contains(&link) && page.matches("Refaites le brouillon").count() == 1, "{page}");
+    assert!(!c.get(&uri, &c.admin).await.1.contains("Refaites le brouillon"), "seulement après l'ajout");
     let (st, html) = c.post(&uri, &c.admin, &insert.replace("1:2", "2:1")).await;
     assert!(st == StatusCode::CONFLICT && html.contains("a été modifié"));
     assert!(position(&html, late) < position(&html, t[1]));
@@ -581,7 +586,7 @@ async fn equipe_incomplete_d_une_division_verrouillee(db: PgPool) {
     for i in 0..4 {
         t.push(c.registered(season, &format!("T{i}"), 4).await);
     }
-    splat_db::second_seeding::validate_second_seeding(&c.db, season, &t, &[2, 2], None).await.unwrap();
+    splat_db::second_seeding::validate_second_seeding(&c.db, season, &t, &[2, 2], None, jiff::Timestamp::now()).await.unwrap();
     splat_db::season::generate_division_schedule(&c.db, d[0]).await.unwrap();
     sqlx::query(
         "update roster_entries set left_at = now() where id = (select id from roster_entries where season_team_id = $1 limit 1)",

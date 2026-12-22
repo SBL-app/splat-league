@@ -22,7 +22,8 @@
 {% if let Some(t) = added %}
 <p class="seeding-notice" role="status"><strong>{{ t.team_name }}</strong> est dans la pré-saison : {{ self.seeded_at(t.season_team_id|ref) }}.
   {% if t.movable() %}Vous pouvez corriger sa place jusqu'à la publication de son premier match.{% endif %}
-  {% if t.roster_size < splat_core::roster::ROSTER_MIN %}<strong class="seeding-warn">Elle a moins de {{ splat_core::roster::ROSTER_MIN }} joueurs : elle ne jouera pas avant d'en avoir {{ splat_core::roster::ROSTER_MIN }}.</strong>{% endif %}</p>
+  {% if t.roster_size < splat_core::roster::ROSTER_MIN %}<strong class="seeding-warn">Elle a moins de {{ splat_core::roster::ROSTER_MIN }} joueurs : elle ne jouera pas avant d'en avoir {{ splat_core::roster::ROSTER_MIN }}.</strong>{% endif %}
+  {% for n in drafts %}<a href="/admin/saisons/{{ data.overview.season.id }}/pre-saison#semaine-{{ n }}">Refaites le brouillon de la semaine {{ n }}</a> pour en tenir compte. {% endfor %}</p>
 {% endif %}
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 
@@ -95,7 +96,7 @@
 {% endif %}
 {% endfor %}
 {% else if vue == Vue::Apres && !data.distribution.open %}
-<p class="seeding-notice">Lecture seule : la répartition en divisions s'ouvrira à la publication de la semaine {{ data.distribution.last_week.unwrap_or_default() }}, la dernière de la pré-saison.{% if !data.first.to_place.is_empty() && data.not_started() %}
+<p class="seeding-notice">Lecture seule : la répartition en divisions s'ouvrira à la publication de la semaine {{ data.distribution.last_week.unwrap_or_default() }}, la dernière de la pré-saison, ou à la fin de cette semaine si elle n'est pas publiée.{% if !data.first.to_place.is_empty() && data.not_started() %}
   <strong>{{ self::teams_label(data.first.to_place.len()|ref) }} à ajouter à la pré-saison</strong> : <a href="{{ path }}?vue=avant">ouvrir le seeding de départ</a>.{% endif %}</p>
 {% else if !editable %}
 <p class="seeding-notice">Lecture seule : {% if vue == Vue::Avant %}la saison a commencé{% else %}la saison est terminée ou les calendriers sont générés{% endif %}.</p>

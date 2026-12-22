@@ -14,7 +14,7 @@ Les rondes suisses de l'ADR 0002 ignorent ce que le staff sait déjà. La ronde 
 - Le staff établit un premier seeding ordonné, coupé en divisions provisoires.
 - L'outil propose un match par semaine entre équipes de zones identiques ou voisines ; l'admin ajuste et publie. Les matchs libres sont illimités.
 - Le niveau est estimé par un **Elo recalculé sur tous les matchs**, avec le premier seeding comme point de départ. Le calcul se fait manche par manche.
-- Le second seeding part du classement actuel, comparé au classement prévu et justifié par les résultats inattendus. L'admin enregistre la répartition, possible dès la publication de la dernière semaine (#241).
+- Le second seeding part du classement actuel, comparé au classement prévu et justifié par les résultats inattendus. L'admin enregistre la répartition, possible dès la publication de la dernière semaine, ou à sa fin si elle n'est pas publiée (#241).
 - Seeding, Elo et classement restent réservés au staff.
 
 ### Calcul

@@ -32,6 +32,9 @@ async fn setup(db: PgPool, sizes: &[usize]) -> (Seed, Uuid, Vec<Uuid>, Uuid, Uui
     (s, season, teams, container, week)
 }
 
+/// Mardi de la semaine 1 : la pré-saison est en cours.
+const NOW: &str = "2027-01-05T12:00:00Z";
+
 /// Publie la dernière semaine (2) : la répartition en divisions s'ouvre.
 async fn open(s: &Seed) {
     sqlx::query("update weeks set published_at = now() where kind = 'preseason' and index = 2").execute(&s.db).await.unwrap();
@@ -89,7 +92,8 @@ async fn validation_cree_les_divisions_manquantes(db: PgPool) {
     let (s, season, t, ..) = setup(db, &[2, 2]).await;
     open(&s).await;
     let d1 = s.division(season, 1).await;
-    let validate = async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes, None).await;
+    let validate =
+        async |order: &[Uuid], sizes: &[usize]| validate_second_seeding(&s.db, season, order, sizes, None, at(NOW)).await;
     let placement = async || -> Vec<(Uuid, Option<i32>)> {
         sqlx::query_as("select st.id, d.rank from season_teams st left join divisions d on d.id = st.division_id order by st.created_at, st.id")
             .fetch_all(&s.db)
@@ -148,7 +152,7 @@ async fn divisions_en_trop_signalees_et_conservees(db: PgPool) {
         .execute(&s.db)
         .await
         .unwrap();
-    let out = validate_second_seeding(&s.db, season, &t, &[3, 3], None).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &t, &[3, 3], None, at(NOW)).await.unwrap();
     assert_eq!((out.placed, out.unplaced), (6, 0));
     assert_eq!(out.empty_divisions, [(divisions[2], "D3".to_string()), (divisions[3], "D4".to_string())]);
     assert_eq!(s.count("select count(*) from divisions where kind = 'division'").await, 4);
@@ -162,7 +166,7 @@ async fn sans_pre_saison(db: PgPool) {
     let season = s.season("S1", "registration", "2027-02-01").await;
     let a = s.team_with_players(season, "A", None, 4).await.0;
     assert!(matches!(seeding_comparison(&s.db, season).await, Err(Error::PreseasonSeedingMissing)));
-    let out = validate_second_seeding(&s.db, season, &[a], &[1], None).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &[a], &[1], None, at(NOW)).await.unwrap();
     assert_eq!(out, PlacementOutcome { placed: 1, unplaced: 0, ..Default::default() });
 }
 
@@ -172,8 +176,8 @@ async fn repartition_ouverte_a_la_publication_de_la_derniere_semaine(db: PgPool)
     let (s, season, t, container, week) = setup(db, &[2, 2]).await;
     let late = s.team_with_players(season, "Hors seeding", None, 4).await.0;
     let all = [t[0], t[1], t[2], t[3], late];
-    let validate = async |sizes: &[usize]| validate_second_seeding(&s.db, season, &all, sizes, None).await;
-    let state = async || distribution(&s.db, season).await.unwrap();
+    let validate = async |sizes: &[usize]| validate_second_seeding(&s.db, season, &all, sizes, None, at(NOW)).await;
+    let state = async || distribution(&s.db, season, at(NOW)).await.unwrap();
     let publish = async |index: i32| {
         sqlx::query("update weeks set published_at = now() where kind = 'preseason' and index = $1")
             .bind(index)
@@ -217,6 +221,45 @@ async fn repartition_ouverte_a_la_publication_de_la_derniere_semaine(db: PgPool)
     assert!(state().await.open);
 }
 
+/// Jamais publiée, la dernière semaine ouvre quand même la répartition à sa fin, que les semaines soient créées ou non.
+#[sqlx::test]
+async fn repartition_ouverte_a_la_fin_de_la_derniere_semaine_non_publiee(db: PgPool) {
+    let (s, season, t, ..) = setup(db, &[2, 2]).await;
+    let validate = async |now: &str| validate_second_seeding(&s.db, season, &t, &[2, 2], None, at(now)).await;
+    // Fin de la semaine 2 : lundi 18 janvier 00:00 à Paris, moins 1 ms.
+    let (before, end) = ("2027-01-17T22:59:59.998Z", "2027-01-17T22:59:59.999Z");
+    for created in [true, false] {
+        if !created {
+            sqlx::query("update season_teams set division_id = null").execute(&s.db).await.unwrap();
+            sqlx::query("delete from divisions where kind = 'preseason'").execute(&s.db).await.unwrap();
+        }
+        assert!(!distribution(&s.db, season, at(before)).await.unwrap().open, "semaines créées : {created}");
+        assert!(matches!(validate(before).await, Err(Error::PreseasonDistributionClosed)));
+        assert!(distribution(&s.db, season, at(end)).await.unwrap().open, "semaines créées : {created}");
+        assert_eq!(validate(end).await.unwrap().placed, 4);
+    }
+}
+
+/// La répartition ouverte n'empêche pas d'ajouter une équipe au seeding : ses matchs libres comptent alors dans l'Elo.
+#[sqlx::test]
+async fn ajout_au_seeding_apres_l_ouverture_de_la_repartition(db: PgPool) {
+    let (s, season, t, container, week) = setup(db, &[2, 2]).await;
+    open(&s).await;
+    sqlx::query("update seasons set preseason_seeding_frozen_at = now()").execute(&s.db).await.unwrap();
+    let late = s.team_with_players(season, "Tardive", None, 4).await.0;
+    let free = s.played_match(container, week, late, t[0], "preseason", "AAAA", None).await;
+    sqlx::query("update matches set preseason_origin = 'free' where id = $1").bind(free).execute(&s.db).await.unwrap();
+    assert!(distribution(&s.db, season, at(NOW)).await.unwrap().open);
+    let before = seeding_comparison(&s.db, season).await.unwrap();
+    assert!(before.teams.iter().all(|x| x.matches.is_empty()), "hors seeding : match pas compté");
+
+    insert_late_team(&s.db, season, late, 2, 3, None).await.unwrap();
+    let after = seeding_comparison(&s.db, season).await.unwrap();
+    assert!(elo(&after, t[0]) < elo(&before, t[0]));
+    let x = after.teams.iter().find(|x| x.season_team_id == late).unwrap();
+    assert!(x.expected_rank == 5 && x.current_rank < 5 && x.matches.len() == 1);
+}
+
 /// Deux admins partis du même état : le second est refusé, rien n'est écrasé.
 #[sqlx::test]
 async fn modification_concurrente_refusee(db: PgPool) {
@@ -238,10 +281,10 @@ async fn modification_concurrente_refusee(db: PgPool) {
 
     open(&s).await;
     let v = version().await;
-    validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await.unwrap();
-    let again = validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v)).await.unwrap();
+    validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v), at(NOW)).await.unwrap();
+    let again = validate_second_seeding(&s.db, season, &t, &[2, 2], Some(&v), at(NOW)).await.unwrap();
     assert_eq!((again.placed, again.unplaced), (0, 0));
-    let r = validate_second_seeding(&s.db, season, &t, &[4], Some(&v)).await;
+    let r = validate_second_seeding(&s.db, season, &t, &[4], Some(&v), at(NOW)).await;
     assert!(matches!(r, Err(Error::SeedingConflict)));
     assert_eq!(
         s.count("select count(*) from season_teams st join divisions d on d.id = st.division_id where d.rank = 2").await,
@@ -263,7 +306,7 @@ async fn modification_concurrente_refusee(db: PgPool) {
 async fn roster_minimum_de_toutes_les_equipes_placees(db: PgPool) {
     let (s, season, t, ..) = setup(db, &[2, 2]).await;
     open(&s).await;
-    validate_second_seeding(&s.db, season, &t, &[2, 2], None).await.unwrap();
+    validate_second_seeding(&s.db, season, &t, &[2, 2], None, at(NOW)).await.unwrap();
     sqlx::query(
         "update roster_entries set left_at = now() where id = (select id from roster_entries where season_team_id = $1 limit 1)",
     )
@@ -271,18 +314,18 @@ async fn roster_minimum_de_toutes_les_equipes_placees(db: PgPool) {
     .execute(&s.db)
     .await
     .unwrap();
-    let r = validate_second_seeding(&s.db, season, &[t[0], t[1], t[2]], &[2, 1], None).await;
+    let r = validate_second_seeding(&s.db, season, &[t[0], t[1], t[2]], &[2, 1], None, at(NOW)).await;
     assert!(matches!(r, Err(Error::RosterTooSmall { season_team_id, size: 3 }) if season_team_id == t[0]));
     assert_eq!(s.count("select count(*) from season_teams where division_id is not null").await, 4);
 
     // Calendrier de D1 généré : son équipe incomplète n'en sort plus, elle ne bloque pas la validation de D2.
     let d1: Uuid = sqlx::query_scalar("select id from divisions where rank = 1").fetch_one(&s.db).await.unwrap();
     s.week(d1, 1, "regular").await;
-    let out = validate_second_seeding(&s.db, season, &t[..3], &[2, 1], None).await.unwrap();
+    let out = validate_second_seeding(&s.db, season, &t[..3], &[2, 1], None, at(NOW)).await.unwrap();
     assert_eq!((out.placed, out.unplaced), (0, 1));
     // Les autres divisions restent contrôlées.
     sqlx::query("update roster_entries set left_at = now() where season_team_id = $1").bind(t[2]).execute(&s.db).await.unwrap();
-    let r = validate_second_seeding(&s.db, season, &t, &[2, 2], None).await;
+    let r = validate_second_seeding(&s.db, season, &t, &[2, 2], None, at(NOW)).await;
     assert!(matches!(r, Err(Error::RosterTooSmall { season_team_id, .. }) if season_team_id == t[2]));
 }
 

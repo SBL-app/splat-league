@@ -202,7 +202,7 @@ async fn preparer(db: &PgPool, d1: [&str; 4]) -> Saison {
     let (mut order, d2): (Vec<_>, Vec<_>) = toutes.iter().partition(|(_, n)| d1.contains(&n.as_str()));
     order.extend(d2);
     let order: Vec<Uuid> = order.iter().map(|(id, _)| *id).collect();
-    second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None).await.unwrap();
+    second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None, Timestamp::now()).await.unwrap();
     for d in &divs {
         assert_eq!(season::generate_division_schedule(db, *d).await.unwrap(), (4, 6));
     }
@@ -525,7 +525,7 @@ async fn pre_saison_complete() {
         let c = second_seeding::seeding_comparison(db, season).await.unwrap();
         assert!(c.teams.iter().all(|t| t.ineligible.is_none()));
         let order: Vec<Uuid> = c.teams.iter().map(|t| t.season_team_id).collect();
-        second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None).await.unwrap();
+        second_seeding::validate_second_seeding(db, season, &order, &[4, 4], None, Timestamp::now()).await.unwrap();
         for d in sqlx::query_scalar::<_, Uuid>("select id from divisions where kind = 'division'").fetch_all(db).await.unwrap() {
             season::generate_division_schedule(db, d).await.unwrap();
         }

@@ -118,7 +118,7 @@ async fn placement(db: PgPool) {
     s.season_team(prev, team_a, Some(prev_div)).await;
 
     s.set_status(season, "registration").await;
-    validate_second_seeding(&s.db, season, &[a, b], &[2], None).await.unwrap();
+    validate_second_seeding(&s.db, season, &[a, b], &[2], None, jiff::Timestamp::now()).await.unwrap();
 
     let board = placement_board(&s.db, season).await.unwrap();
     assert_eq!(board.divisions[0].teams.len(), 2);

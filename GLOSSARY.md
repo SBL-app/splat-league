@@ -17,7 +17,7 @@ Règles : `SPEC.md` §16.
 - **Pré-saison** : phase optionnelle avant la saison régulière, où les matchs confirment ou contredisent le niveau estimé des équipes.
 - **Saison régulière** : la saison en divisions (round-robin) ; elle commence à `seasons.first_monday`. Les matchs de pré-saison n'y comptent pas.
 - **Seeding** : liste ordonnée de toutes les équipes, coupée en divisions. Le **premier seeding** précède les matchs, le **second seeding** fixe les divisions de la saison régulière.
-- **Répartition en divisions** : le second seeding tel que le staff l'enregistre. Ouverte à la publication de la dernière semaine de pré-saison, modifiable jusqu'à la génération des calendriers.
+- **Répartition en divisions** : le second seeding tel que le staff l'enregistre. Ouverte à la publication de la dernière semaine de pré-saison, ou à la fin de celle-ci, modifiable jusqu'à la génération des calendriers.
 - **Équipe tardive** : équipe ajoutée au premier seeding après la publication de la première semaine. Sa place se corrige jusqu'à la publication de son premier match.
 - **Division provisoire** : tranche du premier seeding. Repère de niveau, pas une inscription en division.
 - **Classement prévu** / **classement actuel** : ordre du premier seeding / ordre par Elo après les matchs. Réservés au staff.
