@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id, c.challenger_id = $1 as \"sent!\", t.name as opponent\n           from preseason_challenges c\n           join season_teams o on o.id in (c.challenger_id, c.challenged_id) and o.id <> $1\n           join teams t on t.id = o.team_id\n           where c.status = 'pending' and $1 in (c.challenger_id, c.challenged_id)\n           order by c.created_at desc, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "opponent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "3197d0626ee264c09522bf4d6caf3fa815b630c25c1de87c9a8f74dcbacae6a4"
+}

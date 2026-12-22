@@ -413,6 +413,10 @@ pub struct MatchPage {
     pub team_b: TeamRef,
     pub week: WeekRef,
     pub original_week: WeekRef,
+    /// Match libre de pré-saison : il se joue jusqu'à `deadline`, pas seulement dans sa semaine.
+    pub free: bool,
+    /// Fin de la semaine, ou de la pré-saison pour un match libre.
+    pub deadline: Ts,
     pub postponed: bool,
     pub scheduled_at: Option<Ts>,
     pub score: Option<Score>,
@@ -436,7 +440,14 @@ async fn week_ref(db: &Db, week_id: Uuid) -> Result<WeekRef> {
 
 pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
     let Some(orig) =
-        sqlx::query!("select division_id, original_week_id from matches where id = $1", match_id).fetch_optional(db).await?
+        sqlx::query!(
+            r#"select m.division_id, m.original_week_id, m.preseason_origin is not distinct from 'free' as "free!",
+                      case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as "deadline!: Ts"
+               from matches m join weeks w on w.id = m.week_id where m.id = $1"#,
+            match_id
+        )
+        .fetch_optional(db)
+        .await?
     else {
         return Ok(None);
     };
@@ -486,6 +497,8 @@ pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
         team_b: team_ref(db, &known, m.team_b_id).await?,
         week: week_ref(db, m.week_id).await?,
         original_week: week_ref(db, orig.original_week_id).await?,
+        free: orig.free,
+        deadline: orig.deadline,
         postponed: m.week_id != orig.original_week_id,
         scheduled_at: m.scheduled_at,
         score,

@@ -90,6 +90,8 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 </div>
 {% endif %}
 
+{% include "team/challenges.html" %}
+
 {% if let Some(mv) = moves %}
 <h2>Mouvements</h2>
 <p>Quotas restants : {{ mv.adds_left }} ajout(s), {{ mv.transfers_left }} transfert(s) entrant(s).</p>

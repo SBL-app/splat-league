@@ -5,6 +5,7 @@ extern crate self as splat_web;
 pub mod admin;
 mod admin_queue;
 pub mod auth;
+mod challenges;
 mod closing;
 pub mod config;
 mod legacy;
@@ -102,6 +103,8 @@ pub fn router(state: AppState) -> Router {
         .route("/mon-equipe/inscription/{id}/quitter", post(team::leave_post))
         .route("/mon-equipe/inscription/{id}/mouvements/ajout", post(team::move_join_post))
         .route("/mon-equipe/inscription/{id}/mouvements/depart", post(team::move_leave_post))
+        .route("/mon-equipe/inscription/{id}/defis", post(challenges::create))
+        .route("/mon-equipe/inscription/{id}/defis/{challenge_id}/{action}", post(challenges::decide))
         .route("/invitations/{token}", get(team::invite_show).post(team::invite_accept))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))

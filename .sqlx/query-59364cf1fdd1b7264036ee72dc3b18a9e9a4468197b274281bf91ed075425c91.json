@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select w.division_id, w.id as week_id,\n                  (select max(x.ends_at) from weeks x where x.division_id = w.division_id) as \"ends_at!: Ts\"\n           from weeks w join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id\n           where s.id = $1 and s.status in ('registration', 'running') and d.kind = 'preseason' and w.starts_at <= $2\n           order by w.starts_at desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "week_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ends_at!: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "59364cf1fdd1b7264036ee72dc3b18a9e9a4468197b274281bf91ed075425c91"
+}

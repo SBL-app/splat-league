@@ -23,7 +23,7 @@ pub struct Env<M> {
 }
 
 impl<M> Env<M> {
-    fn link(&self, path: &str) -> Option<String> {
+    pub(crate) fn link(&self, path: &str) -> Option<String> {
         (!self.site_url.is_empty()).then(|| format!("{}{path}", self.site_url))
     }
 }
@@ -200,21 +200,25 @@ pub async fn handle_tie_detected(env: &Env<impl Messenger>, ev: &BotEventRow) ->
 
 /// Prévient des capitaines : dans `thread` (mentionnés) s'il existe et répond, sinon en message privé. Jamais fatal
 /// (échecs journalisés) : à appeler après l'envoi au staff, seul rejouable, pour ne pas doubler leurs messages.
-async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) {
+/// Renvoie `true` si au moins un message est parti.
+pub(crate) async fn notify_captains<M: Messenger>(env: &Env<M>, thread: Option<&str>, captains: &[String], text: &str) -> bool {
     let captains: Vec<String> = captains.iter().filter(|c| user_mention(c).is_some()).cloned().collect();
     if let Some(thread) = thread {
         let mentions: Vec<String> = captains.iter().filter_map(|c| user_mention(c)).collect();
         let msg = Message { users: captains.clone(), ..Message::new(format!("{} {text}", mentions.join(" ")).trim_start()) };
         match env.discord.post_to_channel(thread, &msg).await {
-            Ok(()) => return,
+            Ok(()) => return true,
             Err(e) => tracing::warn!("fil {thread} inaccessible, repli en message privé : {e:#}"),
         }
     }
+    let mut sent = false;
     for captain in &captains {
-        if let Err(e) = env.discord.send_dm(captain, &Message::new(text)).await {
-            tracing::warn!("message privé au capitaine {captain} impossible : {e:#}");
+        match env.discord.send_dm(captain, &Message::new(text)).await {
+            Ok(()) => sent = true,
+            Err(e) => tracing::warn!("message privé au capitaine {captain} impossible : {e:#}"),
         }
     }
+    sent
 }
 
 /// `match.import_divergent` `{match_id, manual: {a, b}}` : l'import SplatNet a validé un score différent de celui saisi

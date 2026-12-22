@@ -108,7 +108,8 @@ pub async fn match_thread_members(db: &Db, match_id: Uuid) -> Result<Vec<String>
     .await?)
 }
 
-/// Fils des matchs des semaines en cours (`starts_at` ≤ now ≤ `ends_at`), saisons en cours.
+/// Fils des matchs des semaines en cours (`starts_at` ≤ now ≤ `ends_at`), saisons en cours ; pour un match libre, jusqu'à
+/// la fin de la pré-saison. La pré-saison se joue aussi pendant les inscriptions.
 pub async fn current_match_threads(db: &Db, now: jiff::Timestamp) -> Result<Vec<(Uuid, String)>> {
     let rows = sqlx::query!(
         r#"select m.id, m.discord_thread_id as "thread_id!"
@@ -116,7 +117,9 @@ pub async fn current_match_threads(db: &Db, now: jiff::Timestamp) -> Result<Vec<
            join weeks w on w.id = m.week_id
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
-           where s.status = 'running' and match_visible(m) and m.discord_thread_id is not null and w.starts_at <= $1 and w.ends_at >= $1
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m)
+             and m.discord_thread_id is not null and w.starts_at <= $1
+             and case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end >= $1
            order by m.id"#,
         crate::ts(now) as _
     )

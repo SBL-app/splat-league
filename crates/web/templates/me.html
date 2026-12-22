@@ -57,6 +57,13 @@
 {% endcall %}
 {% endif %}
 
+{% if !challenges.is_empty() %}
+<h2>Défis reçus</h2>
+<ul>
+  {% for c in challenges %}<li>{{ c.challenger }} défie ton équipe — <a href="/mon-equipe/inscription/{{ c.season_team_id }}#matchs-libres">répondre</a></li>{% endfor %}
+</ul>
+{% endif %}
+
 <h2>Créneaux à traiter</h2>
 {% if slots.is_empty() %}<p>Aucun créneau en attente de ta réponse.</p>{% else %}
 <ul>

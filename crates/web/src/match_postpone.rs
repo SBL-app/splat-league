@@ -53,7 +53,8 @@ async fn side_of(state: &AppState, user: &User, m: &MatchPage) -> Result<Option<
     Ok(captain_side(&mut conn, user.id, m.team_a.season_team_id, m.team_b.season_team_id).await?)
 }
 
-/// `None` hors capitaines des deux équipes et staff (dont les visiteurs non connectés).
+/// `None` hors capitaines des deux équipes et staff (dont les visiteurs non connectés), et en pré-saison (aucun report
+/// possible, SPEC §16) sauf pour afficher un refus.
 pub async fn section(
     state: &AppState,
     user: Option<&User>,
@@ -61,6 +62,9 @@ pub async fn section(
     error: Option<String>,
 ) -> Result<Option<PostponeSection>, AppError> {
     let Some(user) = user else { return Ok(None) };
+    if m.kind == MatchKind::Preseason && error.is_none() {
+        return Ok(None);
+    }
     let side = side_of(state, user, m).await?;
     if side.is_none() && !user.roles.staff {
         return Ok(None);
@@ -90,7 +94,8 @@ pub async fn section(
         flagged,
         can_request: side.is_some()
             && matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled)
-            && m.week.kind != WeekKind::Catchup,
+            && m.week.kind != WeekKind::Catchup
+            && m.kind != MatchKind::Preseason,
         error: error.unwrap_or_default(),
     }))
 }

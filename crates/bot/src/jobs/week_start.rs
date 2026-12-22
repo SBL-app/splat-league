@@ -101,17 +101,11 @@ async fn announce_week<G: ThreadGateway>(
             Some(_) if w.announced => continue,
             Some(t) => t.clone(),
             None => {
-                let t = gw.create_private_thread(channel, &thread_name(m, w.index)).await?;
-                set_match_thread(db, m.match_id, &t).await?;
-                add_members(db, gw, m.match_id, &t).await?;
                 let first = Message {
                     buttons: first_message_buttons(m.match_id, m.status, w.map_mode == MapMode::Imposed, m.postponable),
                     ..Message::new(first_message(w, &dates, config.as_ref(), link(site_url, m.match_id)))
                 };
-                let id = gw.post_message(&t, &first).await?;
-                set_first_message(db, m.match_id, &id).await?;
-                post_open_slots(db, gw, m.match_id).await;
-                t
+                open_thread(db, gw, channel, m.match_id, None, &thread_name(m, w.index), &first).await?
             }
         };
         let when = m.scheduled_at.map_or("à planifier".into(), |s| at(&zoned(s, &tz)));
@@ -126,6 +120,32 @@ async fn announce_week<G: ThreadGateway>(
     }
     mark_week_announced(db, w.week_id, now).await?;
     Ok(true)
+}
+
+/// Ouvre le fil d'un match : fil enregistré dès sa création, membres, premier message, créneaux déjà
+/// proposés. `existing` : fil créé par une tentative interrompue avant le premier message, repris tel quel.
+pub(crate) async fn open_thread<G: ThreadGateway>(
+    db: &Db,
+    gw: &G,
+    channel: &str,
+    match_id: Uuid,
+    existing: Option<String>,
+    name: &str,
+    first: &Message,
+) -> anyhow::Result<String> {
+    let thread = match existing {
+        Some(t) => t,
+        None => {
+            let t = gw.create_private_thread(channel, name).await?;
+            set_match_thread(db, match_id, &t).await?;
+            t
+        }
+    };
+    add_members(db, gw, match_id, &thread).await?;
+    let id = gw.post_message(&thread, first).await?;
+    set_first_message(db, match_id, &id).await?;
+    post_open_slots(db, gw, match_id).await;
+    Ok(thread)
 }
 
 /// Créneaux proposés sur le site avant la création du fil : postés à la suite du premier message.
@@ -197,7 +217,7 @@ fn stage(id: &str) -> &str {
     stage_name(id).unwrap_or(id)
 }
 
-fn config_text(config: Option<&WeekConfig>) -> String {
+pub(crate) fn config_text(config: Option<&WeekConfig>) -> String {
     match config {
         None => "Configuration de jeu à venir.".into(),
         Some(WeekConfig::Imposed { games }) => {

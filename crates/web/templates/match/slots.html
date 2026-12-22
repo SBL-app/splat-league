@@ -2,7 +2,7 @@
 {% if let Some(sec) = slots %}
 {% call ui::card(class="match-slots") %}
 <h2>Planification</h2>
-<p>Semaine du match : {{ sec.week }} (heure de l'organisation).</p>
+<p>{% if sec.free %}Match libre, à jouer pendant la pré-saison{% else %}Semaine du match{% endif %} : {{ sec.week }} (heure de l'organisation).</p>
 {% if sec.slots.is_empty() %}
 <p>Aucun créneau proposé pour le moment.</p>
 {% else %}

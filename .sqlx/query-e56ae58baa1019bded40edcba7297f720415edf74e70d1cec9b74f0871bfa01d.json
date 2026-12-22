@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.organization_id, m.team_a_id, m.team_b_id, m.status as \"status: MatchStatus\",\n                  w.starts_at as \"week_starts_at: Ts\", w.ends_at as \"week_ends_at: Ts\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1 and match_visible(m)",
+  "query": "select m.organization_id, m.team_a_id, m.team_b_id, m.status as \"status: MatchStatus\",\n                  w.starts_at as \"week_starts_at: Ts\",\n                  case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as \"deadline!: Ts\",\n                  m.preseason_origin is not distinct from 'free' as \"free!\"\n           from matches m join weeks w on w.id = m.week_id\n           where m.id = $1 and match_visible(m)",
   "describe": {
     "columns": [
       {
@@ -77,14 +77,15 @@
       },
       {
         "ordinal": 5,
-        "name": "week_ends_at: Ts",
+        "name": "deadline!: Ts",
         "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "weeks",
-            "name": "ends_at"
-          }
-        }
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "free!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -98,8 +99,9 @@
       false,
       false,
       false,
-      false
+      null,
+      null
     ]
   },
-  "hash": "1f1c74e21cc4f8ebb78b1de40179448d19c205c2e6ca3959706f40e2bb1a692b"
+  "hash": "e56ae58baa1019bded40edcba7297f720415edf74e70d1cec9b74f0871bfa01d"
 }
