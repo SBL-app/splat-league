@@ -421,7 +421,7 @@ Dans l'interface d'Uptime Kuma (`https://<MONITORING_DOMAIN>`), selon `docs/prod
 
 - [ ] sondes de la nouvelle pile créées ou repointées et actives : Site, Santé applicative, PostgreSQL, Bot (même sonde
       push), Sauvegarde ;
-- [ ] sondes de l'ancienne pile **en pause** (pas supprimées) : Front, API `/api/health`, Conteneurs Docker ;
+- [ ] sondes Front et API de l'ancienne pile repointées (Site, Santé applicative), sondes Conteneurs Docker supprimées ;
 - [ ] page de statut publique : Site, Santé applicative, Bot.
 
 - **Attendu** : toutes les sondes actives au vert (la sonde Sauvegarde attend le dump de la nuit, ou celui de l'étape 5).
