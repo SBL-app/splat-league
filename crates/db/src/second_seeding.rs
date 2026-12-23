@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use splat_core::preseason::eligibility::EligibilityVerdict;
 use splat_core::preseason::rating::unexpected_results;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::admin::{create_division_on, load_season};
@@ -13,7 +14,7 @@ use crate::placement::assign_in_tx;
 use crate::preseason::lock_season;
 use crate::preseason_placement::{PlacementOutcome, eligibility_of, required_matches};
 use crate::seeding::{check_split, check_version, current_standing, division_at, ensure_not_started, team_names};
-use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus};
+use crate::{Db, Error, MatchOrigin, MatchStatus, Result, SeasonStatus, Ts, ts};
 
 #[derive(Debug, Clone)]
 pub struct SeedingComparison {
@@ -153,12 +154,51 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
     Ok(SeedingComparison { teams: out, unranked, division_sizes: standing.division_sizes })
 }
 
+/// Ouverture de la répartition en divisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Distribution {
+    pub open: bool,
+    /// Durée de la pré-saison, donc numéro de sa dernière semaine ; `None` : pas de pré-saison.
+    pub last_week: Option<i32>,
+    /// Matchs de pré-saison visibles encore à jouer ou à valider.
+    pub remaining: i64,
+}
+
+pub async fn distribution(db: &Db, season_id: Uuid, now: jiff::Timestamp) -> Result<Distribution> {
+    distribution_on(&mut *db.acquire().await?, season_id, now).await
+}
+
+/// Ouverte dès que la semaine d'index égal à la durée configurée est publiée, ou finie : jamais publiée, elle ne peut plus
+/// l'être. Semaines pas encore créées : même fin que `build_season_weeks`. Allonger la durée la referme. Toujours
+/// ouverte sans pré-saison, ou si la saison a commencé sans qu'aucun seeding n'ait été enregistré.
+async fn distribution_on(conn: &mut PgConnection, season_id: Uuid, now: jiff::Timestamp) -> Result<Distribution> {
+    let r = sqlx::query!(
+        r#"select s.preseason_rounds as last_week,
+                  (s.preseason_rounds is null or (s.status = 'running' and s.preseason_division_sizes is null)
+                   or coalesce((select w.published_at is not null or w.ends_at <= $2
+                                from weeks w join divisions d on d.id = w.division_id
+                                where d.season_id = s.id and d.kind = 'preseason' and w.index = s.preseason_rounds),
+                               (s.preseason_first_monday + 7 * s.preseason_rounds)::timestamp at time zone o.timezone
+                               - interval '1 millisecond' <= $2, false)) as "open!",
+                  (select count(*) from matches m join divisions d on d.id = m.division_id
+                   where d.season_id = s.id and d.kind = 'preseason' and match_visible(m)
+                   and m.status not in ('validated', 'forfeit', 'not_played')) as "remaining!"
+           from seasons s join organizations o on o.id = s.organization_id where s.id = $1"#,
+        season_id,
+        ts(now) as Ts
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(Error::SeasonNotFound)?;
+    Ok(Distribution { open: r.open, last_week: r.last_week, remaining: r.remaining })
+}
+
 /// Valide le second seeding (ou l'unique seeding d'une saison sans pré-saison) : la liste `order`, coupée selon
 /// `division_sizes`, remplit les divisions de rang 1, 2, 3… Celles qui manquent sont créées (« Division N ») ; les
 /// équipes de la saison absentes de `order` repassent « à placer ». Les divisions en trop, vidées, sont conservées et
 /// renvoyées dans [`PlacementOutcome::empty_divisions`]. Tout ou rien.
 ///
-/// Limites : saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées
+/// Limites : répartition ouverte ([`Distribution`]), saison en inscription ou en cours, division sans calendrier, roster minimum de toutes les équipes placées, même inchangées
 /// (sauf dans une division au calendrier généré : elles n'en bougent plus). L'éligibilité n'est qu'indicative : l'admin a le dernier mot. Une division ne se
 /// crée pas dans une saison en cours. `expected` : voir [`crate::seeding::seeding_version`].
 pub async fn validate_second_seeding(
@@ -167,6 +207,7 @@ pub async fn validate_second_seeding(
     order: &[Uuid],
     division_sizes: &[usize],
     expected: Option<&str>,
+    now: jiff::Timestamp,
 ) -> Result<PlacementOutcome> {
     check_split(order, division_sizes)?;
     let mut tx = db.begin().await?;
@@ -174,6 +215,9 @@ pub async fn validate_second_seeding(
     let season = load_season(&mut tx, season_id).await?;
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
+    }
+    if !distribution_on(&mut tx, season_id, now).await?.open {
+        return Err(Error::PreseasonDistributionClosed);
     }
     let conflict = match check_version(&mut tx, season_id, expected).await {
         Err(e @ Error::SeedingConflict) => Some(e),

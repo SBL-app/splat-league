@@ -21,6 +21,17 @@ pub struct SeedingTeam {
     pub roster_size: i64,
     /// Saison précédente de la ligue ; `None` pour une nouvelle équipe.
     pub previous: Option<PreviousPlacement>,
+    /// Ajoutée une fois le seeding figé.
+    pub late: bool,
+    /// A un match de pré-saison visible, proposé et publié ou libre.
+    pub has_match: bool,
+}
+
+impl SeedingTeam {
+    /// Place encore modifiable par [`insert_late_team`].
+    pub fn movable(&self) -> bool {
+        self.late && !self.has_match
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -51,7 +62,9 @@ pub async fn first_seeding(db: &Db, season_id: Uuid) -> Result<FirstSeeding> {
     .ok_or(Error::SeasonNotFound)?;
     let previous = previous_placements(&mut conn, s.league_id, s.first_monday).await?;
     let rows = sqlx::query!(
-        r#"select st.id, st.team_id, st.preseason_seed, t.name,
+        r#"select st.id, st.team_id, st.preseason_seed, st.preseason_late, t.name,
+                  exists (select 1 from matches m where st.id in (m.team_a_id, m.team_b_id) and m.kind = 'preseason'
+                          and match_visible(m)) as "has_match!",
                   (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as "size!"
            from season_teams st join teams t on t.id = st.team_id where st.season_id = $1 order by lower(t.name), st.id"#,
         season_id
@@ -63,7 +76,14 @@ pub async fn first_seeding(db: &Db, season_id: Uuid) -> Result<FirstSeeding> {
     for r in rows {
         let previous = previous.get(&r.team_id).cloned();
         let place = if saved { r.preseason_seed.map(|p| (0, p)) } else { previous.as_ref().map(|p| (p.division_rank, p.rank)) };
-        let team = SeedingTeam { season_team_id: r.id, team_name: r.name, roster_size: r.size, previous };
+        let team = SeedingTeam {
+            season_team_id: r.id,
+            team_name: r.name,
+            roster_size: r.size,
+            previous,
+            late: r.preseason_late,
+            has_match: r.has_match,
+        };
         match place {
             Some(p) => order.push((p, team)),
             None => to_place.push(team),
@@ -208,7 +228,8 @@ async fn frozen(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
 
 /// Insère une équipe encore « à placer » dans le seeding enregistré, même figé : place `position` (1-based) de la
 /// division provisoire `division` (1 = D1), dont l'effectif augmente d'une équipe. Elle joue dès le brouillon suivant.
-/// `expected` : voir [`seeding_version`].
+/// Une équipe insérée après le gel se déplace de la même façon jusqu'à la publication de son premier match ; `position`
+/// se compte alors sans elle. `expected` : voir [`seeding_version`].
 pub async fn insert_late_team(
     db: &Db,
     season_id: Uuid,
@@ -222,8 +243,11 @@ pub async fn insert_late_team(
     let conflict = check_version(&mut tx, season_id, expected).await;
     let mut sizes = division_sizes(&mut tx, season_id).await?;
     let above: usize = sizes.iter().take(division.saturating_sub(1)).sum();
-    let seed = sqlx::query_scalar!(
-        "select preseason_seed from season_teams where id = $1 and season_id = $2",
+    let team = sqlx::query!(
+        r#"select st.preseason_seed as seed,
+                  st.preseason_late and not exists (select 1 from matches m where st.id in (m.team_a_id, m.team_b_id)
+                                                    and m.kind = 'preseason' and match_visible(m)) as "movable!"
+           from season_teams st where st.id = $1 and st.season_id = $2"#,
         season_team_id,
         season_id
     )
@@ -234,24 +258,43 @@ pub async fn insert_late_team(
     let size = division.checked_sub(1).and_then(|d| sizes.get(d)).copied().unwrap_or(0);
     if matches!(conflict, Err(Error::SeedingConflict))
         && (1..=size).contains(&position)
-        && seed == Some((above + position) as i32)
+        && team.seed == Some((above + position) as i32)
     {
         return Ok(());
     }
     conflict?;
-    if seed.is_some() {
-        return Err(Error::InvalidSetting("cette équipe est déjà dans le premier seeding".into()));
+    if let Some(seed) = team.seed {
+        if !team.movable {
+            return Err(Error::InvalidSetting(
+                "cette équipe est déjà dans le premier seeding, sa place ne peut plus être modifiée".into(),
+            ));
+        }
+        let from = division_at(&sizes, seed as usize);
+        sizes[from] -= 1;
     }
+    let above: usize = sizes.iter().take(division.saturating_sub(1)).sum();
     match division.checked_sub(1).and_then(|d| sizes.get_mut(d)) {
         Some(size) if (1..=*size + 1).contains(&position) => *size += 1,
         _ => return Err(Error::InvalidSetting("place hors du premier seeding".into())),
     }
+    let mut order = sqlx::query_scalar!(
+        "select id from season_teams where season_id = $1 and preseason_seed is not null order by preseason_seed",
+        season_id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    order.retain(|t| *t != season_team_id);
+    order.insert(above + position - 1, season_team_id);
+    check_split(&order, &sizes)?;
+    let late = frozen(&mut tx, season_id).await?;
+    // Une seule instruction : l'unicité des places n'est vérifiée qu'à la fin.
     sqlx::query!(
-        "update season_teams set preseason_seed = case when id = $2 then $3 else preseason_seed + 1 end
-         where season_id = $1 and (id = $2 or preseason_seed >= $3)",
+        "update season_teams set preseason_seed = array_position($2::uuid[], id), preseason_late = preseason_late or (id = $3 and $4)
+         where season_id = $1",
         season_id,
+        &order,
         season_team_id,
-        (above + position) as i32
+        late
     )
     .execute(&mut *tx)
     .await?;

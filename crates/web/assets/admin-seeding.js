@@ -16,7 +16,7 @@ if (detail) {
   };
   list.addEventListener('click', (e) => {
     const row = e.target.closest('.seeding-row');
-    if (!row || e.target.closest('button, .seeding-grip, .seeding-late')) return;
+    if (!row || e.target.closest('button, .seeding-grip')) return;
     const link = e.target.closest('a');
     if (link && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
     e.preventDefault();

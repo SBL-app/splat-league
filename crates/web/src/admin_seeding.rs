@@ -20,8 +20,13 @@ use splat_db::admin::SeasonOverview;
 use splat_db::placement::{PlacementBoard, placement_board};
 use splat_db::preseason::{PreviousPlacement, preseason_config};
 use splat_db::preseason_placement::set_preseason_eligibility_override;
-use splat_db::second_seeding::{ComparedMatch, ComparedTeam, SeedingComparison, seeding_comparison, validate_second_seeding};
-use splat_db::seeding::{FirstSeeding, check_split, first_seeding, insert_late_team, save_first_seeding, seeding_version};
+use splat_db::preseason_weeks::{PreseasonWeekState, preseason_weeks};
+use splat_db::second_seeding::{
+    ComparedMatch, ComparedTeam, Distribution, SeedingComparison, distribution, seeding_comparison, validate_second_seeding,
+};
+use splat_db::seeding::{
+    FirstSeeding, SeedingTeam, check_split, first_seeding, insert_late_team, save_first_seeding, seeding_version,
+};
 use splat_db::{Error, MatchOrigin, SeasonStatus};
 use uuid::Uuid;
 
@@ -190,6 +195,7 @@ struct Data {
     first: FirstSeeding,
     /// Dès que le premier seeding est enregistré.
     cmp: Option<SeedingComparison>,
+    distribution: Distribution,
     preseason: bool,
     teams: HashMap<Uuid, TeamView>,
     /// Par ordre alphabétique.
@@ -231,6 +237,7 @@ impl Data {
         let version = seeding_version(db, sid).await?;
         let board = svc(placement_board(db, sid).await)?.map_err(not_found)?;
         let first = svc(first_seeding(db, sid).await)?.map_err(not_found)?;
+        let distribution = svc(distribution(db, sid, jiff::Timestamp::now()).await)?.map_err(not_found)?;
         let preseason = preseason_config(db, sid).await?.is_some();
         let cmp = if first.saved { Some(svc(seeding_comparison(db, sid).await)?.map_err(not_found)?) } else { None };
         let older: HashMap<Uuid, String> = (board.divisions.iter().flat_map(|d| &d.teams).chain(&board.unplaced))
@@ -259,7 +266,7 @@ impl Data {
         }
         let mut all: Vec<Uuid> = teams.keys().copied().collect();
         all.sort_by_cached_key(|t| (teams[t].name.to_lowercase(), *t));
-        Ok(Data { overview, version, board, first, cmp, preseason, teams, all })
+        Ok(Data { overview, version, board, first, cmp, distribution, preseason, teams, all })
     }
 
     fn not_started(&self) -> bool {
@@ -275,7 +282,7 @@ impl Data {
         match asked {
             Some("avant") => Vue::Avant,
             Some("apres") if self.first.saved => Vue::Apres,
-            _ if self.first.frozen_at.is_some() => Vue::Apres,
+            _ if self.first.saved && (self.distribution.open || !self.not_started()) => Vue::Apres,
             _ => Vue::Avant,
         }
     }
@@ -285,7 +292,8 @@ impl Data {
             Vue::Avant => self.first.frozen_at.is_none() && self.not_started(),
             _ => {
                 let d = &self.board.divisions;
-                self.overview.season.status != SeasonStatus::Finished && (d.is_empty() || d.iter().any(|d| !d.has_schedule))
+                let open = self.distribution.open && self.overview.season.status != SeasonStatus::Finished;
+                open && (d.is_empty() || d.iter().any(|d| !d.has_schedule))
             }
         }
     }
@@ -331,9 +339,11 @@ impl Data {
     }
 
     /// Liste ordonnée coupée en divisions, sans les équipes au roster incomplet (jamais plaçables) ni division vidée.
+    /// Tant que la répartition n'est pas ouverte, rien ne se place : le classement est montré en entier.
     fn placeable(&self, order: impl Iterator<Item = Uuid>, sizes: &[usize]) -> Vec<Vec<Uuid>> {
         let mut order = order;
-        let groups = sizes.iter().map(|n| order.by_ref().take(*n).filter(|t| !self.teams[t].small()).collect::<Vec<_>>());
+        let keep = |t: &Uuid| !self.distribution.open || !self.teams[t].small();
+        let groups = sizes.iter().map(|n| order.by_ref().take(*n).filter(keep).collect::<Vec<_>>());
         groups.filter(|g| !g.is_empty()).collect()
     }
 
@@ -403,7 +413,7 @@ impl Data {
     /// Ce qui empêcherait la validation, avant de demander confirmation.
     fn refusal(&self, vue: Vue, l: &Liste) -> Option<String> {
         if self.overview.season.status == SeasonStatus::Draft {
-            return Some("La saison est en brouillon : ouvrez les inscriptions avant de valider les divisions.".into());
+            return Some("La saison est en brouillon : ouvrez les inscriptions avant d'enregistrer la répartition.".into());
         }
         if let Some(e) = self.lock_refusal(vue, l) {
             return Some(e);
@@ -461,7 +471,7 @@ struct SeedingPage<'a> {
     liste: &'a Liste,
     lignes: Vec<Ligne<'a>>,
     editable: bool,
-    /// Premier seeding figé : les équipes à placer peuvent encore y être insérées.
+    /// Premier seeding figé : les équipes à placer peuvent encore y être ajoutées, et leur place corrigée.
     late: bool,
     /// Affiche un ordre qui n'est pas celui enregistré, à la suite d'un changement de l'admin.
     modified: bool,
@@ -474,6 +484,10 @@ struct SeedingPage<'a> {
     version: &'a str,
     confirm: Option<Confirmation>,
     saved: bool,
+    /// Équipe tardive qui vient d'être ajoutée ou déplacée.
+    added: Option<&'a SeedingTeam>,
+    /// Après cet ajout : semaines dont le brouillon, non publié, est à refaire.
+    drafts: Vec<i32>,
     /// Divisions sans équipe alors que d'autres en ont : (id, nom, supprimable).
     empty: Vec<(Uuid, String, bool)>,
     error: Option<String>,
@@ -494,10 +508,12 @@ impl SeedingPage<'_> {
 
     fn small_label(&self, t: &TeamView) -> String {
         let n = t.roster_size;
-        let effect = match self.vue {
-            Vue::Avant => "ne jouera pas en l'état",
-            _ if self.in_locked_division(&t.id) => "reste dans sa division, calendrier généré",
-            _ => "pas plaçable en l'état",
+        let effect = if self.vue == Vue::Avant || !self.data.distribution.open {
+            "ne jouera pas en l'état"
+        } else if self.in_locked_division(&t.id) {
+            "reste dans sa division, calendrier généré"
+        } else {
+            "pas plaçable en l'état"
         };
         format!("{n} joueur{} sur {ROSTER_MIN} : {effect}", if n > 1 { "s" } else { "" })
     }
@@ -514,14 +530,39 @@ impl SeedingPage<'_> {
         ]
     }
 
-    /// Places où insérer une équipe tardive : (division, [(place dans la division, libellé)]).
-    fn late_places(&self) -> Vec<(String, Vec<(String, String)>)> {
+    /// Seeding figé : équipes à ajouter, puis celles dont la place peut encore être corrigée. (id, titre, équipes).
+    fn late_sections(&self) -> [(&'static str, &'static str, Vec<&SeedingTeam>); 2] {
+        let first = &self.data.first;
+        [
+            ("ajouts", "Équipes à ajouter à la pré-saison", first.to_place.iter().collect()),
+            ("corrections", "Places encore modifiables", first.order.iter().filter(|t| t.movable()).collect()),
+        ]
+    }
+
+    fn place_hint(&self, t: &SeedingTeam) -> &'static str {
+        if t.has_match {
+            "Définitive : son premier match est déjà publié."
+        } else {
+            "Modifiable jusqu'à la publication de son premier match."
+        }
+    }
+
+    /// Place et division provisoire d'une équipe du premier seeding : « 3e, Division 1 ».
+    fn seeded_at(&self, t: &Uuid) -> String {
+        let i = self.liste.order.iter().position(|x| x == t).unwrap_or(0);
+        format!("{}, {}", nth(i + 1), self.data.title(self.vue, self.liste.division_of(i)))
+    }
+
+    /// Places où mettre une équipe tardive, comptées sans elle : (division, [(place dans la division, libellé)]).
+    fn late_places(&self, team: &Uuid) -> Vec<(String, Vec<(String, String)>)> {
+        let mut liste = self.liste.clone();
+        liste.remove(*team);
         let mut start = 0;
-        (self.liste.sizes.iter().enumerate())
+        (liste.sizes.iter().enumerate())
             .map(|(k, &n)| {
                 let mut places: Vec<(String, String)> = (0..n)
                     .map(|i| {
-                        let next = &self.team(&self.liste.order[start + i]).name;
+                        let next = &self.team(&liste.order[start + i]).name;
                         (format!("{}:{}", k + 1, i + 1), format!("{}, avant {next}", nth(start + i + 1)))
                     })
                     .collect();
@@ -550,6 +591,9 @@ struct Affichage {
     focus: String,
     confirm: bool,
     saved: bool,
+    /// `season_teams.id` de l'équipe tardive ajoutée ou déplacée.
+    added: Option<Uuid>,
+    drafts: Vec<i32>,
     error: Option<String>,
     status: StatusCode,
 }
@@ -609,6 +653,8 @@ fn show(user: Viewer, data: &Data, vue: Vue, liste: &Liste, a: Affichage) -> Res
         version: a.version.as_deref().unwrap_or(&data.version),
         confirm: a.confirm.then(|| data.confirmation(vue, liste)),
         saved: a.saved,
+        added: a.added.and_then(|id| data.first.order.iter().find(|t| t.season_team_id == id)),
+        drafts: a.drafts,
         empty,
         error: a.error,
     };
@@ -620,6 +666,7 @@ pub struct SeedingQuery {
     vue: Option<String>,
     base: Option<String>,
     saved: Option<String>,
+    ajout: Option<String>,
 }
 
 /// GET : `vue` = avant | apres, `base` = prevu | enregistre (classement actuel par défaut).
@@ -639,7 +686,11 @@ pub async fn seeding(
         _ => Base::Actuel,
     };
     let liste = data.initial(vue, base);
-    let a = Affichage { saved: q.saved.is_some(), ..Default::default() };
+    let mut a = Affichage { saved: q.saved.is_some(), added: q.ajout.and_then(|t| t.parse().ok()), ..Default::default() };
+    if a.added.is_some() {
+        let weeks = preseason_weeks(&state.db, data.overview.season.id, jiff::Timestamp::now()).await?;
+        a.drafts = weeks.iter().filter(|w| w.state == PreseasonWeekState::Draft && !w.over).map(|w| w.index).collect();
+    }
     Ok(show(viewer_of(&state, user).await?, &data, vue, &liste, a))
 }
 
@@ -699,12 +750,12 @@ pub async fn seeding_post(
         let position = f.position.split_once(':').and_then(|(d, p)| Some((d.parse().ok()?, p.parse().ok()?)));
         let (division, place) = position.ok_or_else(|| bad("Place invalide"))?;
         let r = insert_late_team(db, sid, t, division, place, Some(&f.version)).await;
-        let Err(e) = r else { return Ok(Redirect::to(&format!("{path}?vue=avant&saved=1")).into_response()) };
+        let Err(e) = r else { return Ok(Redirect::to(&format!("{path}?vue=avant&ajout={t}")).into_response()) };
         let conflict = matches!(e, Error::SeedingConflict);
         let e = svc::<()>(Err(e))?.unwrap_err();
         let a = if conflict {
             refused(
-                format!("Rien n'a été inséré : {e}. Voici la version à jour, choisissez à nouveau la place."),
+                format!("Rien n'a été modifié : {e}. Voici la version à jour, choisissez à nouveau la place."),
                 StatusCode::CONFLICT,
             )
         } else {
@@ -716,6 +767,7 @@ pub async fn seeding_post(
     // L'écran a changé de nature depuis l'affichage (seeding figé, saison commencée…) : la liste envoyée ne s'applique plus.
     if vue.as_str() != f.vue || !data.editable(vue) {
         let e = match vue {
+            Vue::Apres if !data.distribution.open => format!("Rien n'a été enregistré : {}.", Error::PreseasonDistributionClosed),
             Vue::Avant if data.first.frozen_at.is_some() => format!("{}.", Error::PreseasonSeedingFrozen),
             _ => "Cette liste ne peut plus être modifiée. Voici la version enregistrée.".into(),
         };
@@ -809,7 +861,7 @@ pub async fn seeding_post(
             let (r, to) = if vue == Vue::Avant {
                 (save_first_seeding(db, sid, &liste.order, &liste.sizes, version).await, "?vue=avant&saved=1")
             } else {
-                let r = validate_second_seeding(db, sid, &liste.order, &liste.sizes, version).await;
+                let r = validate_second_seeding(db, sid, &liste.order, &liste.sizes, version, jiff::Timestamp::now()).await;
                 (r.map(|_| ()), "?vue=apres&base=enregistre&saved=1")
             };
             match r {

@@ -33,7 +33,7 @@
   {% if !w.warnings.is_empty() %}
   <div class="preseason-warnings">
     <strong>À vérifier</strong>
-    <ul>{% for m in w.warnings %}<li>{{ m }}</li>{% endfor %}</ul>
+    <ul>{% for m in w.warnings %}<li>{{ m }}{% if m.starts_with(preseason::UNSEEDED_WARNING) %} — <a href="/admin/saisons/{{ sid }}/placement?vue=avant">ajouter à la pré-saison</a>{% endif %}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 

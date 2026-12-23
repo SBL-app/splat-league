@@ -410,7 +410,7 @@ async fn placement_acces_et_rendu(db: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Placement des équipes") && html.contains("1. Alpha") && html.contains("À placer"));
     assert!(html.contains("Placée") && !html.contains("<b>Attend") && html.contains("3 joueurs sur 4 : pas plaçable"));
-    assert!(!html.contains("Avant les matchs"), "un seul seeding sans pré-saison");
+    assert!(!html.contains("Seeding de départ"), "un seul seeding sans pré-saison");
     // Division vide signalée, avec sa suppression.
     assert!(html.contains("Supprimer Beta") && html.contains(&format!("/divisions/{}/supprimer", divs[1])));
 }
@@ -455,7 +455,11 @@ async fn placement_action(db: PgPool) {
     assert!(html.find(&format!("id=\"e-{b}")).unwrap() < html.find(&format!("id=\"e-{a}")).unwrap());
     // Confirmation : divisions créées, laissées vides, équipes sans division.
     let (st, html) = send("valider", lines(&[&[a], &[b]], &[small])).await;
-    assert!(st == StatusCode::OK && html.contains("Valider ces divisions ?") && html.contains("Sans division :</strong> Petite"));
+    assert!(
+        st == StatusCode::OK
+            && html.contains("Enregistrer cette répartition ?")
+            && html.contains("Sans division :</strong> Petite")
+    );
     assert!(!html.contains("Laissées vides") && !html.contains("sera créée"));
     let html = send("valider", lines(&[&[a, b]], &[small])).await.1;
     assert!(html.contains("Laissées vides :</strong> Beta"));
@@ -464,7 +468,7 @@ async fn placement_action(db: PgPool) {
     let saved = format!("{uri}?vue=apres&base=enregistre&saved=1");
     assert_eq!(send("confirmer", lines(&[&[b], &[a]], &[small])).await, (StatusCode::SEE_OTHER, saved.clone()));
     assert_eq!((division_of(b).await, division_of(a).await), (Some(divs[0]), Some(divs[1])));
-    assert!(c.get(&saved, &c.admin).await.1.contains("Divisions validées."));
+    assert!(c.get(&saved, &c.admin).await.1.contains("Répartition enregistrée. Vous pouvez encore la modifier."));
 
     // Un autre admin parti de l'ancien état : refusé, sa liste est conservée, un second envoi l'emporte.
     let list = lines(&[&[a], &[b]], &[small]);
@@ -525,7 +529,7 @@ async fn placement_action(db: PgPool) {
         assert!(!html.contains("data-modified"), "{op} : la liste reste celle d'avant");
     }
     let (st, html) = send("valider", ok()).await;
-    assert!(st == StatusCode::OK && html.contains("Valider ces divisions ?"));
+    assert!(st == StatusCode::OK && html.contains("Enregistrer cette répartition ?"));
     let (st, html) = send("ajouter", ok()).await;
     assert!(st == StatusCode::OK && html.contains("Division 3"));
 

@@ -161,6 +161,8 @@ pub enum Error {
     PreseasonSeedingMissing,
     #[error("premier seeding figé : une semaine de pré-saison est déjà publiée")]
     PreseasonSeedingFrozen,
+    #[error("la répartition en divisions s'ouvre à la publication de la dernière semaine de pré-saison, ou à la fin de celle-ci")]
+    PreseasonDistributionClosed,
     #[error("le seeding ou le placement a été modifié entre-temps par un autre admin")]
     SeedingConflict,
     #[error("semaine de pré-saison déjà publiée")]
