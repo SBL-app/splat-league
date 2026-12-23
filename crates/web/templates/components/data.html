@@ -5,36 +5,28 @@
   Tons : success, warning, danger, info, neutral. Aucun composant ne lit la base.
 #}
 
-{# StatusBadge — pastille colorée ; pulse : point animé (coupé par prefers-reduced-motion). #}
-{% macro status_badge(tone, pulse=false) %}
-<span class="badge badge-{{ tone }}">{% if pulse %}<span class="badge-dot" aria-hidden="true"></span>{% endif %}{{ caller() }}</span>
+{# StatusBadge — repère carré et texte, sans fond. #}
+{% macro status_badge(tone) %}
+<span class="badge badge-{{ tone }}">{{ caller() }}</span>
 {% endmacro %}
 
 {# Statuts du site : libellé et ton viennent de crate::status (une seule correspondance pour tous les écrans). #}
 {% macro match_status_badge(status) %}
 {% let b = splat_web::status::match_status_badge(*status) %}
-{% call status_badge(b.tone.as_str(), b.pulse) %}{{ b.label }}{% endcall %}
+{% call status_badge(b.tone.as_str()) %}{{ b.label }}{% endcall %}
 {% endmacro %}
 
 {% macro season_status_badge(status) %}
 {% let b = splat_web::status::season_status_badge(*status) %}
-{% call status_badge(b.tone.as_str(), b.pulse) %}{{ b.label }}{% endcall %}
+{% call status_badge(b.tone.as_str()) %}{{ b.label }}{% endcall %}
 {% endmacro %}
 
 {% macro move_status_badge(status) %}
 {% let b = splat_web::status::move_status_badge(*status) %}
-{% call status_badge(b.tone.as_str(), b.pulse) %}{{ b.label }}{% endcall %}
+{% call status_badge(b.tone.as_str()) %}{{ b.label }}{% endcall %}
 {% endmacro %}
 
-{# ProgressBar — value borné entre 0 et max (i64) ; label : nom accessible. #}
-{% macro progress_bar(value, max, label) %}
-<div class="progress" role="progressbar" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="{{ max }}" aria-valuenow="{{ splat_web::ui::clamped(*value, *max) }}" style="--progress: {{ splat_web::ui::percent(*value, *max) }}%">
-  <span class="progress-value">{{ splat_web::ui::percent(*value, *max) }} %</span>
-  <span class="progress-track"><span class="progress-fill"></span></span>
-</div>
-{% endmacro %}
-
-{# RankBadge — médaille pour 1 à 3, le chiffre seul au-delà. #}
+{# RankBadge — nom accessible (« 1er ») pour 1 à 3, le chiffre seul au-delà. #}
 {% macro rank_badge(rank) %}
 {% if rank >= 1 && rank <= 3 %}
 <span class="rank-badge rank-badge-{{ rank }}" aria-label="{{ splat_web::ui::rank_label(*rank) }}">{{ rank }}</span>
@@ -43,17 +35,12 @@
 {% endif %}
 {% endmacro %}
 
-{# Table — le contenu de l'appel est le <thead>/<tbody>. Sur les lignes : class="{{ splat_web::ui::podium_row_class(rang) }}". #}
-{% macro table(caption="", label="") %}
+{# Table — le contenu de l'appel est le <thead>/<tbody>. class : `table-num` aligne à droite à partir de la 3e colonne. #}
+{% macro table(caption="", label="", class="") %}
 <div class="table-wrap" tabindex="0"{% if !caption.is_empty() %} role="region" aria-label="{{ caption }}"{% else if !label.is_empty() %} role="region" aria-label="{{ label }}"{% endif %}>
-  <table class="table">
-    {% if !caption.is_empty() %}<caption class="table-caption">{{ caption }}</caption>{% endif %}
+  <table{% if !class.is_empty() %} class="{{ class }}"{% endif %}>
+    {% if !caption.is_empty() %}<caption>{{ caption }}</caption>{% endif %}
     {{ caller() }}
   </table>
 </div>
-{% endmacro %}
-
-{# TeamAvatar — décoratif : le nom de l'équipe est toujours écrit à côté. #}
-{% macro team_avatar(name, size=40) %}
-<span class="team-avatar" aria-hidden="true" style="--avatar-size: {{ size }}px">{{ splat_web::ui::initials(name) }}</span>
 {% endmacro %}

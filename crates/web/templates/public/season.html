@@ -4,15 +4,12 @@
 {% block title %}{{ name }} – Splat League{% endblock %}
 {% block head %}<meta name="description" content="{{ name }} ({{ status_label }}) : divisions, podiums et semaines.">{% endblock %}
 {% block content %}
-<div class="page-season">
 {% call ui::page_header(name.as_str(), status_label, crumbs) %}{% endcall %}
 {% if let Some(teams) = registered_teams %}
-{% call ui::card() %}
-  <h2>Équipes inscrites</h2>
-  {% if teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant</p>{% else %}
-  <ul>{% for t in teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>
-  {% endif %}
-{% endcall %}
+<h2>Équipes inscrites</h2>
+{% if teams.is_empty() %}{% call ui::empty_state() %}Aucune équipe inscrite pour l'instant{% endcall %}{% else %}
+<div class="plates">{% for t in teams %}<a class="plate" href="/equipes/{{ t.team_id }}">{{ t.name }}</a>{% endfor %}</div>
+{% endif %}
 {% endif %}
 {% if let Some(p) = preseason %}
 <section>
@@ -20,23 +17,24 @@
   <p>Matchs et résultats.</p>
 </section>
 {% endif %}
+{% if !divisions.is_empty() %}
+<div class="columns">
 {% for d in divisions %}
-<section>
+{% call ui::card() %}
   <h2><a href="/divisions/{{ d.id }}">{{ d.name }}</a></h2>
-  {% if d.podium.is_empty() %}{% call ui::empty_state() %}Pas encore de classement.{% endcall %}{% else %}
+  {% if d.podium.is_empty() %}<p>Pas encore de classement.</p>{% else %}
   {% let cap = format!("Podium de {}", d.name) %}
-  {% call data::table(cap.as_str()) %}
+  {% call data::table(label=cap.as_str(), class="table-num") %}
     <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Points</th></tr></thead>
-    <tbody>{% for l in d.podium %}<tr class="{{ splat_web::ui::podium_row_class(*l.rank) }}"><th scope="row">{% call data::rank_badge(l.rank) %}{% endcall %}</th><td><a href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for l in d.podium %}<tr><td>{% call data::rank_badge(l.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.points }}</td></tr>{% endfor %}</tbody>
   {% endcall %}
   {% endif %}
-</section>
-{% endfor %}
-{% if !weeks.is_empty() %}
-{% call ui::card() %}
-  <h2>Semaines</h2>
-  <ul>{% for w in weeks %}<li>{{ w.label }} : {{ w.period }}</li>{% endfor %}</ul>
 {% endcall %}
-{% endif %}
+{% endfor %}
 </div>
+{% endif %}
+{% if !weeks.is_empty() %}
+<h2>Semaines</h2>
+<div class="card"><ul class="list">{% for w in weeks %}<li><strong>{{ w.label }}</strong> {{ w.period }}</li>{% endfor %}</ul></div>
+{% endif %}
 {% endblock %}

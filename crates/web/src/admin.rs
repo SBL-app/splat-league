@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
+use crate::public::{SeasonCard, season_cards};
 use crate::team::site_url;
 use crate::{AppError, AppState, render};
 
@@ -55,17 +56,16 @@ pub(crate) fn page(status: StatusCode, t: &impl Template) -> Response {
 struct Index {
     user: Option<Viewer>,
     is_admin: bool,
-    seasons: Vec<SeasonWithDivisions>,
+    seasons: Vec<SeasonCard>,
 }
 
 pub async fn index(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
     let org = current_organization(&state).await?;
-    let seasons = list_seasons_with_divisions(&state.db, org.id)
-        .await?
-        .into_iter()
-        .filter(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running))
-        .collect();
+    let tz = jiff::tz::TimeZone::get(&org.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let mut seasons = list_seasons_with_divisions(&state.db, org.id).await?;
+    seasons.retain(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running));
+    let seasons = season_cards(&state, seasons, &tz).await?;
     Ok(page(StatusCode::OK, &Index { user: Some(viewer_of(&state, user.clone()).await?), is_admin: user.roles.admin, seasons }))
 }
 
@@ -274,7 +274,31 @@ struct SeasonPage {
     /// Démarrage, irréversible donc confirmé : `Some(prête)` pendant les inscriptions.
     start: Option<bool>,
     preseason: PreseasonView,
+    /// Étapes de la saison : (libellé, `done` | `current` | `todo`).
+    steps: Vec<(&'static str, &'static str)>,
     error: Option<String>,
+}
+
+/// La pré-saison n'est pas un statut : elle se joue pendant les inscriptions, à partir de son premier lundi.
+fn season_steps(status: SeasonStatus, preseason_first: Option<&str>, today: &str) -> Vec<(&'static str, &'static str)> {
+    let mut labels = vec!["Brouillon", "Inscriptions"];
+    if preseason_first.is_some() {
+        labels.push("Pré-saison");
+    }
+    labels.extend(["En cours", "Terminée"]);
+    let current = match status {
+        SeasonStatus::Draft => 0,
+        // Dates `AAAA-MM-JJ` : l'ordre du texte est l'ordre chronologique.
+        SeasonStatus::Registration => 1 + usize::from(preseason_first.is_some_and(|d| d <= today)),
+        SeasonStatus::Running => labels.len() - 2,
+        SeasonStatus::Finished => labels.len() - 1,
+    };
+    let state = |i: usize| match i.cmp(&current) {
+        std::cmp::Ordering::Less => "done",
+        std::cmp::Ordering::Equal => "current",
+        std::cmp::Ordering::Greater => "todo",
+    };
+    labels.into_iter().enumerate().map(|(i, l)| (l, state(i))).collect()
 }
 
 /// Configuration de la pré-saison (#25) ; ses semaines ont leur page (`preseason_weeks`).
@@ -385,7 +409,11 @@ async fn season_page(
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     let preseason = preseason_view(state, &overview).await?;
-    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, start, preseason, error }))
+    let tz = jiff::tz::TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date().to_string();
+    let first = preseason.config.as_ref().map(|c| c.first_monday.as_str());
+    let steps = season_steps(overview.season.status, first, &today);
+    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, start, preseason, steps, error }))
 }
 
 pub async fn season(
@@ -980,6 +1008,21 @@ pub async fn semaine_post(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn etape_courante_de_la_saison() {
+        let current = |s, first| {
+            let steps = season_steps(s, first, "2027-01-10");
+            assert_eq!(steps.iter().filter(|x| x.1 == "current").count(), 1);
+            steps.into_iter().find(|x| x.1 == "current").unwrap().0
+        };
+        assert_eq!(current(SeasonStatus::Draft, None), "Brouillon");
+        assert_eq!(current(SeasonStatus::Registration, None), "Inscriptions");
+        assert_eq!(current(SeasonStatus::Registration, Some("2027-01-11")), "Inscriptions");
+        assert_eq!(current(SeasonStatus::Registration, Some("2027-01-04")), "Pré-saison");
+        assert_eq!(current(SeasonStatus::Running, Some("2027-01-04")), "En cours");
+        assert_eq!(current(SeasonStatus::Finished, None), "Terminée");
+    }
 
     #[test]
     fn tirage_sans_doublon_modes_conserves() {

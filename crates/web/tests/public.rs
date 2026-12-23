@@ -199,7 +199,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "Passage Turbot",
         "Pont Esturgeon",
         "Bans et picks",
-        "joueurAlpha</a> (capitaine)",
+        "<span>joueurAlpha</span><small>Capitaine</small>",
         "Ban",
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
@@ -217,7 +217,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "{html}"
     );
     let (_, html) = w.get("/saisons").await;
-    assert!(html.contains("Hiver") && html.contains("(En cours)") && html.contains("<title>Saisons"), "{html}");
+    assert!(html.contains("Hiver") && html.contains("En cours") && html.contains("<title>Saisons"), "{html}");
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

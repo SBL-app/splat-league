@@ -1,17 +1,16 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
+{% import "components/icon.html" as ic %}
 {% block content %}
-{% call ui::page_header("Mon espace") %}{% endcall %}
-<p>Compte Discord : {{ discord_username }}</p>
-<p>Pseudo en jeu :
-  {% if let Some(c) = current %}<strong>{{ c }}</strong>{% else %}non déclaré{% endif %}
-</p>
-<p><a href="/joueurs/{{ user_id }}">Ma page publique</a></p>
-
+{% let declared = current.as_deref().unwrap_or("non déclaré") %}
+{% let subtitle = format!("Compte Discord : {}. Pseudo en jeu : {}.", self.discord_username, declared) %}
+{% call ui::page_header(title="Mon espace", subtitle=subtitle.as_str(), with_actions=true) %}<a href="/joueurs/{{ user_id }}">Ma page publique</a>{% endcall %}
+<div class="columns">
+{% call ui::card(accent=current.is_none()) %}
 <h2>Déclarer mon pseudo en jeu</h2>
 <form method="post" action="/moi">
-  {% if let Some(n) = notice %}<p class="form-ok" role="status">{{ n }}</p>{% endif %}
+  {% if let Some(n) = notice %}<p class="notice" role="status">{{ n }}</p>{% endif %}
   <div class="field">
     <label for="in_game_name">Pseudo en jeu</label>
     <input id="in_game_name" name="in_game_name" value="{{ value }}" required maxlength="15" autocomplete="off" placeholder="nom#1234"
@@ -20,22 +19,28 @@
     {% if let Some(e) = error %}<p id="in_game_name_error" class="field-error" role="alert">{{ e }}</p>{% endif %}
   </div>
   {% if !return_to.is_empty() %}<input type="hidden" name="returnTo" value="{{ return_to }}">{% endif %}
-  <button type="submit">Déclarer mon pseudo</button>
+  {% call ui::button() %}Déclarer mon pseudo{% endcall %}
 </form>
+{% endcall %}
 
+{% call ui::card() %}
 <h2>Mes équipes</h2>
-{% if teams.is_empty() && reregistrable.is_empty() %}<p>Tu n'es dans aucune équipe pour le moment.</p>{% endif %}
-<ul class="me-teams">
+{% if teams.is_empty() && reregistrable.is_empty() %}<p>Tu n'es dans aucune équipe pour le moment.</p>{% else %}
+<ul class="list">
   {% for t in teams %}
-  <li><a href="{{ t.manage_url }}">{{ t.name }}</a> — {{ t.season }} {% call data::season_status_badge(t.status) %}{% endcall %}{% if t.is_captain %} (capitaine){% endif %}</li>
+  <li><span><a class="name" href="{{ t.manage_url }}">{{ t.name }}</a> <small>{{ t.season }}{% if t.is_captain %}, capitaine{% endif %}</small></span> {% call data::season_status_badge(t.status) %}{% endcall %}</li>
   {% endfor %}
   {% for r in reregistrable %}
-  <li>{{ r.name }} <a class="btn btn-secondary" href="{{ r.url }}">Réinscrire</a></li>
+  <li><span class="name">{{ r.name }}</span> <a class="btn btn-secondary" href="{{ r.url }}">Réinscrire</a></li>
   {% endfor %}
 </ul>
-<p><a class="btn btn-primary" href="/mon-equipe/nouvelle">Créer une équipe</a></p>
+{% endif %}
+<p><a class="btn btn-secondary" href="/mon-equipe/nouvelle">{% call ic::icon("plus") %}{% endcall %} Créer une équipe</a></p>
+{% endcall %}
+</div>
 
-<h2>Demandes</h2>
+{% call ui::card() %}
+<h2>{% call ic::icon("inbox", class="icon-accent") %}{% endcall %} Demandes</h2>
 {% call ui::form_error(message=move_error.as_deref().unwrap_or("")) %}{% endcall %}
 {% if requests.is_empty() %}<p>Aucune demande en attente de ta réponse.</p>{% else %}
 {% call data::table(caption="Demandes de mouvement") %}
@@ -46,7 +51,7 @@
     <td>{{ r.when }}</td><td>{{ r.kind }}</td><td>{{ r.from }}</td><td>{{ r.to }}</td>
     <td>{% call data::move_status_badge(r.status) %}{% endcall %}</td>
     <td>
-      <form method="post" action="/moi/mouvements/{{ r.id }}">
+      <form method="post" action="/moi/mouvements/{{ r.id }}" class="actions">
         {% call ui::button(name="accept", value="true") %}Accepter{% endcall %}
         {% call ui::button(variant="danger", name="accept", value="false") %}Refuser{% endcall %}
       </form>
@@ -57,27 +62,32 @@
 {% endcall %}
 {% endif %}
 
+{% endcall %}
+
 {% if !challenges.is_empty() %}
+{% call ui::card() %}
 <h2>Défis reçus</h2>
-<ul>
+<ul class="list">
   {% for c in challenges %}<li>{{ c.challenger }} défie ton équipe — <a href="/mon-equipe/inscription/{{ c.season_team_id }}#matchs-libres">répondre</a></li>{% endfor %}
 </ul>
+{% endcall %}
 {% endif %}
 
-<h2>Créneaux à traiter</h2>
+<div class="columns">
+{% call ui::card() %}
+<h2>{% call ic::icon("clock", class="icon-accent") %}{% endcall %} Créneaux à traiter</h2>
 {% if slots.is_empty() %}<p>Aucun créneau en attente de ta réponse.</p>{% else %}
-<ul>
+<ul class="list">
   {% for s in slots %}<li>{{ s.text }} — <a href="/matchs/{{ s.match_id }}">voir le match</a></li>{% endfor %}
 </ul>
 {% endif %}
 
-<h2>Historique</h2>
+{% endcall %}
+{% call ui::card() %}
+<h2>{% call ic::icon("user", class="icon-accent") %}{% endcall %} Historique</h2>
 {% if history.is_empty() %}<p>Aucun pseudo déclaré pour le moment.</p>{% else %}
-<table class="me-history">
-  <thead><tr><th>Pseudo</th><th>Depuis</th></tr></thead>
-  <tbody>
-    {% for h in history %}<tr><td>{{ h.name }}</td><td>{{ h.since }}</td></tr>{% endfor %}
-  </tbody>
-</table>
+<ul class="list">{% for h in history %}<li><strong>{{ h.name }}</strong> depuis {{ h.since }}</li>{% endfor %}</ul>
 {% endif %}
+{% endcall %}
+</div>
 {% endblock %}

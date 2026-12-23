@@ -10,7 +10,7 @@
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 {% if can_join %}
 {% if let Some(link) = name_link %}
-<p class="team-notice" role="status">Déclare d'abord ton pseudo en jeu, tu reviendras ensuite ici : <a href="{{ link }}">déclarer mon pseudo</a>.</p>
+<p class="notice" role="status">Déclare d'abord ton pseudo en jeu, tu reviendras ensuite ici : <a href="{{ link }}">déclarer mon pseudo</a>.</p>
 {% else %}
 <form method="post" action="/invitations/{{ token }}">
   {% call ui::button() %}Rejoindre{% endcall %}

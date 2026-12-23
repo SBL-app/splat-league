@@ -149,13 +149,13 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ### Interface
 
-- **Identité** : nom affiché « Splatoon Baguette League » (« SBL » sur petit écran), logo SBL de l'ancien site, inchangé. Pied de page : « site non officiel, non affilié à Nintendo ».
-- **Direction visuelle** : identité de l'ancien site (fond très sombre, dégradé violet → cyan, police Outfit, podium or / argent / bronze) avec la sobriété de sendou.ink (tableaux denses, effets limités).
+- **Identité** : nom affiché « Splatoon Baguette League » (« SBL » sur petit écran), logo « SBL » en Big Shoulders Display, Citron vert. Pied de page : « site non officiel, non affilié à Nintendo ».
+- **Direction visuelle** : charte de la ligue (`docs/charte-graphique.md`) : violets et Citron vert, plaques inclinées, bandes diagonales dans les en-têtes, ni arrondi ni ombre. Elle remplace l'identité de l'ancien site.
 - **Thèmes** : clair et sombre, bascule dans la barre du haut ; sans choix, le thème suit la préférence du système. Le choix est mémorisé dans un cookie.
 - **Navigation** : barre en haut ; menu repliable sur mobile. Un lien n'apparaît que si sa page existe.
-- **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Police Outfit hébergée par le site, aucun service tiers de polices.
+- **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Polices Big Shoulders Display et Barlow hébergées par le site, aucun service tiers de polices.
 - **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
-- **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut colorés, fil d'Ariane (Saisons › Saison › Division), podium dans les classements.
+- **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut, fil d'Ariane (Saisons › Saison › Division).
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
 - **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.

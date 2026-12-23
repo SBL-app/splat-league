@@ -5,7 +5,7 @@
 {% call ui::page_header(title="Équipe réinscrite") %}{% endcall %}
 {% call ui::card() %}
 <p>L'équipe est inscrite. Ces joueurs de l'ancien roster n'ont pas été repris :</p>
-<ul class="team-skipped">
+<ul>
   {% for s in skipped %}<li>{{ s.name }} : {{ s.reason }}</li>{% endfor %}
 </ul>
 <p><a class="btn btn-primary" href="/mon-equipe/inscription/{{ season_team_id }}">Gérer l'équipe</a></p>

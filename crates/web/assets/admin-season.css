@@ -1,19 +1,22 @@
-/* Administration d'une saison : section pré-saison (#25). */
-.season-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.preseason-admin { margin-block: var(--space-5); }
-.preseason-reason { color: var(--color-text-muted); font-size: 0.875rem; }
-.preseason-admin .preseason-check, .preseason-week .preseason-check { display: flex; align-items: center; gap: var(--space-2); }
+/* Administration d'une saison : réglages, pré-saison (#25), divisions. */
+.season-status { margin-bottom: var(--space-5); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--space-2) var(--space-5); margin-block: var(--space-4); }
+.division-admin { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-5); margin-bottom: var(--space-3); padding: var(--space-4); background: var(--color-surface); }
+.division-admin .division-rank { min-width: 3.5rem; }
+.division-admin .inline-form > label { flex: 1 1 8rem; min-width: 0; }
+.division-admin .inline-form > .division-admin-rank { flex: 0 0 5rem; }
+.division-admin input { width: 100%; min-width: 0; }
+.division-admin .list { margin-block: var(--space-3) 0; }
+.division-admin h4 { margin-top: 0; }
+.division-admin-foot, .division-admin > .error { grid-column: 1 / -1; margin: 0; }
+.division-admin-foot { justify-content: flex-end; padding-top: var(--space-3); border-top: 1px solid var(--color-line); }
+.division-new { margin-top: var(--space-3); padding: var(--space-4); background: var(--color-empty); }
+@media (max-width: 767px) { .division-admin { grid-template-columns: minmax(0, 1fr); } }
 /* Semaines de pré-saison (#225). */
-.preseason-week { margin-bottom: var(--space-5); scroll-margin-top: calc(var(--topbar-height) + var(--space-4)); }
-.preseason-week h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: 0; }
-.preseason-missing { color: var(--color-warning); }
-.preseason-warnings { margin-block: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-warning); border-radius: var(--radius-control); background: color-mix(in srgb, var(--color-warning) 10%, transparent); }
-.preseason-warnings ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
-.preseason-matches { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
-.preseason-matches li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--color-border); }
-.preseason-swap { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
-.preseason-swap label { display: grid; gap: var(--space-1); flex: 1 1 12rem; max-width: 20rem; font-weight: 600; }
-.preseason-swap select { width: 100%; padding: var(--space-2) var(--space-3); }
-.preseason-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-5); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
-.preseason-actions > * { display: grid; gap: var(--space-2); justify-items: start; }
+.preseason-week { scroll-margin-top: calc(var(--topbar-height) + var(--space-4)); }
+.preseason-week h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.preseason-reason { color: var(--color-text-muted); }
+.preseason-swap label { flex: 1 1 12rem; max-width: 20rem; }
+.preseason-swap select { width: 100%; }
+.preseason-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
 .preseason-swap + .field-hint { margin-top: var(--space-3); }

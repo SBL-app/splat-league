@@ -1,0 +1,16 @@
+{# Semaines d'une division ou de la pré-saison : `weeks` (public::ScheduleWeekView), `user`, `empty_week`. #}
+{% import "components/season.html" as season %}
+{% for w in weeks %}
+<section class="schedule-week{% if w.current %} is-current{% endif %}">
+  <div class="schedule-week-head">
+    <h3>{{ w.label }}</h3>
+    {% if w.current %}<p><strong>(semaine en cours)</strong></p>{% endif %}
+    <p>{{ w.period }}</p>
+  </div>
+  <div class="schedule-matches">
+    {% for r in w.rows %}{% call season::match_row(r, user.is_some()) %}{% endcall %}{% endfor %}
+    {% if let Some(t) = w.rest %}<p><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a> : Au repos cette semaine</p>{% endif %}
+    {% if w.rows.is_empty() && w.rest.is_none() %}<p>{{ empty_week }}</p>{% endif %}
+  </div>
+</section>
+{% endfor %}

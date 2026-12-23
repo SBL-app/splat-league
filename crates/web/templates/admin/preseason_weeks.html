@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% import "components/admin.html" as nav %}
 {% block head %}<link rel="stylesheet" href="/admin-season.css">{% endblock %}
 {% block content %}
 {% let sid = overview.season.id %}
-<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › Pré-saison</nav>
-<h1>Semaines de pré-saison — {{ overview.season.name }}</h1>
-{% if let Some(m) = done %}<p role="status" class="form-ok">{{ m }}</p>{% endif %}
+{% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Pré-saison") %}
+{% call ui::page_header("Semaines de pré-saison", overview.season.name.as_str(), crumbs) %}{% endcall %}
+{% call nav::season_tabs(sid, "Semaines de pré-saison") %}{% endcall %}
+{% if let Some(m) = done %}<p class="notice" role="status">{{ m }}</p>{% endif %}
 {% if let Some((0, e)) = error %}{% call ui::form_error(message=e) %}{% endcall %}{% endif %}
 {% if !enabled %}
 {% call ui::empty_state() %}La pré-saison n'est pas activée. <a href="/admin/saisons/{{ sid }}#pre-saison">Activer la pré-saison</a>{% endcall %}
@@ -23,35 +26,35 @@
 {% let (label, variant) = c.badge() %}
 {% let base = format!("/admin/saisons/{}/pre-saison/semaines/{}", sid, w.index) %}
 <section class="card preseason-week" id="semaine-{{ w.index }}" aria-labelledby="titre-{{ w.index }}">
-  <h2 id="titre-{{ w.index }}">Semaine {{ w.index }} <span class="badge badge-{{ variant }}">{{ label }}</span></h2>
+  <h2 id="titre-{{ w.index }}">Semaine {{ w.index }} {% call data::status_badge(variant) %}{{ label }}{% endcall %}</h2>
   <p class="preseason-reason">{{ c.starts }} → {{ c.ends }}{% if w.free_matches > 0 %} — {{ w.free_matches }} match(s) libre(s){% endif %}</p>
   {% if let Some((n, e)) = error %}{% if *n == w.index %}{% call ui::form_error(message=e) %}{% endcall %}{% endif %}{% endif %}
 
-  <p>Cartes imposées : {% if w.maps_ready %}<strong>définies</strong>{% else %}<strong class="preseason-missing">à définir</strong>{% endif %} —
+  <p>Cartes imposées : {% if w.maps_ready %}<strong>définies</strong>{% else %}<strong>à définir</strong>{% endif %} —
     <a href="{{ base }}">{% if w.maps_ready %}Voir ou modifier{% else %}Définir{% endif %} les cartes de la semaine {{ w.index }}</a></p>
 
   {% if !w.warnings.is_empty() %}
-  <div class="preseason-warnings">
+  <div class="notice">
     <strong>À vérifier</strong>
     <ul>{% for m in w.warnings %}<li>{{ m }}{% if m.starts_with(preseason::UNSEEDED_WARNING) %} — <a href="/admin/saisons/{{ sid }}/placement?vue=avant">ajouter à la pré-saison</a>{% endif %}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 
   {% if !w.matches.is_empty() %}
-  <ul class="preseason-matches">
+  <ul class="list">
     {% for m in w.matches %}
     <li><span><strong>{{ m.team_a }}</strong> – <strong>{{ m.team_b }}</strong></span>
-      <span class="badge badge-{% if m.intent == splat_db::MatchIntent::TestLimit %}info{% else %}neutral{% endif %}">{{ c.intent(m) }}</span>
+      <span>{{ c.intent(m) }}</span>
       {% if c.published() %}<span class="preseason-reason">{{ c.status(m) }}</span>{% endif %}</li>
     {% endfor %}
-    {% if let Some((_, team)) = w.rest %}<li><span><strong>{{ team }}</strong></span> <span class="badge badge-neutral">Au repos</span></li>{% endif %}
+    {% if let Some((_, team)) = w.rest %}<li><span><strong>{{ team }}</strong></span> <span>Au repos</span></li>{% endif %}
   </ul>
   {% else if c.draft() %}<p>Aucun match proposé.</p>
   {% endif %}
 
   {% let teams = w.swappable() %}
   {% if !teams.is_empty() %}
-  <form method="post" action="{{ base }}/echanger" class="preseason-swap">
+  <form method="post" action="{{ base }}/echanger" class="inline-form preseason-swap">
     {% for (name, text) in [("team_a", "Échanger"), ("team_b", "avec")] %}
     <label>{{ text }}
       <select name="{{ name }}" required>

@@ -5,7 +5,7 @@
   Les paramètres texte valent "" quand ils sont absents ; aucun composant ne lit la base.
 #}
 
-{# Card — tag : "section" (défaut), "article" ou "div" ; accent : filet gauche ; class : classes en plus. #}
+{# Card — tag : "section" (défaut), "article" ou "div" ; accent : filet en haut ; class : classes en plus. #}
 {% macro card(tag="section", accent=false, class="") %}
 <{{ tag }} class="card{% if accent %} card-accent{% endif %}{% if !class.is_empty() %} {{ class }}{% endif %}">{{ caller() }}</{{ tag }}>
 {% endmacro %}
@@ -25,9 +25,9 @@
       {% if loop.last %}
       <span aria-current="page">{{ item.label }}</span>
       {% else if let Some(to) = item.to %}
-      <a href="{{ to }}">{{ item.label }}</a><span class="breadcrumbs-sep" aria-hidden="true">›</span>
+      <a href="{{ to }}">{{ item.label }}</a><span class="breadcrumbs-sep" aria-hidden="true">/</span>
       {% else %}
-      <span>{{ item.label }}</span><span class="breadcrumbs-sep" aria-hidden="true">›</span>
+      <span>{{ item.label }}</span><span class="breadcrumbs-sep" aria-hidden="true">/</span>
       {% endif %}
     </li>
     {% endfor %}
@@ -36,15 +36,13 @@
 {% endmacro %}
 
 {# PageHeader — un seul <h1> par page. crumbs : &[BreadcrumbItem] (défaut `splat_web::ui::NO_CRUMBS` : pas de fil d'Ariane) ;
-   with_actions=true : le bloc de l'appel est affiché à droite du titre (boutons, liens). #}
+   with_actions=true : le bloc de l'appel est affiché sous le titre (boutons, liens). #}
 {% macro page_header(title, subtitle="", crumbs=splat_web::ui::NO_CRUMBS, with_actions=false) %}
 <header class="page-header">
-  {% if !crumbs.is_empty() %}{% call breadcrumbs(crumbs) %}{% endcall %}{% endif %}
-  <div class="page-header-row">
-    <div class="page-header-text">
-      <h1 class="page-header-title">{{ title }}</h1>
-      {% if !subtitle.is_empty() %}<p class="page-header-subtitle">{{ subtitle }}</p>{% endif %}
-    </div>
+  <div class="page-header-text">
+    {% if !crumbs.is_empty() %}{% call breadcrumbs(crumbs) %}{% endcall %}{% endif %}
+    <h1 class="page-header-title">{{ title }}</h1>
+    {% if !subtitle.is_empty() %}<p class="page-header-subtitle">{{ subtitle }}</p>{% endif %}
     {% if with_actions %}<div class="page-header-actions">{{ caller() }}</div>{% endif %}
   </div>
 </header>

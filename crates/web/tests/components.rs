@@ -29,7 +29,7 @@ fn breadcrumbs_dernier_element_courant_sans_lien() {
     assert!(html.contains(r#"<span aria-current="page">Saison 1</span>"#));
     assert_eq!(html.matches("<a ").count(), 2);
     assert_eq!(html.matches(r#"aria-current="page""#).count(), 1);
-    assert_eq!(html.matches(r#"aria-hidden="true">›"#).count(), 2);
+    assert_eq!(html.matches(r#"aria-hidden="true">/"#).count(), 2);
 }
 
 tpl!(Header { crumbs: &'a [BreadcrumbItem], with_actions: bool }, r#"{% import "components/layout.html" as ui %}{% call ui::page_header(title="Saisons", subtitle="Toutes les saisons", crumbs=crumbs, with_actions=with_actions) %}<a class="btn" href="/x">Créer</a>{% endcall %}"#);
