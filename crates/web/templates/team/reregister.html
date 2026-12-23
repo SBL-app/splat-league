@@ -7,7 +7,7 @@
 {% call ui::empty_state() %}Aucune saison n'est ouverte aux inscriptions pour le moment.{% endcall %}
 {% else %}
 {% call ui::card() %}
-{% if let Some(link) = name_link %}<p class="team-notice" role="status">Déclare d'abord ton pseudo en jeu : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
+{% if let Some(link) = name_link %}<p class="notice" role="status">Déclare d'abord ton pseudo en jeu : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 <form method="post" action="/mon-equipe/reinscription/{{ team_id }}" class="team-form">
   {% call ui::field(label="Saison", for_id="season_id") %}
@@ -16,7 +16,7 @@
   </select>
   {% endcall %}
   <div class="field">
-    <label><input type="checkbox" name="copy_previous"{% if copy_previous %} checked{% endif %}> Reprendre le roster précédent</label>
+    <label class="check"><input type="checkbox" name="copy_previous"{% if copy_previous %} checked{% endif %}> Reprendre le roster précédent</label>
     <p class="field-hint">Les joueurs sans pseudo en jeu ou déjà dans une autre équipe de la saison ne sont pas repris.</p>
   </div>
   {% call ui::button() %}Réinscrire{% endcall %}

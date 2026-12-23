@@ -16,10 +16,13 @@ pub struct ErrorPage {
 /// Utilisateur affiché dans l'en-tête ; `needs_name` déclenche le bandeau « Déclare ton pseudo en jeu ».
 #[derive(Debug, Clone)]
 pub struct Viewer {
+    pub id: uuid::Uuid,
     pub name: String,
     pub needs_name: bool,
     /// Affichage seulement (entrée « Admin ») : l'accès reste protégé par `require_role`.
     pub staff: bool,
+    /// Affichage seulement (onglets du back-office).
+    pub admin: bool,
     /// Éléments de la file « à traiter » (staff seulement) : lien « À traiter (n) » de l'en-tête.
     pub to_process: Option<i64>,
 }
@@ -32,7 +35,14 @@ pub(crate) async fn viewer_of(state: &AppState, user: User) -> Result<Viewer, Ap
         (true, Ok(org)) => Some(splat_db::staff_queue::queue_count(&state.db, org.id).await?),
         _ => None,
     };
-    Ok(Viewer { name: user.discord_username, needs_name: current.is_none(), staff, to_process })
+    Ok(Viewer {
+        id: user.id,
+        name: user.discord_username,
+        needs_name: current.is_none(),
+        staff,
+        admin: user.roles.admin,
+        to_process,
+    })
 }
 
 pub(crate) async fn username(state: &AppState, jar: &CookieJar) -> Result<Option<Viewer>, AppError> {

@@ -1,6 +1,7 @@
+{% import "components/icon.html" as ic %}
 {% import "components/data.html" as data %}
-<section class="queue-section" aria-labelledby="queue-disputes">
-  <h2 id="queue-disputes">Litiges ({{ disputes.len() }})</h2>
+<section class="card queue-section" aria-labelledby="queue-disputes">
+  <h2 id="queue-disputes">{% call ic::icon("alert", class="icon-accent") %}{% endcall %} Litiges ({{ disputes.len() }})</h2>
   {% if disputes.is_empty() %}<p>Aucun litige ouvert.</p>{% else %}
   {% call data::table("Litiges ouverts") %}
   <thead><tr><th scope="col">Match</th><th scope="col">Division</th><th scope="col">Score soumis</th><th scope="col">Motif</th><th scope="col">Auteur</th><th scope="col"></th></tr></thead>
@@ -9,7 +10,7 @@
     <tr>
       <td>{% call data::status_badge("danger") %}Litige{% endcall %} {{ d.teams }}</td>
       <td>{{ d.division }}</td><td>{{ d.score }}</td><td>{{ d.reason }}</td><td>{{ d.by }}</td>
-      <td><span class="queue-actions"><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}/parties">Parties importées</a></span></td>
+      <td><span class="actions"><a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}">Traiter</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ d.match_id }}/parties">Parties importées</a></span></td>
     </tr>
     {% endfor %}
   </tbody>

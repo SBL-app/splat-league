@@ -1,0 +1,24 @@
+{#
+  Icônes au trait, décoratives : le texte à côté porte le sens.
+    {% import "components/icon.html" as ic %}
+    {% call ic::icon("clock") %}{% endcall %}
+#}
+{% macro icon(name, class="") %}
+<svg class="icon{% if !class.is_empty() %} {{ class }}{% endif %}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- match name -%}
+{%- when "clock" -%}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- when "chevron" -%}<path d="M9 5l7 7-7 7"/>
+{%- when "down" -%}<path d="M5 9l7 7 7-7"/>
+{%- when "user" -%}<circle cx="12" cy="8" r="4"/><path d="M5 21v-1a7 7 0 0 1 14 0v1"/>
+{%- when "inbox" -%}<path d="M3 4h18v16H3zM3 13h5l2 3h4l2-3h5"/>
+{%- when "trophy" -%}<path d="M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v2a4 4 0 0 0 4 4M17 5h4v2a4 4 0 0 1-4 4M12 14v6M8 21h8"/>
+{%- when "sliders" -%}<path d="M3 7h18M3 17h18M9 3v8M15 13v8"/>
+{%- when "alert" -%}<path d="M12 3L2 21h20zM12 10v5M12 18v.01"/>
+{%- when "scales" -%}<path d="M12 3v18M7 21h10M4 6h16M5 6l-3 8h6zM19 6l-3 8h6z"/>
+{%- when "swap" -%}<path d="M3 8h17M16 4l4 4-4 4M21 16H4M8 12l-4 4 4 4"/>
+{%- when "calendar" -%}<path d="M3 5h18v16H3zM3 10h18M8 2v5M16 2v5"/>
+{%- when "plus" -%}<path d="M12 5v14M5 12h14"/>
+{%- else -%}
+{%- endmatch -%}
+</svg>
+{% endmacro %}

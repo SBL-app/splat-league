@@ -1,26 +1,36 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/admin.html" as nav %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › Organisation</nav>
-<h1>Réglages de l'organisation</h1>
-{% if saved %}<p role="status">Réglages enregistrés.</p>{% endif %}
-{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
-<form method="post" action="/admin/organisation" class="stack">
-  <label>Nom <input name="name" value="{{ form.name }}" required></label>
-  <label>Fuseau horaire
-    <select name="timezone">
-      {% for tz in timezones %}<option value="{{ tz }}"{% if *tz == form.timezone %} selected{% endif %}>{{ tz }}</option>{% endfor %}
-    </select>
-  </label>
-  <small>Verrouillé tant qu'une saison est en inscription ou en cours.</small>
-  <label>Délai de pick/ban (secondes, 30 à 600) <input name="pickban_timeout_sec" type="number" min="30" max="600" value="{{ form.pickban_timeout_sec }}" required></label>
-  <label>Id du rôle admin <input name="admin_role_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.admin_role_id }}"></label>
-  <label>Id du rôle staff <input name="staff_role_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.staff_role_id }}"></label>
-  <label>Id du salon staff <input name="staff_channel_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.staff_channel_id }}"></label>
-  <details>
-    <summary>Comment copier un id Discord ?</summary>
-    <p>Dans Discord : Paramètres utilisateur › Avancés › activer le « Mode développeur ». Puis clic droit sur le rôle
-      (Paramètres du serveur › Rôles) ou sur le salon › « Copier l'identifiant ». Laisser vide pour désactiver.</p>
-  </details>
-  <button type="submit">Enregistrer</button>
+{% let crumbs = crate::ui::admin_crumbs("Organisation") %}
+{% call ui::page_header("Réglages de l'organisation", "", crumbs) %}{% endcall %}
+{% call nav::admin_tabs(user, "Réglages de l'organisation") %}{% endcall %}
+{% if saved %}<p class="notice" role="status">Réglages enregistrés.</p>{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+<form method="post" action="/admin/organisation">
+  <div class="columns">
+    <section class="card stack">
+      <h2>Organisation</h2>
+      <label>Nom <input name="name" value="{{ form.name }}" required></label>
+      {% call ui::field("Fuseau horaire", "timezone", hint="Verrouillé tant qu'une saison est en inscription ou en cours.") %}
+      <select id="timezone" name="timezone" aria-describedby="timezone-hint">
+        {% for tz in timezones %}<option value="{{ tz }}"{% if *tz == form.timezone %} selected{% endif %}>{{ tz }}</option>{% endfor %}
+      </select>
+      {% endcall %}
+      <label>Délai de pick/ban (secondes, 30 à 600) <input name="pickban_timeout_sec" type="number" min="30" max="600" value="{{ form.pickban_timeout_sec }}" required></label>
+    </section>
+    <section class="card stack">
+      <h2>Rôles et salon Discord</h2>
+      <label>Id du rôle admin <input name="admin_role_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.admin_role_id }}"></label>
+      <label>Id du rôle staff <input name="staff_role_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.staff_role_id }}"></label>
+      <label>Id du salon staff <input name="staff_channel_id" inputmode="numeric" pattern="[0-9]*" value="{{ form.staff_channel_id }}"></label>
+      <details>
+        <summary>Comment copier un id Discord ?</summary>
+        <p>Dans Discord : Paramètres utilisateur › Avancés › activer le « Mode développeur ». Puis clic droit sur le rôle
+          (Paramètres du serveur › Rôles) ou sur le salon › « Copier l'identifiant ». Laisser vide pour désactiver.</p>
+      </details>
+    </section>
+  </div>
+  <p>{% call ui::button() %}Enregistrer{% endcall %}</p>
 </form>
 {% endblock %}

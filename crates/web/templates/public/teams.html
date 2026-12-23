@@ -4,11 +4,11 @@
 {% block title %}Équipes{% endblock %}
 {% block head %}<meta name="description" content="Annuaire des équipes de la ligue.">{% endblock %}
 {% block content %}
-<div class="page-teams">
 {% call ui::page_header("Équipes", "", crumbs) %}{% endcall %}
-<form method="get" action="/equipes" role="search" class="page-teams-search">
-  <label for="q">Rechercher une équipe</label>
-  <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off">
+<form method="get" action="/equipes" role="search" class="inline-form page-search">
+  {% call ui::field("Rechercher une équipe", "q") %}
+  <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off" placeholder="Nom de l'équipe">
+  {% endcall %}
   {% call ui::button() %}Filtrer{% endcall %}
 </form>
 {% if teams.is_empty() %}{% call ui::empty_state() %}{% if q.is_empty() %}Aucune équipe pour le moment.{% else %}Aucune équipe ne correspond à « {{ q }} ».{% endif %}{% endcall %}{% else %}
@@ -17,7 +17,7 @@
   <tbody>
     {% for t in teams %}
     <tr>
-      <td><a href="/equipes/{{ t.id }}">{{ t.name }}</a></td>
+      <td><a class="name" href="/equipes/{{ t.id }}">{{ t.name }}</a></td>
       <td>{% if let Some(s) = t.last_season %}<a href="/saisons/{{ s.id }}">{{ s.name }}</a>{% else %}–{% endif %}</td>
       <td>{% if let Some(d) = t.last_division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}–{% endif %}</td>
     </tr>
@@ -25,5 +25,4 @@
   </tbody>
 {% endcall %}
 {% endif %}
-</div>
 {% endblock %}

@@ -11,7 +11,8 @@ use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::public::{
     DivisionSchedule, HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, TeamRef,
-    division_schedule, home_summary, match_page, player_page, season_page, team_page, teams_directory,
+    division_schedule, home_summary, match_page, player_page, season_page, season_weeks, team_page, teams_by_division,
+    teams_directory,
 };
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
@@ -87,6 +88,11 @@ fn week_label(index: i32, kind: WeekKind) -> String {
     }
 }
 
+/// `du lun. 12/01 au dim. 18/01`
+fn week_period(starts_at: &Ts, ends_at: &Ts, tz: &TimeZone) -> String {
+    format!("du {} au {}", fmt_date(starts_at, tz), fmt_date(ends_at, tz))
+}
+
 fn stage_label(id: &str) -> String {
     splat_core::splatoon::stage_name(id).unwrap_or(id).to_string()
 }
@@ -101,6 +107,84 @@ fn home_crumb() -> BreadcrumbItem {
     BreadcrumbItem::link("Accueil", "/")
 }
 
+// ---------- Saison en résumé (accueil, liste des saisons, administration) ----------
+
+/// Semaine régulière de la barre d'avancement.
+pub struct ProgressWeek {
+    pub(crate) label: String,
+    /// `12/01 au 18/01`
+    pub(crate) period: String,
+    pub(crate) started: bool,
+}
+
+pub struct Progress {
+    pub(crate) weeks: Vec<ProgressWeek>,
+}
+
+impl Progress {
+    pub(crate) fn started(&self) -> usize {
+        self.weeks.iter().filter(|w| w.started).count()
+    }
+    pub(crate) fn percent(&self) -> usize {
+        crate::ui::percent(self.started(), self.weeks.len())
+    }
+}
+
+pub struct DivisionTeams {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) rank: i32,
+    pub(crate) teams: Vec<TeamName>,
+}
+
+impl DivisionTeams {
+    pub(crate) fn count(&self) -> String {
+        format!("{} équipe{}", self.teams.len(), if self.teams.len() > 1 { "s" } else { "" })
+    }
+}
+
+pub struct SeasonCard {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) status: SeasonStatus,
+    /// Saison en cours seulement.
+    pub(crate) progress: Option<Progress>,
+    pub(crate) divisions: Vec<DivisionTeams>,
+}
+
+pub(crate) async fn season_cards(
+    state: &AppState,
+    seasons: Vec<SeasonWithDivisions>,
+    tz: &TimeZone,
+) -> Result<Vec<SeasonCard>, AppError> {
+    let ids: Vec<Uuid> = seasons.iter().map(|s| s.id).collect();
+    let mut teams = teams_by_division(&state.db, &ids).await?;
+    let now = Timestamp::now();
+    let day = |t: &Ts| zoned(t, tz).strftime("%d/%m").to_string();
+    let mut cards = vec![];
+    for s in seasons {
+        let progress = if s.status == SeasonStatus::Running {
+            let weeks = season_weeks(&state.db, s.id).await?.into_iter().filter(|w| w.kind == WeekKind::Regular);
+            let weeks = weeks.map(|w| ProgressWeek {
+                label: week_label(w.index, w.kind),
+                period: format!("{} au {}", day(&w.starts_at), day(&w.ends_at)),
+                started: w.starts_at.to_jiff() <= now,
+            });
+            Some(Progress { weeks: weeks.collect() }).filter(|p| !p.weeks.is_empty())
+        } else {
+            None
+        };
+        let divisions = s.divisions.into_iter().map(|d| DivisionTeams {
+            teams: teams.remove(&d.id).unwrap_or_default(),
+            id: d.id,
+            name: d.name,
+            rank: d.rank,
+        });
+        cards.push(SeasonCard { id: s.id, name: s.name, status: s.status, progress, divisions: divisions.collect() });
+    }
+    Ok(cards)
+}
+
 // ---------- Accueil ----------
 
 #[derive(Template)]
@@ -109,6 +193,9 @@ struct Home {
     user: Option<Viewer>,
     organization: String,
     summary: HomeSummary,
+    running: Option<SeasonCard>,
+    /// Prochain match de la première division : (titre, semaine, match).
+    next_match: Option<(String, String, ScheduleRow)>,
     /// Inscriptions : (fermées ?, date de fermeture automatique).
     closes: Option<(bool, String)>,
 }
@@ -120,7 +207,35 @@ pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
     let closes_at = summary.registration.as_ref().and_then(|s| s.closes_at);
     let closes = closes_at.map(|at| (at <= now, fmt_datetime(&splat_db::ts(at), &tz)));
-    Ok(render(&Home { user: username(&state, &jar).await?, organization: org.name, summary, closes }))
+    let running = match &summary.running {
+        Some(r) => {
+            let mut seasons = list_seasons_with_divisions(&state.db, org.id).await?;
+            seasons.retain(|s| s.id == r.id);
+            season_cards(&state, seasons, &tz).await?.pop()
+        }
+        None => None,
+    };
+    let next_match = match running.as_ref().and_then(|s| s.divisions.first()) {
+        Some(d) => division_schedule(&state.db, d.id).await?.and_then(|s| next_match(&d.name, s, now, &tz)),
+        None => None,
+    };
+    let user = username(&state, &jar).await?;
+    Ok(render(&Home { user, organization: org.name, summary, running, next_match, closes }))
+}
+
+/// Premier match sans résultat d'une semaine non terminée.
+fn next_match(
+    division: &str,
+    schedule: DivisionSchedule,
+    now: Timestamp,
+    tz: &TimeZone,
+) -> Option<(String, String, ScheduleRow)> {
+    let weeks = schedule.weeks.into_iter().filter(|w| w.ends_at.to_jiff() >= now);
+    weeks.into_iter().find_map(|w| {
+        let week = format!("{}, {}", week_label(w.index, w.kind), week_period(&w.starts_at, &w.ends_at, tz));
+        let m = w.matches.into_iter().find(|m| m.score.is_none() && m.status != MatchStatus::NotPlayed)?;
+        Some((format!("Prochain match : {division}"), week, schedule_row(m, tz)))
+    })
 }
 
 // ---------- Saisons ----------
@@ -130,21 +245,18 @@ pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<
 struct Seasons {
     user: Option<Viewer>,
     crumbs: Vec<BreadcrumbItem>,
-    seasons: Vec<(SeasonWithDivisions, &'static str)>,
+    seasons: Vec<SeasonCard>,
 }
 
 pub async fn seasons(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
     let org = current_organization(&state).await?;
-    let seasons = list_seasons_with_divisions(&state.db, org.id)
-        .await?
-        .into_iter()
-        .filter(|s| s.status != SeasonStatus::Draft)
-        .map(|s| (s.status.label(), s))
-        .map(|(l, s)| (s, l));
+    let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let mut seasons = list_seasons_with_divisions(&state.db, org.id).await?;
+    seasons.retain(|s| s.status != SeasonStatus::Draft);
     Ok(render(&Seasons {
         user: username(&state, &jar).await?,
         crumbs: vec![home_crumb(), BreadcrumbItem::current("Saisons")],
-        seasons: seasons.collect(),
+        seasons: season_cards(&state, seasons, &tz).await?,
     }))
 }
 
@@ -198,10 +310,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         .collect();
     let weeks = weeks
         .into_iter()
-        .map(|w| WeekView {
-            label: week_label(w.index, w.kind),
-            period: format!("du {} au {}", fmt_date(&w.starts_at, &tz), fmt_date(&w.ends_at, &tz)),
-        })
+        .map(|w| WeekView { label: week_label(w.index, w.kind), period: week_period(&w.starts_at, &w.ends_at, &tz) })
         .collect();
     Ok(render(&Season {
         user: username(&state, &jar).await?,
@@ -217,16 +326,16 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
 
 // ---------- Division ----------
 
-struct ScheduleRow {
+pub struct ScheduleRow {
     id: Uuid,
     team_a: String,
     team_a_id: Uuid,
     team_b: String,
     team_b_id: Uuid,
-    when: String,
+    /// `None` : pas encore planifié.
+    when: Option<String>,
     score: String,
-    status: &'static str,
-    match_status: MatchStatus,
+    status: MatchStatus,
     postponed: bool,
     free: bool,
 }
@@ -263,10 +372,9 @@ fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
         team_a_id: m.team_a.team_id,
         team_b: m.team_b.name,
         team_b_id: m.team_b.team_id,
-        when: m.scheduled_at.map(|t| fmt_datetime(&t, tz)).unwrap_or_else(|| "à planifier".into()),
+        when: m.scheduled_at.map(|t| fmt_datetime(&t, tz)),
         score: m.score.map(|s| format!("{} – {}", s.a, s.b)).unwrap_or_else(|| "–".into()),
-        status: match_status_label(m.status),
-        match_status: m.status,
+        status: m.status,
         postponed: m.postponed,
         free: m.free,
     }
@@ -279,7 +387,7 @@ fn schedule_weeks(schedule: DivisionSchedule, tz: &TimeZone) -> Vec<ScheduleWeek
         .into_iter()
         .map(|w| ScheduleWeekView {
             label: week_label(w.index, w.kind),
-            period: format!("du {} au {}", fmt_date(&w.starts_at, tz), fmt_date(&w.ends_at, tz)),
+            period: week_period(&w.starts_at, &w.ends_at, tz),
             current: w.starts_at.to_jiff() <= now && now <= w.ends_at.to_jiff(),
             rows: w.matches.into_iter().map(|m| schedule_row(m, tz)).collect(),
             rest: w.rest,
@@ -438,7 +546,7 @@ pub(crate) async fn match_page_html(
             BreadcrumbItem::current("Match"),
         ],
         title: format!("{} contre {}", m.team_a.name, m.team_b.name),
-        subtitle: format!("{} – {}", m.division.name, m.season.name),
+        subtitle: format!("{}, {}", m.division.name, m.season.name),
         team_a: m.team_a.name.clone(),
         team_b: m.team_b.name.clone(),
         status: match_status_label(m.status),
@@ -532,6 +640,13 @@ struct Team {
     user: Option<Viewer>,
     crumbs: Vec<BreadcrumbItem>,
     t: TeamPage,
+}
+
+impl Team {
+    /// Joueurs qui n'ont pas quitté l'équipe.
+    fn active(&self, roster: &[splat_db::public::RosterLine]) -> usize {
+        roster.iter().filter(|p| p.left_at.is_none()).count()
+    }
 }
 
 pub async fn team(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {

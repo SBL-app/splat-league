@@ -4,9 +4,8 @@
 {% block title %}{{ standings.division.name }} – {{ standings.division.season_name }}{% endblock %}
 {% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">{% endblock %}
 {% block content %}
-<div class="page-division">
 {% call ui::page_header(standings.division.name, standings.division.season_name, crumbs) %}{% endcall %}
-{% call data::table("Classement") %}
+{% call data::table(caption="Classement", class="table-num") %}
   <thead>
     <tr>
       <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Joués</th><th scope="col">Victoires</th><th scope="col">Défaites</th><th scope="col">Points</th>
@@ -15,33 +14,15 @@
   </thead>
   <tbody>
     {% for r in rows %}{% let l = r.line %}
-    <tr class="{{ splat_web::ui::podium_row_class(*r.rank) }}">
-      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
-      <td>{{ l.row.points }}</td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
+    <tr>
+      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
+      <td><strong>{{ l.row.points }}</strong></td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>
     {% endfor %}
   </tbody>
 {% endcall %}
 <h2>Calendrier et résultats</h2>
 {% if weeks.is_empty() %}{% call ui::empty_state() %}Calendrier pas encore publié.{% endcall %}{% endif %}
-{% for w in weeks %}
-<section class="division-week{% if w.current %} division-week-current{% endif %}">
-  <h3>{{ w.label }}{% if w.current %} <strong>(semaine en cours)</strong>{% endif %}</h3>
-  {% call data::table(label=w.label.as_str()) %}
-    <thead><tr><th scope="col">Équipe A</th><th scope="col">Équipe B</th><th scope="col">Heure</th><th scope="col">Score</th><th scope="col">Statut</th><th scope="col">Match</th></tr></thead>
-    <tbody>
-      {% for r in w.rows %}
-      <tr>
-        <td><a href="/equipes/{{ r.team_a_id }}">{{ r.team_a }}</a></td><td><a href="/equipes/{{ r.team_b_id }}">{{ r.team_b }}</a></td><td>{{ r.when }}</td><td>{{ r.score }}</td>
-        <td>{{ r.status }}{% if r.postponed %} <strong>(reporté)</strong>{% endif %}</td>
-        <td><a href="/matchs/{{ r.id }}">Détail</a></td>
-      </tr>
-      {% endfor %}
-      {% if w.rows.is_empty() %}<tr><td colspan="6">Aucun match.</td></tr>{% endif %}
-    </tbody>
-  {% endcall %}
-  <p class="page-division-period">{{ w.period }}</p>
-</section>
-{% endfor %}
-</div>
+{% let empty_week = "Aucun match." %}
+{% include "public/schedule.html" %}
 {% endblock %}

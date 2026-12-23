@@ -1,24 +1,35 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
-{% import "components/data.html" as data %}
+{% import "components/icon.html" as ic %}
 {% block title %}{{ t.name }}{% endblock %}
 {% block head %}<meta name="description" content="Équipe {{ t.name }} : saisons, classements et rosters.">{% endblock %}
 {% block content %}
-<div class="page-team">
 {% call ui::page_header(t.name.as_str(), "", crumbs) %}{% endcall %}
 {% if t.seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison pour cette équipe.{% endcall %}{% endif %}
 {% for s in t.seasons %}
-{% call ui::card() %}
-  <h2><a href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></h2>
-  <p>
-    {% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}Pas encore de division{% endif %}
-    {% if let Some(r) = s.standing %} – rang {{ r.rank }}, {{ r.wins }} V – {{ r.losses }} D, manches {{ r.games_won }}–{{ r.games_lost }}, {{ r.points }} pts{% endif %}
-  </p>
-  {% if !s.captains.is_empty() %}<p>Capitaine(s) : {{ s.captains.join(", ") }}</p>{% endif %}
-  {% if !s.roster.is_empty() %}
-  <ul>{% for p in s.roster %}<li><a href="/joueurs/{{ p.user_id }}">{{ p.discord_username }}</a>{% if p.is_captain %} (capitaine){% endif %}{% if p.left_at.is_some() %} (a quitté l'équipe){% endif %}</li>{% endfor %}</ul>
+<section>
+  <div class="section-head">
+    <h2><a class="name-link" href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></h2>
+    {% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}<span>Pas encore de division</span>{% endif %}
+  </div>
+  {% if let Some(r) = s.standing %}
+  <dl class="stats">
+    <div><dt>Rang</dt><dd>{{ r.rank }}</dd></div>
+    <div><dt>{% if r.wins > 1 %}Victoires{% else %}Victoire{% endif %}</dt><dd>{{ r.wins }}</dd></div>
+    <div><dt>{% if r.losses > 1 %}Défaites{% else %}Défaite{% endif %}</dt><dd>{{ r.losses }}</dd></div>
+    <div><dt>Manches</dt><dd>{{ r.games_won }}–{{ r.games_lost }}</dd></div>
+    <div><dt>{% if r.points > 1 %}Points{% else %}Point{% endif %}</dt><dd>{{ r.points }}</dd></div>
+  </dl>
   {% endif %}
-{% endcall %}
+  {% if !s.roster.is_empty() %}
+  <h3>{% let active = self.active(s.roster) %}{{ active }} joueur{% if active > 1 %}s{% endif %}</h3>
+  <ul class="players">
+    {% for p in s.roster %}
+    <li{% if p.is_captain && p.left_at.is_none() %} class="is-captain"{% endif %}><a href="/joueurs/{{ p.user_id }}"><span class="name">{{ p.discord_username }}</span>
+      <small>{% if p.left_at.is_some() %}A quitté l'équipe{% else if p.is_captain %}Capitaine{% endif %}</small>{% call ic::icon("chevron") %}{% endcall %}</a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
 {% endfor %}
-</div>
 {% endblock %}

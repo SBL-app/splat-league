@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.division_id as \"division_id!\", t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id\n           where st.season_id = any($1) and st.division_id is not null order by lower(t.name), t.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "division_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "240a0480f620d8e277a7459555bc85acf0887fa408a667d51aa3824c7300e74c"
+}

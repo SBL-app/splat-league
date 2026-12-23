@@ -6,17 +6,17 @@
 {% if sec.slots.is_empty() %}
 <p>Aucun créneau proposé pour le moment.</p>
 {% else %}
-<ul class="match-slots-list">
+<ul class="list">
   {% for s in sec.slots %}
   <li>
-    <strong>{{ s.when }}</strong> — proposé par {{ s.author }}{% if !s.team.is_empty() %} ({{ s.team }}){% endif %}, {{ s.status }}
+    <span><strong>{{ s.when }}</strong> — proposé par {{ s.author }}{% if !s.team.is_empty() %} ({{ s.team }}){% endif %}, {{ s.status }}</span>
     {% if s.can_accept %}
-    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/accepter" class="match-slots-action">
+    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/accepter">
       {% call ui::button() %}Accepter{% endcall %}
     </form>
     {% endif %}
     {% if s.can_withdraw %}
-    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/retirer" class="match-slots-action">
+    <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/{{ s.id }}/retirer">
       {% call ui::button(variant="secondary") %}Retirer{% endcall %}
     </form>
     {% endif %}

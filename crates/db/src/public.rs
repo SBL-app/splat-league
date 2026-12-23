@@ -145,6 +145,35 @@ pub struct SeasonPage {
     pub preseason: Option<Uuid>,
 }
 
+/// Semaines des divisions d'une saison (pré-saison exclue), dates min/max par index.
+pub async fn season_weeks(db: &Db, season_id: Uuid) -> Result<Vec<SeasonWeek>> {
+    Ok(sqlx::query_as!(
+        SeasonWeek,
+        r#"select w.index, w.kind as "kind: _", min(w.starts_at) as "starts_at!: _", max(w.ends_at) as "ends_at!: _"
+           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division'
+           group by w.index, w.kind order by w.index"#,
+        season_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Équipes placées de chaque division des saisons données, par ordre alphabétique.
+pub async fn teams_by_division(db: &Db, season_ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<TeamName>>> {
+    let rows = sqlx::query!(
+        r#"select st.division_id as "division_id!", t.id as team_id, t.name from season_teams st join teams t on t.id = st.team_id
+           where st.season_id = any($1) and st.division_id is not null order by lower(t.name), t.name"#,
+        season_ids
+    )
+    .fetch_all(db)
+    .await?;
+    let mut by_division: HashMap<Uuid, Vec<TeamName>> = HashMap::new();
+    for r in rows {
+        by_division.entry(r.division_id).or_default().push(TeamName { team_id: r.team_id, name: r.name });
+    }
+    Ok(by_division)
+}
+
 pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>> {
     let Some(s) = sqlx::query!(
         r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
@@ -165,15 +194,7 @@ pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>>
         let top = division_standings(db, d.id).await?.map(|st| st.rows.into_iter().take(3).collect()).unwrap_or_default();
         divisions.push(DivisionSummary { id: d.id, name: d.name, rank: d.rank, top });
     }
-    let weeks = sqlx::query_as!(
-        SeasonWeek,
-        r#"select w.index, w.kind as "kind: _", min(w.starts_at) as "starts_at!: _", max(w.ends_at) as "ends_at!: _"
-           from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division'
-           group by w.index, w.kind order by w.index"#,
-        season_id
-    )
-    .fetch_all(db)
-    .await?;
+    let weeks = season_weeks(db, season_id).await?;
     let registered_teams =
         if s.status == SeasonStatus::Registration { Some(registered_teams(db, season_id).await?) } else { None };
     let preseason = sqlx::query_scalar!("select id from divisions where season_id = $1 and kind = 'preseason'", season_id)
