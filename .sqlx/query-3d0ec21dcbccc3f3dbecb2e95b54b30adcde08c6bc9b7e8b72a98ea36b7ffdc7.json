@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.organization_id, d.season_id, array_agg(m.id) as \"match_ids!\"\n           from matches m join divisions d on d.id = m.division_id\n           where m.kind = 'preseason' and m.status = 'not_played' and match_visible(m)\n             and not exists (select 1 from bot_events e where e.kind = $1 and e.payload->'match_ids' ? m.id::text)\n           group by m.organization_id, d.season_id order by d.season_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "match_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "3d0ec21dcbccc3f3dbecb2e95b54b30adcde08c6bc9b7e8b72a98ea36b7ffdc7"
+}

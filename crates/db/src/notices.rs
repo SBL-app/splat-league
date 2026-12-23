@@ -58,6 +58,34 @@ pub async fn match_notice(db: &Db, match_id: Uuid) -> Result<Option<MatchNotice>
     }))
 }
 
+/// Match de pré-saison « non joué », pour le message au staff.
+#[derive(Debug, Clone)]
+pub struct NotPlayedNotice {
+    pub team_a: String,
+    pub team_b: String,
+    pub week_index: i32,
+    /// Match libre : son échéance est la fin de la pré-saison, pas celle de sa semaine.
+    pub free: bool,
+}
+
+/// Ceux de `match_ids` encore « non joués », matchs proposés d'abord, par semaine.
+pub async fn not_played_notices(db: &Db, match_ids: &[Uuid]) -> Result<Vec<NotPlayedNotice>> {
+    Ok(sqlx::query_as!(
+        NotPlayedNotice,
+        r#"select ta.name as team_a, tb.name as team_b, w.index as week_index,
+                  m.preseason_origin is not distinct from 'free' as "free!"
+           from matches m
+           join weeks w on w.id = m.week_id
+           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
+           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
+           where m.id = any($1) and m.status = 'not_played'
+           order by 4, w.index, ta.name, tb.name, m.id"#,
+        match_ids
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 /// Raison d'un litige (le plus récent ouvert pour ce match si `dispute_id` est inconnu : jamais le cas ici).
 pub async fn dispute_reason(db: &Db, dispute_id: Uuid) -> Result<Option<String>> {
     Ok(sqlx::query_scalar!("select reason from disputes where id = $1", dispute_id).fetch_optional(db).await?)
