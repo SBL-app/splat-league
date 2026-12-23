@@ -180,11 +180,11 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
   - `crates/worker` : import SplatNet (v2)
 - Hébergement : VPS IONOS 4 vCore / 4 Go RAM / 120 Go NVMe, **docker-compose** + **Caddy** (HTTPS), sauvegarde Postgres quotidienne.
 - **Domaine** : `baguette-league.eu`. Le nom de code du dépôt reste un placeholder.
-- **Remplacement** : l'application remplace la plateforme existante de la ligue (API Symfony, front Vue, bot Discord historique), sur le même VPS. Pas de coexistence durable : la bascule se fait dans une fenêtre de maintenance (voir §15). Seuil de bascule : **parité fonctionnelle complète** — l'ancienne plateforme n'est éteinte que lorsque la nouvelle couvre une saison complète (inscription, planification, scores, reports, pick/ban et bot). Les données de l'ancienne base sont reprises intégralement (à venir, #46).
+- **Remplacement** : l'application a remplacé l'ancienne plateforme de la ligue (API Symfony, front Vue, bot Discord historique) sur le même VPS, lors de la bascule du 22 décembre 2026 (`docs/production/bascule.md`, #43). Les données de l'ancienne base ont été reprises (#46), sauf les comptes sans identifiant Discord et les joueurs historiques, non reprenables. L'ancienne pile est arrêtée mais conservée pendant la période de retour arrière (#29).
 - **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
 - **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
 - **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
-- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8). Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
+- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#193). Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
 
 ## 15. Exploitation
 

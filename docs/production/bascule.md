@@ -1,10 +1,19 @@
 # Bascule vers la nouvelle pile et retour arrière
 
-> [!CAUTION]
-> **Brouillon, non approuvé : ne pas exécuter.**
-> Ce document sera finalisé après la recette #95, le déploiement #204 et la répétition de reprise #207, puis relu et
-> approuvé par un humain (#41). Son exécution est une opération humaine (#43), jamais lancée par un agent. Les passages
-> `> À confirmer après #NNN : …` dépendent de tickets encore ouverts.
+> [!IMPORTANT]
+> **Bascule faite le 22 décembre 2026** (00:53–00:55, heure de Paris), sans retour arrière : compte rendu dans #43.
+> Les étapes 1 à 13 sont gardées comme trace : **ne pas les rejouer**. Restent utiles le retour arrière (§4), possible tant
+> que l'ancienne pile est conservée mais **avec perte** des données saisies depuis, et l'après-bascule (§5), suivi dans #29.
+> Ce sont des opérations humaines, jamais lancées par un agent.
+>
+> Écarts connus entre ce document et l'exécution :
+>
+> - la bascule a eu lieu sans attendre la recette #95, à la demande du propriétaire ; allégée, elle reste à faire avant la
+>   première saison ;
+> - `register-commands` (étape 10) a échoué en `Missing Access` : le bot n'était pas encore sur le serveur de la ligue ;
+> - la connexion Discord (étape 11) n'a fonctionné que le 23 décembre, après correction du secret client (#254) ;
+> - les sondes (étape 12) ont été mises à jour le 23 décembre (#247) ;
+> - `corrections.sql`, à appliquer sur la copie jetable avant `etl` (#207), manque à l'étape 5.1.
 
 Remplacement de l'ancienne plateforme de la ligue (Traefik, API, front, bot historique) par la pile de ce dépôt (projet
 Compose `league`, Caddy), sur le même serveur, pendant une fenêtre de maintenance ; et retour à l'ancienne pile si un
@@ -70,8 +79,7 @@ PG_IMAGE=$($DC config --images | grep postgres)
 Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à constater et cocher par le relecteur), une
 **durée indicative**, et le **critère d'abandon** (§3, `A1` à `A9`) qu'un échec déclenche.
 
-> À confirmer après #95 et #207 / #54 : toutes les durées indicatives de ce document sont des estimations ; les remplacer
-> par les durées mesurées (déploiement et recette pour les étapes 8 à 11, répétition de la reprise pour l'étape 5).
+> Les durées indicatives sont des estimations d'avant la bascule, jamais remplacées par des mesures.
 
 ## 1. Prérequis (J-7 à J-1)
 
@@ -113,8 +121,6 @@ Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à
       les deux est relu (`git log <recetté>..$COMMIT_ATTENDU`).
 - [ ] Tâches planifiées en place (#56 : elles tournent dans le bot) et visibles par la supervision (heartbeat du bot, #40).
 
-> À confirmer après #95 : anomalies relevées en recette et leur traitement ; commit recetté.
-
 ### Discord (actions humaines de #42)
 
 - [ ] Portail Discord, application de production : redirect URI `https://<SITE_DOMAIN>/auth/discord/callback` ajoutée
@@ -131,8 +137,8 @@ Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à
       Épingler des messages (total du README : `permissions=2252143411072016`), portée `applications.commands`, intent
       `GUILDS`.
 
-> À confirmer après #95 : total de permissions effectivement nécessaire face à un vrai serveur Discord (épinglage, fils
-> privés et invitations n'avaient jamais été exercés hors tests).
+> À confirmer par #95 : total de permissions effectivement nécessaire face à un vrai serveur Discord (épinglage, fils
+> privés et invitations n'ont jamais été exercés hors tests).
 
 ### Reprise des données
 
@@ -148,8 +154,8 @@ Chaque étape de la fenêtre indique : la commande, le **résultat attendu** (à
       $DC run --rm --no-deps migrate etl; echo "code $?"   # usage d'etl, code 2
       ```
 
-> À confirmer après #207 / #54 : durées mesurées de `dry-run`, `import` et `report` ; comptes de contrôle de référence (lignes
-> par table de `comptages.json`) ; emplacement d'archivage hors dépôt des fichiers de décisions et de rapport.
+> Comptes de référence de la répétition (#207), retrouvés à la bascule (#43) : 3 saisons, 80 équipes, 172 matchs.
+> Archivage hors dépôt des fichiers de décisions et de rapport : §5.
 
 ### Organisation
 
@@ -230,7 +236,7 @@ done
 - **Échec** (droit manquant, dépôt introuvable) : sans désactivation, un push relancerait Traefik après la bascule. Ne pas
   poursuivre au-delà de l'étape 5 tant que les quatre ne sont pas désactivés ; `A9` si la durée maximale est menacée.
 
-### Étape 5 — Reprise des données (durée : à mesurer, voir encadré)
+### Étape 5 — Reprise des données
 
 Même procédure que la répétition finale #54, sur le dump de l'étape 3, **avec le même fichier de décisions**. Jamais
 `LEGACY_DATABASE_URL` sur l'ancienne base en service : le dump est restauré dans une instance jetable, sur le réseau
@@ -284,10 +290,6 @@ docker rm -f bascule-legacy; unset LEGACY_PW LEGACY_DATABASE_URL
 - **Échec** : `A2` (code non nul d'`import` ou de `report`, comptes faux, décision du propriétaire impossible dans la
   fenêtre). La nouvelle base n'a rien reçu si `import` a échoué (transaction) ; Traefik n'est pas encore arrêté : relancer
   l'ancienne pile suffit (§4, étapes 2 à 5).
-
-> À confirmer après #207 / #54 : durée réelle de l'étape (restauration, `dry-run`, `import`, `report`) ; comptes de
-> contrôle de référence ; valeurs des options `--organization-name` et `--league-name` (sans effet sur le nom de
-> l'organisation si la ligne `organizations` existe déjà) ; nom du fichier de comptes de la répétition finale (`comptages-repetition.json` ici).
 
 ### Étape 6 — Arrêt de Traefik et de l'ancienne instance Uptime Kuma (2 min)
 
@@ -378,12 +380,9 @@ $DC logs --tail 50 bot
 - **Échec** : commandes de l'ancien bot encore visibles 10 min après `--clear-global`, ou bot qui ne se connecte pas →
   `A6`.
 
-Liste des commandes vérifiée dans le code au commit de rédaction de ce brouillon : `splat_bot::commands()`
+Liste des commandes vérifiée dans le code au commit de rédaction de ce document : `splat_bot::commands()`
 (`crates/bot/src/lib.rs`) enregistre `/statut`, `/inscription`, `/pseudo`, `/equipe`, `/classement` ; options
 `--clear-global` et `--clear-guild`, exclusives (`splat_bot::parse_mode`). Elle coïncide avec celle de #41.
-
-> À confirmer après #204 : relire `splat_bot::commands()` au commit `$COMMIT_ATTENDU` et mettre à jour la liste attendue
-> si elle a changé.
 
 ### Étape 11 — Tests de fumée et liste de parité, en lecture seule (15 min)
 
@@ -408,9 +407,6 @@ $DC ps
       format invalide (#85).
 - [ ] Tâches planifiées : la boucle tourne sans action due (journal du bot, heartbeat vert, #40).
 - [ ] Aucune catégorie ni aucun fil créés sur le serveur de la ligue pour les divisions importées des saisons terminées.
-
-> À confirmer après #95 : formulations exactes des réponses attendues (« aucune saison en cours », refus de `/pseudo`) et
-> éventuelles anomalies connues à ignorer.
 
 - **Échec** : un test de la liste en échec → `A7`. Attention : la première connexion d'un utilisateur est une écriture
   dans la nouvelle base (§4, point de non-retour).
@@ -512,7 +508,7 @@ Message : maintenance terminée, retour à l'ancienne plateforme, nouvelle tenta
 vide : avant une seconde tentative, la remettre à l'état « migrée, ligne `organizations` seule » (base recréée, `migrate`,
 ligne réinsérée), dans une procédure relue à part.
 
-> À confirmer après #204 / #207 : procédure exacte de remise à zéro de la nouvelle base entre deux tentatives.
+> Procédure de remise à zéro jamais écrite : la première tentative a réussi.
 
 ### Point de non-retour sans perte
 
@@ -536,12 +532,15 @@ annoncées sur le Discord de la ligue avant le retour arrière.
 
 ## 5. Après la bascule
 
+Avancement suivi dans #29.
+
 - L'ancienne pile reste **arrêtée mais présente** (conteneurs, volumes, `.env`, certificats Traefik), ainsi que
-  `$BASCULE_DIR` (dump, archive Uptime Kuma), pendant une période de retour arrière (proposition : **30 jours**).
+  `$BASCULE_DIR` (dump, archive Uptime Kuma), pendant une période de retour arrière (proposition : **30 jours**, soit
+  vers le 21 janvier 2027).
 - Le lendemain : sonde Sauvegarde verte ; test de supervision de `docs/production/supervision.md` (arrêt de `web`,
   alertes, résolution).
-- Archivage hors dépôt du fichier de décisions, de `correspondance.csv`, `comptages.json` et `classements.md`, à
-  l'emplacement retenu par #54.
+- Archivage hors dépôt du fichier de décisions, de `corrections.sql`, `correspondance.csv`, `comptages.json` et
+  `classements.md`, **avant** la suppression de `$BASCULE_DIR` (emplacement à choisir).
 - Au terme de la période de retour arrière :
   - suppression de l'ancienne redirect URI dans le portail Discord ;
   - archivage des quatre dépôts de l'ancienne plateforme, retrait de ces dépôts de la liste des dépôts autorisés sur les
