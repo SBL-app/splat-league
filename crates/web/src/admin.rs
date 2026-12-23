@@ -780,6 +780,16 @@ impl WeekForm {
         }
     }
 
+    /// Une carte au hasard par manche, jamais deux fois la même ; les modes ne changent pas.
+    fn draw_stages(&mut self) {
+        let mut ids: Vec<&str> = STAGES.iter().map(|s| s.id).collect();
+        // Mélange par clés aléatoires (UUID v4) : pas de dépendance.
+        ids.sort_by_cached_key(|_| Uuid::new_v4());
+        for ((_, stage), id) in self.games.iter_mut().zip(ids) {
+            *stage = id.to_string();
+        }
+    }
+
     /// Configuration à enregistrer, ou motif de refus (le service valide le reste : cartes connues, listes vides…).
     fn to_config(&self) -> Result<WeekConfig, String> {
         let mut modes = vec![];
@@ -840,7 +850,8 @@ async fn semaine_page(
     kind: DivisionKind,
     form: Option<WeekForm>,
     copy: bool,
-    error: Option<String>,
+    // Information ou erreur à afficher.
+    notice: Result<Option<String>, String>,
 ) -> Result<Response, AppError> {
     let overview = overview(state, season_id).await?;
     let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
@@ -850,7 +861,10 @@ async fn semaine_page(
     let current = status.iter().find(|w| w.index == index).ok_or_else(not_found)?;
     let previous = status.iter().find(|w| w.index == index - 1);
     let locked = week_config::season_week_locked(&state.db, overview.season.id, kind, index).await?;
-    let mut info = None;
+    let (mut info, error) = match notice {
+        Ok(info) => (info, None),
+        Err(e) => (None, Some(e)),
+    };
     let form = match form {
         Some(f) => f,
         None if copy => {
@@ -925,10 +939,11 @@ pub(crate) async fn week_get(
     copy: bool,
 ) -> Result<Response, AppError> {
     let user = require_role(state, jar, uri, Role::Admin).await?;
-    semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, None, copy, None).await
+    semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, None, copy, Ok(None)).await
 }
 
-/// Enregistre la configuration, puis renvoie sur la liste des semaines (`back`, sous la page de la saison).
+/// `op=generer` : réaffiche le formulaire avec des cartes tirées au hasard, sans rien enregistrer. Sinon :
+/// enregistre la configuration, puis renvoie sur la liste des semaines (`back`, sous la page de la saison).
 pub(crate) async fn week_post(
     state: &AppState,
     jar: &CookieJar,
@@ -941,14 +956,27 @@ pub(crate) async fn week_post(
     let user = require_role(state, jar, uri, Role::Admin).await?;
     let sid = overview(state, &id).await?.season.id;
     let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
-    let form = WeekForm::from_fields(fields);
+    let mut form = WeekForm::from_fields(fields);
+    if fields.iter().any(|(k, v)| k == "op" && v == "generer") {
+        let user = viewer_of(state, user).await?;
+        if week_config::season_week_locked(&state.db, sid, kind, number).await? {
+            return semaine_page(state, user, (&id, &index), kind, None, false, Err(Error::WeekLocked.to_string())).await;
+        }
+        let info = if form.pickban {
+            "Rien à générer en pick/ban : les équipes choisissent les cartes. Passez en cartes imposées pour en tirer au hasard."
+        } else {
+            form.draw_stages();
+            "Cartes tirées au hasard, sans doublon : rien n'est enregistré tant que vous n'enregistrez pas."
+        };
+        return semaine_page(state, user, (&id, &index), kind, Some(form), false, Ok(Some(info.into()))).await;
+    }
     let result = match form.to_config() {
         Err(msg) => Err(msg),
         Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, kind, number, &config).await)?.map(|_| ()),
     };
     match result {
         Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/{back}?saved={number}")).into_response()),
-        Err(msg) => semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, Some(form), false, Some(msg)).await,
+        Err(msg) => semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, Some(form), false, Err(msg)).await,
     }
 }
 
@@ -994,5 +1022,20 @@ mod tests {
         assert_eq!(current(SeasonStatus::Registration, Some("2027-01-04")), "Pré-saison");
         assert_eq!(current(SeasonStatus::Running, Some("2027-01-04")), "En cours");
         assert_eq!(current(SeasonStatus::Finished, None), "Terminée");
+    }
+
+    #[test]
+    fn tirage_sans_doublon_modes_conserves() {
+        let modes = |f: &WeekForm| f.games.iter().map(|g| g.0.clone()).collect::<Vec<_>>();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..500 {
+            let mut f = WeekForm::blank();
+            f.draw_stages();
+            assert_eq!(modes(&f), modes(&WeekForm::blank()));
+            let drawn: std::collections::HashSet<_> = f.games.iter().map(|g| g.1.clone()).collect();
+            assert!(drawn.len() == 7 && drawn.iter().all(|d| STAGES.iter().any(|s| s.id == d)), "{drawn:?}");
+            seen.extend(drawn);
+        }
+        assert_eq!(seen.len(), STAGES.len(), "toutes les cartes du jeu peuvent sortir");
     }
 }

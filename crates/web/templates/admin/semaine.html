@@ -19,6 +19,8 @@
 {% endif %}
 
 <form method="post" action="/admin/saisons/{{ sid }}/{% if preseason %}pre-saison/{% endif %}semaines/{{ week.index }}" class="semaine-form">
+  {# Bouton par défaut de la touche Entrée : enregistrer, pas générer. #}
+  {% if !locked %}<button type="submit" hidden>Enregistrer la configuration</button>{% endif %}
   {% if !preseason %}
   <fieldset{% if locked %} disabled{% endif %}>
     <legend>Format des cartes</legend>
@@ -47,6 +49,7 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if !locked %}<p class="actions"><button class="btn btn-secondary" type="submit" name="op" value="generer">Générer les cartes</button> <small>Tirage au hasard, sans doublon. Les modes ne changent pas.</small></p>{% endif %}
   </fieldset>
 
   {% if !preseason %}

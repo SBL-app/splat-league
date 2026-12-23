@@ -474,7 +474,8 @@ Sections 2 à 7 faites, choisissez selon votre base :
 ### 9.3 Cartes
 
 1. **[Site]** « Semaines de pré-saison » → « Créer les semaines » (sinon le bot le fait le premier lundi).
-2. **[Site]** Pour chacune des 3 semaines : « Définir les cartes ».
+2. **[Site]** Pour chacune des 3 semaines : « Définir les cartes ». « Générer les cartes » en tire sept différentes sans
+   toucher aux modes ; relancez ou retouchez, puis « Enregistrer la configuration ».
 3. **Constater** : aucun choix de pick/ban ; « Cartes imposées : définies » sur les 3 semaines.
 
 ### 9.4 Brouillon
