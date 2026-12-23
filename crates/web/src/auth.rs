@@ -205,10 +205,16 @@ pub async fn callback(
         ("client_secret", &c.discord_client_secret),
     ];
     let exchanged = state.http.post(format!("{}/oauth2/token", state.discord_api)).form(&form).send().await;
-    let token = match exchanged.and_then(|r| r.error_for_status()) {
-        Ok(r) => r.json::<TokenResponse>().await.map_err(|_| bad_request("Échange du code Discord refusé"))?.access_token,
-        Err(_) => return Err(bad_request("Échange du code Discord refusé")),
-    };
+    let res = exchanged.map_err(bad_gateway("Discord injoignable pour l'échange du code"))?;
+    let status = res.status();
+    if !status.is_success() {
+        // Corps d'erreur de Discord sans secret : `invalid_client` (identifiants faux), `invalid_grant` (code ou redirect URI).
+        let reason = res.text().await.unwrap_or_default();
+        tracing::warn!("échange du code Discord refusé : {status} {reason}");
+        return Err(bad_request("Échange du code Discord refusé"));
+    }
+    let token =
+        res.json::<TokenResponse>().await.map_err(bad_gateway("Réponse de Discord illisible à l'échange du code"))?.access_token;
 
     // Le jeton ne sert que pendant ce callback : il n'est ni stocké en base ni en session.
     let get = |path: String| state.http.get(format!("{}{path}", state.discord_api)).bearer_auth(&token).send();
