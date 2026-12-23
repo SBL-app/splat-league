@@ -252,6 +252,11 @@ async fn configuration_et_semaines(db: PgPool) {
     let pickban = format!("{}&map_mode=pickban&game0_stage=scorch-gorge&bans_per_turn=1&pool_all_SZ=1", maps());
     let (st, html) = c.post(&format!("{weeks}/1"), &c.admin, &pickban).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("pas de pick/ban en pré-saison"));
+    let (st, html) = c.post(&format!("{weeks}/1"), &c.admin, &(maps() + "&op=generer")).await;
+    assert!(
+        st == StatusCode::OK && html.contains("Cartes tirées au hasard") && html.matches("scorch-gorge\" selected").count() <= 1
+    );
+    assert_eq!(c.scalar::<i64>("select count(*) from week_games where $1::uuid is not null", season).await, 0);
     let saved = c.post(&format!("{weeks}/1"), &c.admin, &maps()).await;
     assert_eq!(saved, (StatusCode::SEE_OTHER, format!("{config}?saved=1")));
     assert_eq!(c.get(&format!("{weeks}/9"), &c.admin).await.0, StatusCode::NOT_FOUND);
