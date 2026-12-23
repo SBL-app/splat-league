@@ -271,6 +271,8 @@ struct SeasonPage {
     overview: SeasonOverview,
     divisions: Vec<DivisionView>,
     transitions: Vec<(&'static str, &'static str)>,
+    /// Démarrage, irréversible donc confirmé : `Some(prête)` pendant les inscriptions.
+    start: Option<bool>,
     preseason: PreseasonView,
     error: Option<String>,
 }
@@ -374,14 +376,16 @@ async fn season_page(
     }
     let transitions = match overview.season.status {
         SeasonStatus::Draft => vec![("registration", "Ouvrir les inscriptions")],
-        SeasonStatus::Registration => vec![("draft", "Repasser en brouillon"), ("running", "Démarrer la saison")],
+        SeasonStatus::Registration => vec![("draft", "Repasser en brouillon")],
         _ => vec![],
     };
+    let ready = !divisions.is_empty() && divisions.iter().all(|d| d.o.has_schedule && d.o.team_count >= 2);
+    let start = (overview.season.status == SeasonStatus::Registration).then_some(ready);
     let error = error.filter(|e| e.1.is_none()).map(|e| e.0);
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     let preseason = preseason_view(state, &overview).await?;
-    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, preseason, error }))
+    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, start, preseason, error }))
 }
 
 pub async fn season(
@@ -468,7 +472,6 @@ pub async fn division_create(
 pub struct DivisionForm {
     name: Option<String>,
     rank: Option<String>,
-    confirm: Option<String>,
     op: Option<String>,
     user_id: Option<String>,
 }
@@ -506,13 +509,7 @@ pub async fn division_action(
         }
         "supprimer" => outcome(&state, user, &id, Some(did), admin::delete_division(db, did).await).await,
         "generer" => outcome(&state, user, &id, Some(did), season::generate_division_schedule(db, did).await).await,
-        "effacer" => {
-            if f.confirm.is_none() {
-                let e = invalid("Cochez la case de confirmation pour effacer le calendrier.");
-                return season_page(&state, user, &id, Default::default(), e).await;
-            }
-            outcome(&state, user, &id, Some(did), admin::clear_division_schedule(db, did).await).await
-        }
+        "effacer" => outcome(&state, user, &id, Some(did), admin::clear_division_schedule(db, did).await).await,
         "referents" => {
             let Some(uid) = f.user_id.as_deref().and_then(|u| u.parse::<Uuid>().ok()) else {
                 return Err(AppError::status(StatusCode::BAD_REQUEST, "Utilisateur invalide"));

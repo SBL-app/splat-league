@@ -12,11 +12,41 @@
 
 {% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
 
+<div class="season-status">
 {% if !transitions.is_empty() %}
 <form method="post" action="/admin/saisons/{{ sid }}/statut">
   {% for (value, label) in transitions %}<button type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
 </form>
 {% endif %}
+{% if let Some(ready) = start %}
+{% if *ready %}
+{% let url = format!("/admin/saisons/{}/statut", sid) %}
+{% call ui::confirm(id="demarrer", label="Démarrer la saison", action=url, name="to", value="running") %}
+<p><strong>Ce qui va se passer</strong></p>
+<ul>
+  <li>La saison passe en « en cours », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %} et le calendrier généré.</li>
+  <li>Le bot ouvre les fils Discord et annonce les matchs au début de chaque semaine.</li>
+  <li>Les inscriptions d'équipes sont closes, liens exceptionnels compris.</li>
+  {% if overview.unplaced_team_count > 0 %}<li><strong>{{ overview.unplaced_team_count }} équipe(s) sans division ne joueront pas la saison.</strong></li>{% endif %}
+</ul>
+<p><strong>Encore possible ensuite</strong></p>
+<ul>
+  <li>Configurer les cartes d'une semaine tant qu'aucun de ses matchs n'a commencé.</li>
+  <li>Renommer une division et changer ses référents.</li>
+</ul>
+<p><strong>Plus possible</strong></p>
+<ul>
+  <li>Revenir aux inscriptions ou au brouillon.</li>
+  <li>Effacer ou refaire un calendrier.</li>
+  <li>Ajouter une division ou changer son rang.</li>
+</ul>
+{% endcall %}
+{% else %}
+{% call ui::button(type="button", disabled=true) %}Démarrer la saison{% endcall %}
+<p class="field-hint">Créez d'abord les divisions et générez le calendrier de chacune.</p>
+{% endif %}
+{% endif %}
+</div>
 
 {% let ps = preseason %}
 <section class="preseason-admin" aria-labelledby="pre-saison">
@@ -82,8 +112,7 @@
 
   {% if d.o.has_schedule %}
   <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/effacer">
-    <label><input type="checkbox" name="confirm" value="1" required> Je confirme l'effacement du calendrier</label>
-    <button type="submit" class="danger">Effacer le calendrier</button>
+    <button type="submit" class="danger">Effacer le calendrier</button> <small>Supprime aussi les cartes déjà configurées pour cette division.</small>
   </form>
   {% else %}
   <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/generer">

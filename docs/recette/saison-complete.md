@@ -260,7 +260,7 @@ rc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select ki
    et confirmez.
 2. **[Site]** Générez le calendrier de chaque division : 3 semaines et 1 de rattrapage, 6 matchs par division.
 3. **[Site]** Semaines : S1 en cartes imposées, **S2 en pick/ban**, S3 et S4 (rattrapage) en cartes imposées.
-4. **[Site]** Démarrez la saison (statut « En cours »).
+4. **[Site]** « Démarrer la saison », puis confirmez dans la fenêtre (statut « En cours »).
 5. **[Outil]** `recette matchs`. **Constater** : 12 matchs, conformes au calendrier du site.
 
 ### 8.4 Début de semaine : annonce et fils privés (#86)
