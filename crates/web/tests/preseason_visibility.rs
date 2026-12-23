@@ -53,7 +53,7 @@ impl Acces {
 }
 
 /// Routes GET sans données de saison : fichiers statiques, connexion, supervision.
-const HORS_SUJET: [&str; 9] = [
+const HORS_SUJET: [&str; 10] = [
     "/auth/discord",
     "/auth/discord/callback",
     "/healthz",
@@ -62,6 +62,7 @@ const HORS_SUJET: [&str; 9] = [
     "/admin-seeding.css",
     "/admin-seeding.js",
     "/favicon.ico",
+    "/sw.js",
     "/img/{file}",
 ];
 
@@ -175,7 +176,7 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
         let route: &str = Box::leak(format!("/admin/saisons/{{season_id}}{path}").into_boxed_str());
         pages.push((route, format!("/admin/saisons/{season}{}", path.replace("{index}", "1")), Admin));
     }
-    for path in ["/seasons", "/events", "/teams"] {
+    for path in ["/home", "/seasons", "/events", "/teams"] {
         pages.push((path, path.into(), Ancienne));
     }
     pages.push(("/event/{id}", "/event/1".into(), Ancienne));
