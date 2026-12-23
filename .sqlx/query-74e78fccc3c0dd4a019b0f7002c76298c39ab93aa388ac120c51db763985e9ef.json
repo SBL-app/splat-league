@@ -1,0 +1,97 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id, st.organization_id, st.season_id, s.preseason_rounds as \"weeks!\", s.preseason_min_matches,\n                  (select count(*) from matches m where m.division_id = d.id and st.id in (m.team_a_id, m.team_b_id)\n                     and m.status in ('validated', 'forfeit') and match_visible(m)\n                     and not exists (select 1 from season_teams x where x.id in (m.team_a_id, m.team_b_id)\n                                     and x.preseason_seed is null)) as \"played!\",\n                  (select count(*) from matches m join weeks w on w.id = m.week_id\n                   where m.division_id = d.id and st.id in (m.team_a_id, m.team_b_id) and match_visible(m) and case\n                     when m.status in ('validated', 'forfeit') then exists (select 1 from season_teams x\n                       where x.id in (m.team_a_id, m.team_b_id) and x.preseason_seed is null)\n                     when m.status in ('unscheduled', 'scheduled', 'in_progress') then $1 <= case\n                       when m.preseason_origin = 'free' then (select max(y.ends_at) from weeks y where y.division_id = d.id)\n                       else w.ends_at end\n                     else m.status <> 'not_played' end)\n                  + (select count(*) from weeks w where w.division_id = d.id and w.published_at is null and w.ends_at >= $1)\n                    as \"possible!\",\n                  not exists (select 1 from weeks w where w.division_id = d.id and w.ends_at >= $1) as \"over!\"\n           from season_teams st join seasons s on s.id = st.season_id\n           join divisions d on d.season_id = s.id and d.kind = 'preseason'\n           where s.status = 'registration' and s.preseason_rounds is not null and not st.preseason_forced\n             and st.preseason_min_warned_at is null\n           order by st.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "weeks!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "preseason_min_matches",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_min_matches"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "played!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "possible!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "over!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "74e78fccc3c0dd4a019b0f7002c76298c39ab93aa388ac120c51db763985e9ef"
+}

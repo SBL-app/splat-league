@@ -11,12 +11,14 @@ use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
 use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
+use splat_db::teams;
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
 use splat_db::{DivisionKind, Error, League, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
+use crate::team::site_url;
 use crate::{AppError, AppState, render};
 
 /// Erreur métier du service → message affichable ; introuvable → 404 ; erreur SQL → 500.
@@ -186,6 +188,13 @@ pub struct SeasonForm {
     name: String,
     first_monday: String,
     catchup_weeks: String,
+    /// Case à cocher : présente seulement si cochée.
+    preseason: Option<String>,
+}
+
+/// Formulaire vierge : pré-saison cochée.
+fn new_season_form() -> SeasonForm {
+    SeasonForm { catchup_weeks: "1".into(), preseason: Some("1".into()), ..Default::default() }
 }
 
 async fn saisons_page(state: &AppState, user: Viewer, form: SeasonForm, error: Option<String>) -> Result<Response, AppError> {
@@ -202,8 +211,7 @@ async fn saisons_page(state: &AppState, user: Viewer, form: SeasonForm, error: O
 
 pub async fn saisons(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let form = SeasonForm { catchup_weeks: "1".into(), ..Default::default() };
-    saisons_page(&state, viewer_of(&state, user.clone()).await?, form, None).await
+    saisons_page(&state, viewer_of(&state, user.clone()).await?, new_season_form(), None).await
 }
 
 #[derive(Deserialize, Default)]
@@ -222,7 +230,7 @@ pub async fn league_post(
     let org = current_organization(&state).await?;
     match svc(admin::create_league(&state.db, org.id, &f.name).await)? {
         Ok(_) => Ok(Redirect::to("/admin/saisons").into_response()),
-        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, SeasonForm::default(), Some(msg)).await,
+        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, new_season_form(), Some(msg)).await,
     }
 }
 
@@ -234,7 +242,10 @@ pub async fn season_post(
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let result = match (f.league_id.parse::<Uuid>(), f.catchup_weeks.parse::<i32>()) {
-        (Ok(league), Ok(catchup)) => svc(admin::create_season(&state.db, league, &f.name, f.first_monday.trim(), catchup).await)?,
+        (Ok(league), Ok(catchup)) => {
+            let preseason = f.preseason.as_ref().map(|_| preseason::PRESEASON_DEFAULT_WEEKS);
+            svc(admin::create_season(&state.db, league, &f.name, f.first_monday.trim(), catchup, preseason).await)?
+        }
         _ => Err("Ligue ou nombre de semaines de rattrapage invalide.".to_string()),
     };
     match result {
@@ -271,13 +282,48 @@ struct PreseasonView {
     weeks: i32,
     /// ⌈semaines / 2⌉.
     default_min: usize,
+    /// Fermeture automatique des inscriptions ; `None` sans pré-saison.
+    closes: Option<String>,
+    closed: bool,
+    /// Inscriptions fermées, saison en inscription, aucun calendrier : un lien exceptionnel peut être créé.
+    can_link: bool,
+    links: Vec<LinkRow>,
 }
 
-async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonView, AppError> {
+/// Lien d'inscription exceptionnel.
+struct LinkRow {
+    id: Uuid,
+    url: String,
+    expires: String,
+    /// `None` : pas encore utilisé.
+    used: Option<String>,
+    expired: bool,
+}
+
+async fn preseason_view(state: &AppState, overview: &SeasonOverview) -> Result<PreseasonView, AppError> {
+    let season_id = overview.season.id;
+    let tz = current_organization(state).await?.timezone;
+    let now = jiff::Timestamp::now();
+    let closes_at = teams::registration_closes_at(&state.db, season_id).await?;
+    let closed = closes_at.is_some_and(|at| at <= now);
+    let links = teams::registration_links(&state.db, season_id)
+        .await?
+        .into_iter()
+        .map(|l| LinkRow {
+            id: l.id,
+            url: site_url(state, &format!("/inscriptions/{}", l.token)),
+            expires: fmt_date(&l.expires_at, &tz),
+            used: l.used_at.map(|at| fmt_date(&at, &tz)),
+            expired: l.expires_at.to_jiff() <= now,
+        })
+        .collect();
+    let can_link =
+        closed && overview.season.status == SeasonStatus::Registration && !overview.divisions.iter().any(|d| d.has_schedule);
     let config = preseason::preseason_config(&state.db, season_id).await?;
     let weeks = config.as_ref().map_or(preseason::PRESEASON_DEFAULT_WEEKS, |c| c.rounds);
     let default_min = splat_core::preseason::eligibility::default_min_preseason_matches(weeks as usize);
-    Ok(PreseasonView { config, weeks, default_min })
+    let closes = closes_at.map(|at| fmt_date(&splat_db::ts(at), &tz));
+    Ok(PreseasonView { config, weeks, default_min, closes, closed, can_link, links })
 }
 
 #[derive(Deserialize, Default)]
@@ -334,7 +380,7 @@ async fn season_page(
     let error = error.filter(|e| e.1.is_none()).map(|e| e.0);
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    let preseason = preseason_view(state, overview.season.id).await?;
+    let preseason = preseason_view(state, &overview).await?;
     Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, preseason, error }))
 }
 
@@ -488,7 +534,6 @@ pub struct PreseasonForm {
     enabled: Option<String>,
     rounds: String,
     first_monday: String,
-    required: Option<String>,
     min_matches: String,
     /// Suppression confirmée du brouillon des semaines retirées.
     drop_drafts: Option<String>,
@@ -511,12 +556,9 @@ pub async fn preseason_post(
     };
     let config = match (f.enabled, f.rounds.trim().parse(), min_matches) {
         (None, _, _) => None,
-        (Some(_), Ok(rounds), Ok(min_matches)) => Some(PreseasonConfig {
-            rounds,
-            first_monday: f.first_monday.trim().into(),
-            required: f.required.is_some(),
-            min_matches,
-        }),
+        (Some(_), Ok(rounds), Ok(min_matches)) => {
+            Some(PreseasonConfig { rounds, first_monday: f.first_monday.trim().into(), min_matches })
+        }
         _ => {
             let e = Some(("Durée et minimum de matchs : nombres entiers attendus.".to_string(), None));
             return season_page(&state, user, &id, SeasonQuery::default(), e).await;
@@ -530,6 +572,32 @@ pub async fn preseason_post(
         }
         (r, _) => outcome(&state, user, &id, None, r).await,
     }
+}
+
+/// POST /admin/saisons/{id}/liens : lien d'inscription exceptionnel, affiché ensuite sur la page de la saison.
+pub async fn link_create(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let r = teams::create_registration_link(&state.db, sid, user.id, jiff::Timestamp::now()).await;
+    outcome(&state, viewer_of(&state, user).await?, &id, None, r).await
+}
+
+/// POST /admin/saisons/{id}/liens/{link}/annuler
+pub async fn link_cancel(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path((id, link)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let r = teams::cancel_registration_link(&state.db, sid, uuid(&link)?).await;
+    outcome(&state, viewer_of(&state, user).await?, &id, None, r).await
 }
 
 // ---------- /admin/saisons/{id}/semaines ----------

@@ -15,7 +15,6 @@ use splat_core::Side;
 use splat_core::pickban::{Action, Phase, available_stages};
 use splat_db::admin::{self, OrganizationSettingsPatch};
 use splat_db::bot_events::Origin;
-use splat_db::preseason::{PreseasonConfig, set_preseason_config};
 use splat_db::{
     Db, DivisionKind, MapMode, MatchStatus, PostponementStatus, SeasonStatus, SlotStatus, Ts, WeekKind, moves, pickban, players,
     postponements, preseason_challenges, scores, slots, standings, teams,
@@ -118,13 +117,9 @@ async fn creer_saison(
         Some(l) => l.parse().context("--premier-lundi : date attendue (AAAA-MM-JJ)")?,
         None => prochain_lundi(now)?.checked_add(pre_saison.unwrap_or(0).weeks())?,
     };
-    let season = admin::create_season(db, league, nom, &lundi.to_string(), 1).await?.id;
+    let season = admin::create_season(db, league, nom, &lundi.to_string(), 1, pre_saison).await?.id;
     admin::set_season_status(db, season, SeasonStatus::Registration).await?;
-    if let Some(rounds) = pre_saison {
-        let first_monday = lundi.checked_sub(rounds.weeks())?.to_string();
-        let config = PreseasonConfig { rounds, first_monday, required: true, min_matches: None };
-        set_preseason_config(db, season, Some(&config), false, now).await?;
-    } else {
+    if pre_saison.is_none() {
         for (rank, name) in [(1, "Division 1"), (2, "Division 2")] {
             admin::create_division(db, season, name, rank).await?;
         }
@@ -185,7 +180,7 @@ async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
         for rang in 1..=*joueurs {
             ids.push(creer_fictif(db, &fictif(nom, (i as u64 + 1) * 10 + rang, rang), now).await?);
         }
-        let created = teams::create_team_for_season(db, season, &format!("Fictifs {nom}"), ids[0], now).await?;
+        let created = teams::create_team_for_season(db, season, &format!("Fictifs {nom}"), ids[0], None, now).await?;
         let (token, _) = teams::create_invite(db, created.season_team_id, ids[0], now).await?;
         for user in &ids[1..] {
             teams::accept_invite(db, &token, *user, now).await?;
@@ -225,7 +220,7 @@ pub async fn nouvelle_saison(r: &Recette, semaines: i32, now: Timestamp) -> Resu
     for e in equipes {
         // Équipe du propriétaire ou sans capitaine : pas à l'outil d'agir.
         let Ok(capitaine) = capitaine_fictif(r, e.season_team_id).await else { continue };
-        teams::register_team_for_season(&r.db, e.id, season, capitaine, true, now).await.with_context(|| e.name.clone())?;
+        teams::register_team_for_season(&r.db, e.id, season, capitaine, true, None, now).await.with_context(|| e.name.clone())?;
         inscrites.push(e.name);
     }
     inscrites.sort();
@@ -264,9 +259,10 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("postponements", &["created_at"]),
     ("preseason_byes", &["created_at"]),
     ("preseason_challenges", &["created_at", "decided_at"]),
+    ("registration_links", &["created_at", "expires_at", "used_at"]),
     ("roster_entries", &["created_at", "joined_at", "left_at"]),
     ("roster_moves", &["created_at", "decided_at"]),
-    ("season_teams", &["created_at", "preseason_forced_at"]),
+    ("season_teams", &["created_at", "preseason_forced_at", "preseason_min_warned_at"]),
     ("seasons", &["created_at", "preseason_seeding_frozen_at"]),
     ("slot_proposals", &["created_at", "starts_at"]),
     ("team_invites", &["created_at", "expires_at"]),

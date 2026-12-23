@@ -19,7 +19,8 @@
 {% endif %}
 {% if let Some(s) = summary.registration %}
 {% call ui::card(class="home-registration") %}
-  <h2>Inscriptions ouvertes : <a href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
+  <h2>Inscriptions {% if let Some((true, _)) = closes %}closes{% else %}ouvertes{% endif %} : <a href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
+  {% if let Some((false, at)) = closes %}<p>Fermeture le {{ at }}.</p>{% endif %}
   <p>{{ s.teams.len() }} équipe(s) inscrite(s).</p>
   {% if s.teams.is_empty() %}<p>Aucune équipe inscrite pour l'instant.</p>{% else %}
   <ul>{% for t in s.teams %}<li><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></li>{% endfor %}</ul>

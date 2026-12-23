@@ -49,7 +49,7 @@ async fn creation_d_equipe(db: PgPool) {
     let season = s.season("S1", "registration", "2027-01-04").await;
     let now = at("2026-12-20T00:00:00Z");
     let cap = s.user("cap").await;
-    let created = create_team_for_season(&s.db, season, "  Les Calmars ", cap, now).await.unwrap();
+    let created = create_team_for_season(&s.db, season, "  Les Calmars ", cap, None, now).await.unwrap();
     let roster = team_roster(&s.db, created.season_team_id).await.unwrap();
     assert_eq!(roster.team_name, "Les Calmars");
     assert!(roster.division.is_none());
@@ -58,13 +58,16 @@ async fn creation_d_equipe(db: PgPool) {
     assert_eq!(roster.members[0].in_game_name.as_deref(), Some("cap#0001"));
 
     let other = s.user("other").await;
-    assert!(matches!(create_team_for_season(&s.db, season, "les calmars", other, now).await, Err(Error::TeamNameTaken(_))));
-    assert!(matches!(create_team_for_season(&s.db, season, "X", other, now).await, Err(Error::InvalidTeamName)));
+    assert!(matches!(create_team_for_season(&s.db, season, "les calmars", other, None, now).await, Err(Error::TeamNameTaken(_))));
+    assert!(matches!(create_team_for_season(&s.db, season, "X", other, None, now).await, Err(Error::InvalidTeamName)));
     let nameless = s.user_without_name("nameless").await;
-    assert!(matches!(create_team_for_season(&s.db, season, "Sans pseudo", nameless, now).await, Err(Error::MissingInGameName)));
-    assert!(matches!(create_team_for_season(&s.db, season, "Encore", cap, now).await, Err(Error::AlreadyInTeam)));
+    assert!(matches!(
+        create_team_for_season(&s.db, season, "Sans pseudo", nameless, None, now).await,
+        Err(Error::MissingInGameName)
+    ));
+    assert!(matches!(create_team_for_season(&s.db, season, "Encore", cap, None, now).await, Err(Error::AlreadyInTeam)));
     s.set_status(season, "running").await;
-    assert!(matches!(create_team_for_season(&s.db, season, "Tard", other, now).await, Err(Error::RegistrationClosed)));
+    assert!(matches!(create_team_for_season(&s.db, season, "Tard", other, None, now).await, Err(Error::RegistrationClosed)));
 }
 
 #[sqlx::test]
@@ -83,11 +86,14 @@ async fn reinscription_et_capitaines(db: PgPool) {
     s.roster(new, b_st, players[2], false).await;
 
     let now = at("2026-12-20T00:00:00Z");
-    assert!(matches!(register_team_for_season(&s.db, team, new, players[3], true, now).await, Err(Error::NotCaptain)));
-    let reg = register_team_for_season(&s.db, team, new, players[0], true, now).await.unwrap();
+    assert!(matches!(register_team_for_season(&s.db, team, new, players[3], true, None, now).await, Err(Error::NotCaptain)));
+    let reg = register_team_for_season(&s.db, team, new, players[0], true, None, now).await.unwrap();
     assert_eq!(reg.skipped, [(players[1], SkipReason::NoInGameName), (players[2], SkipReason::AlreadyInTeam)]);
     assert_eq!(team_roster(&s.db, reg.season_team_id).await.unwrap().members.len(), 6);
-    assert!(matches!(register_team_for_season(&s.db, team, new, players[0], false, now).await, Err(Error::AlreadyRegistered)));
+    assert!(matches!(
+        register_team_for_season(&s.db, team, new, players[0], false, None, now).await,
+        Err(Error::AlreadyRegistered)
+    ));
 
     let st = reg.season_team_id;
     assert!(matches!(set_captain(&s.db, st, players[0], false, players[0]).await, Err(Error::LastCaptain)));
@@ -301,14 +307,20 @@ async fn reinscription_import_obligatoire(db: PgPool) {
     let now = at("2026-12-20T00:00:00Z");
     sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
     // Aucun joueur lié : refus, et rien n'est inscrit.
-    assert!(matches!(register_team_for_season(&s.db, team, new, players[0], true, now).await, Err(Error::ImportLinkRequired)));
+    assert!(matches!(
+        register_team_for_season(&s.db, team, new, players[0], true, None, now).await,
+        Err(Error::ImportLinkRequired)
+    ));
     let n: i64 =
         sqlx::query_scalar("select count(*) from season_teams where season_id = $1").bind(new).fetch_one(&s.db).await.unwrap();
     assert_eq!(n, 0);
     // Un coéquipier repris lié suffit ; sans reprise du roster, le capitaine seul reste refusé.
     splat_db::nintendo::link_nintendo(&s.db, &[3u8; 32], players[2], "jeton").await.unwrap();
-    assert!(matches!(register_team_for_season(&s.db, team, new, players[0], false, now).await, Err(Error::ImportLinkRequired)));
-    register_team_for_season(&s.db, team, new, players[0], true, now).await.unwrap();
+    assert!(matches!(
+        register_team_for_season(&s.db, team, new, players[0], false, None, now).await,
+        Err(Error::ImportLinkRequired)
+    ));
+    register_team_for_season(&s.db, team, new, players[0], true, None, now).await.unwrap();
 }
 
 #[sqlx::test]
@@ -319,11 +331,11 @@ async fn creation_import_obligatoire(db: PgPool) {
     let cap = s.user("cap").await;
     sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
     // Capitaine non lié : refus, rien n'est créé.
-    assert!(matches!(create_team_for_season(&s.db, season, "Les Calmars", cap, now).await, Err(Error::ImportLinkRequired)));
+    assert!(matches!(create_team_for_season(&s.db, season, "Les Calmars", cap, None, now).await, Err(Error::ImportLinkRequired)));
     let n: i64 = sqlx::query_scalar("select count(*) from teams").fetch_one(&s.db).await.unwrap();
     assert_eq!(n, 0);
     splat_db::nintendo::link_nintendo(&s.db, &[3u8; 32], cap, "jeton").await.unwrap();
-    create_team_for_season(&s.db, season, "Les Calmars", cap, now).await.unwrap();
+    create_team_for_season(&s.db, season, "Les Calmars", cap, None, now).await.unwrap();
 }
 
 #[sqlx::test]
@@ -343,4 +355,204 @@ async fn depart_avant_saison_du_dernier_joueur_lie(db: PgPool) {
     // Le dernier joueur lié s'en va : alerte.
     leave_team(&s.db, st, m[1], now).await.unwrap();
     assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
+}
+
+/// Saison en inscription avec une pré-saison qui commence le lundi 2027-01-04 (saison régulière juste après).
+async fn preseason(s: &Seed, name: &str, weeks: i32, min: Option<i32>) -> uuid::Uuid {
+    let season = s.season(name, "registration", "2027-06-07").await;
+    sqlx::query("update seasons set preseason_rounds = $2, preseason_first_monday = '2027-01-04', preseason_min_matches = $3 where id = $1")
+        .bind(season)
+        .bind(weeks)
+        .bind(min)
+        .execute(&s.db)
+        .await
+        .unwrap();
+    season
+}
+
+#[sqlx::test]
+async fn fermeture_des_inscriptions_a_la_minute(db: PgPool) {
+    let s = Seed::new(db).await;
+    // (semaines, minimum, fermeture à Paris) : semaines les 4, 11, 18 et 25 janvier.
+    for (i, (weeks, min, closes)) in [
+        (3, Some(2), "2027-01-10T23:00:00Z"),
+        (4, Some(2), "2027-01-17T23:00:00Z"),
+        (4, None, "2027-01-17T23:00:00Z"),
+        (4, Some(3), "2027-01-10T23:00:00Z"),
+        (4, Some(0), "2027-01-24T23:00:00Z"),
+        (4, Some(4), "2027-01-03T23:00:00Z"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // `preseason_required` reste à faux : la valeur de la colonne ne compte plus.
+        let season = preseason(&s, &format!("S{i}"), weeks, min).await;
+        let closes = at(closes);
+        assert_eq!(registration_closes_at(&s.db, season).await.unwrap(), Some(closes));
+        let minute = jiff::SignedDuration::from_mins(1);
+        let (early, late) = (s.user(&format!("tot{i}")).await, s.user(&format!("tard{i}")).await);
+        let st = create_team_for_season(&s.db, season, &format!("Tôt {i}"), early, None, closes - minute)
+            .await
+            .unwrap()
+            .season_team_id;
+        for now in [closes, closes + minute] {
+            let r = create_team_for_season(&s.db, season, &format!("Tard {i}"), late, None, now).await;
+            assert!(matches!(r, Err(Error::RegistrationClosed)), "{weeks} semaines, minimum {min:?}");
+        }
+        // Le roster d'une équipe inscrite reste libre.
+        let (token, _) = create_invite(&s.db, st, early, closes + minute).await.unwrap();
+        accept_invite(&s.db, &token, late, closes + minute).await.unwrap();
+    }
+    let plain = s.season("Sans pré-saison", "registration", "2027-06-07").await;
+    assert_eq!(registration_closes_at(&s.db, plain).await.unwrap(), None);
+    let cap = s.user("libre").await;
+    create_team_for_season(&s.db, plain, "Libre", cap, None, at("2027-06-06T00:00:00Z")).await.unwrap();
+    let r = create_registration_link(&s.db, plain, cap, at("2027-06-06T00:00:00Z")).await;
+    assert!(matches!(r, Err(Error::RegistrationStillOpen)));
+}
+
+#[sqlx::test]
+async fn lien_d_inscription_exceptionnel(db: PgPool) {
+    let s = Seed::new(db).await;
+    let admin = s.user("admin").await;
+    let old = s.season("S0", "finished", "2026-01-05").await;
+    let (old_st, players) = s.team_with_players(old, "Ancienne", None, 4).await;
+    let team: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
+    let season = preseason(&s, "S1", 4, Some(2)).await;
+    let (open, now) = (at("2027-01-17T22:59:00Z"), at("2027-01-18T10:00:00Z"));
+    assert!(matches!(create_registration_link(&s.db, season, admin, open).await, Err(Error::RegistrationStillOpen)));
+    let r = register_team_for_season(&s.db, team, season, players[0], true, None, now).await;
+    assert!(matches!(r, Err(Error::RegistrationClosed)));
+
+    // Réinscription. Une inscription refusée ne consomme pas le lien ; une acceptée, une seule fois.
+    let link = create_registration_link(&s.db, season, admin, now).await.unwrap();
+    assert_eq!(registration_link_season(&s.db, &link, now).await.unwrap(), Some((season, "S1".into())));
+    let nameless = s.user_without_name("anonyme").await;
+    let r = create_team_for_season(&s.db, season, "Refusée", nameless, Some(&link), now).await;
+    assert!(matches!(r, Err(Error::MissingInGameName)));
+    let reg = register_team_for_season(&s.db, team, season, players[0], true, Some(&link), now).await.unwrap();
+    assert_eq!(team_roster(&s.db, reg.season_team_id).await.unwrap().members.len(), 4);
+    assert_eq!(registration_link_season(&s.db, &link, now).await.unwrap(), None);
+    let a = s.user("a").await;
+    let invalid = async |link: &str, now| {
+        let r = create_team_for_season(&s.db, season, "Nouvelle", a, Some(link), now).await;
+        assert!(matches!(r, Err(Error::InvalidRegistrationLink)));
+    };
+    invalid(&link, now).await;
+    invalid("inconnu", now).await;
+
+    // Expiré, puis annulé ; d'une autre saison.
+    let link = create_registration_link(&s.db, season, admin, now).await.unwrap();
+    invalid(&link, at("2027-01-25T10:00:00Z")).await;
+    let id = registration_links(&s.db, season).await.unwrap().into_iter().find(|l| l.token == link).unwrap().id;
+    let other = preseason(&s, "S2", 4, Some(2)).await;
+    cancel_registration_link(&s.db, other, id).await.unwrap();
+    assert!(registration_link_season(&s.db, &link, now).await.unwrap().is_some(), "annulation d'une autre saison sans effet");
+    let r = create_team_for_season(&s.db, other, "Ailleurs", a, Some(&link), now).await;
+    assert!(matches!(r, Err(Error::InvalidRegistrationLink)));
+    cancel_registration_link(&s.db, season, id).await.unwrap();
+    invalid(&link, now).await;
+
+    // Joueur relié exigé, comme à l'inscription habituelle.
+    let link = create_registration_link(&s.db, season, admin, now).await.unwrap();
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    let c = s.user("c").await;
+    let r = create_team_for_season(&s.db, season, "Non reliée", c, Some(&link), now).await;
+    assert!(matches!(r, Err(Error::ImportLinkRequired)));
+    sqlx::query("update organizations set import_required = false").execute(&s.db).await.unwrap();
+
+    // Calendrier d'une division généré : plus de lien, ni ancien ni nouveau.
+    let division = s.division(season, 1).await;
+    s.week(division, 1, "regular").await;
+    invalid(&link, now).await;
+    assert_eq!(registration_link_season(&s.db, &link, now).await.unwrap(), None);
+    assert!(matches!(create_registration_link(&s.db, season, admin, now).await, Err(Error::ScheduleExists)));
+}
+
+/// Tient le verrou de la saison pendant que `work` démarre, vérifie qu'il attend, puis valide `tx`.
+async fn blocked_until_commit<T: Send + 'static>(
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let task = tokio::spawn(work);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!task.is_finished(), "doit attendre le verrou de la saison");
+    tx.commit().await.unwrap();
+    task.await.unwrap()
+}
+
+async fn season_locked(s: &Seed, season: uuid::Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = s.db.begin().await.unwrap();
+    sqlx::query("select id from seasons where id = $1 for no key update").bind(season).execute(&mut *tx).await.unwrap();
+    tx
+}
+
+/// Création et réinscription envoyées en même temps avec le même lien : une seule passe.
+#[sqlx::test]
+async fn deux_inscriptions_simultanees_avec_le_meme_lien(db: PgPool) {
+    let s = Seed::new(db).await;
+    let old = s.season("S0", "finished", "2026-01-05").await;
+    let (old_st, players) = s.team_with_players(old, "Ancienne", None, 4).await;
+    let team: uuid::Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(old_st).fetch_one(&s.db).await.unwrap();
+    let season = preseason(&s, "S1", 4, Some(2)).await;
+    let now = at("2027-01-18T10:00:00Z");
+    let cap = s.user("cap").await;
+    let link = create_registration_link(&s.db, season, cap, now).await.unwrap();
+    // Les deux sont en vol, arrêtées sur le verrou, avant que l'une ou l'autre ne lise le lien.
+    let tx = season_locked(&s, season).await;
+    let (db, captain) = (s.db.clone(), players[0]);
+    let results = blocked_until_commit(tx, async move {
+        let (a, b) = tokio::join!(
+            create_team_for_season(&db, season, "Nouvelle", cap, Some(&link), now),
+            register_team_for_season(&db, team, season, captain, true, Some(&link), now),
+        );
+        [a.map(drop), b.map(drop)]
+    })
+    .await;
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    assert!(results.iter().any(|r| matches!(r, Err(Error::InvalidRegistrationLink))), "{results:?}");
+    let inscrites: i64 =
+        sqlx::query_scalar("select count(*) from season_teams where season_id = $1").bind(season).fetch_one(&s.db).await.unwrap();
+    assert_eq!(inscrites, 1);
+}
+
+/// Un calendrier généré pendant l'inscription : elle attend, puis est refusée sans consommer le lien. Et inversement, la
+/// génération attend une inscription en cours.
+#[sqlx::test]
+async fn inscription_et_generation_des_calendriers_serialisees(db: PgPool) {
+    let s = Seed::new(db).await;
+    let season = preseason(&s, "S1", 4, Some(2)).await;
+    let division = s.division(season, 1).await;
+    for name in ["A", "B"] {
+        s.team_with_players(season, name, Some(division), 4).await;
+    }
+    let now = at("2027-01-18T10:00:00Z");
+    let cap = s.user("cap").await;
+    let link = create_registration_link(&s.db, season, cap, now).await.unwrap();
+
+    let tx = season_locked(&s, season).await;
+    let db = s.db.clone();
+    let generated =
+        blocked_until_commit(tx, async move { splat_db::season::generate_division_schedule(&db, division).await }).await;
+    generated.unwrap();
+    sqlx::query("delete from matches").execute(&s.db).await.unwrap();
+    sqlx::query("delete from weeks").execute(&s.db).await.unwrap();
+
+    let mut tx = season_locked(&s, season).await;
+    sqlx::query(
+        "insert into weeks (organization_id, division_id, index, starts_at, ends_at)
+         values ($1, $2, 1, '2027-06-07T00:00:00Z', '2027-06-13T00:00:00Z')",
+    )
+    .bind(s.org)
+    .bind(division)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let (db, token) = (s.db.clone(), link.clone());
+    let r = blocked_until_commit(tx, async move { create_team_for_season(&db, season, "Tardive", cap, Some(&token), now).await })
+        .await;
+    assert!(matches!(r, Err(Error::InvalidRegistrationLink)));
+    assert!(registration_links(&s.db, season).await.unwrap()[0].used_at.is_none(), "lien rendu");
 }

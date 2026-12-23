@@ -4,13 +4,14 @@ use splat_core::schedule::generate_round_robin;
 use splat_core::time::build_season_weeks;
 use uuid::Uuid;
 
-use crate::admin::{load_division, load_organization, load_season};
+use crate::admin::{load_division, load_organization, load_season, lock_season_registration};
 use crate::{Db, Error, Result, SeasonStatus, WeekKind, ts};
 
 /// Crée semaines (rondes + rattrapage) et matchs d'une division, en une transaction. Renvoie (semaines, matchs).
 pub async fn generate_division_schedule(db: &Db, division_id: Uuid) -> Result<(usize, usize)> {
     let mut tx = db.begin().await?;
     let division = load_division(&mut tx, division_id).await?;
+    lock_season_registration(&mut tx, division.season_id).await?;
     let season = load_season(&mut tx, division.season_id).await?;
     let org = load_organization(&mut tx, season.organization_id).await?;
     if !matches!(season.status, SeasonStatus::Draft | SeasonStatus::Registration) {

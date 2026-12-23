@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select st.id, st.preseason_forced, s.preseason_rounds, s.preseason_required, s.preseason_min_matches,\n                  (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as \"size!\"\n           from season_teams st join seasons s on s.id = st.season_id where st.season_id = $1",
+  "query": "select st.id, st.preseason_forced, s.preseason_rounds, s.preseason_min_matches,\n                  (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as \"size!\"\n           from season_teams st join seasons s on s.id = st.season_id where st.season_id = $1",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "preseason_required",
-        "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "preseason_required"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "preseason_min_matches",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "size!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -74,10 +63,9 @@
       false,
       false,
       true,
-      false,
       true,
       null
     ]
   },
-  "hash": "045cc6aca24d823dde272e3c76c36be083264add92bbe55ab6620b0ae8b8f030"
+  "hash": "d100ffa35e0008b4b563560772d229f2d52c8a888c594eaf780e35d8ee32c9e9"
 }

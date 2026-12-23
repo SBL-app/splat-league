@@ -13,7 +13,7 @@ use splat_core::preseason::pairing::{Intention, ProposalError, ProposalInput, We
 use splat_core::roster::ROSTER_MIN;
 use splat_core::standings::{PlayedMatch, compute_standings};
 use splat_core::time::build_season_weeks;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use crate::admin::load_organization;
@@ -703,25 +703,23 @@ pub struct PreseasonConfig {
     pub rounds: i32,
     /// `AAAA-MM-JJ` : un lundi antérieur au premier lundi de la saison régulière.
     pub first_monday: String,
-    pub required: bool,
-    /// `None` : ⌈semaines / 2⌉ si la pré-saison est obligatoire.
+    /// `None` : ⌈semaines / 2⌉.
     pub min_matches: Option<i32>,
 }
 
 /// Configuration enregistrée ; `None` : pas de pré-saison.
-pub async fn preseason_config(db: &Db, season_id: Uuid) -> Result<Option<PreseasonConfig>> {
+pub async fn preseason_config(ex: impl PgExecutor<'_>, season_id: Uuid) -> Result<Option<PreseasonConfig>> {
     let s = sqlx::query!(
-        r#"select preseason_rounds, preseason_first_monday::text as "first_monday", preseason_required, preseason_min_matches
+        r#"select preseason_rounds, preseason_first_monday::text as "first_monday", preseason_min_matches
            from seasons where id = $1"#,
         season_id
     )
-    .fetch_optional(db)
+    .fetch_optional(ex)
     .await?
     .ok_or(Error::SeasonNotFound)?;
     Ok(s.preseason_rounds.zip(s.first_monday).map(|(rounds, first_monday)| PreseasonConfig {
         rounds,
         first_monday,
-        required: s.preseason_required,
         min_matches: s.preseason_min_matches,
     }))
 }
@@ -730,6 +728,13 @@ pub async fn preseason_config(db: &Db, season_id: Uuid) -> Result<Option<Preseas
 pub const PRESEASON_DEFAULT_WEEKS: i32 = 4;
 /// Plafond de la durée, en semaines.
 pub const PRESEASON_MAX_ROUNDS: i32 = 16;
+
+pub(crate) fn check_rounds(rounds: i32) -> Result<()> {
+    if (1..=PRESEASON_MAX_ROUNDS).contains(&rounds) {
+        return Ok(());
+    }
+    Err(Error::InvalidSetting(format!("durée de la pré-saison comprise entre 1 et {PRESEASON_MAX_ROUNDS} semaines")))
+}
 
 /// Écrit la configuration (`None` : pas de pré-saison, le premier seeding est alors effacé). Saison en brouillon ou en
 /// inscription. Dès qu'un match existe, proposé ou libre, la pré-saison ne se désactive plus et son premier lundi est
@@ -749,11 +754,7 @@ pub async fn set_preseason_config(
     }
     let invalid = |m: &str| Err(Error::InvalidSetting(m.into()));
     if let Some(c) = config {
-        if !(1..=PRESEASON_MAX_ROUNDS).contains(&c.rounds) {
-            return Err(Error::InvalidSetting(format!(
-                "durée de la pré-saison comprise entre 1 et {PRESEASON_MAX_ROUNDS} semaines"
-            )));
-        }
+        check_rounds(c.rounds)?;
         let regular = s.first_monday.to_jiff();
         match c.first_monday.parse::<jiff::civil::Date>() {
             Err(_) => return invalid("premier lundi de la pré-saison : date attendue (AAAA-MM-JJ)"),
@@ -797,7 +798,7 @@ pub async fn set_preseason_config(
         season_id,
         config.map(|c| c.rounds),
         config.map(|c| c.first_monday.clone()),
-        config.is_some_and(|c| c.required),
+        config.is_some(),
         config.and_then(|c| c.min_matches)
     )
     .execute(&mut *tx)

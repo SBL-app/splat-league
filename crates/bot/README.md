@@ -134,6 +134,10 @@ Tâches de `crates/bot/src/jobs/preseason.rs`, sans message Discord direct :
   sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
 - `preseason-draft` : le lundi 00:00, crée le conteneur si besoin et génère le brouillon de la semaine en cours. Le staff
   est prévenu par `preseason.draft_ready` ; rien n'est visible des joueurs avant la publication sur le site.
+- `preseason-minimum` : signale les équipes dont les matchs joués et les matchs encore possibles (proposés publiés, libres
+  acceptés) ne suffisent plus pour le minimum. `played` compte comme l'éligibilité ; il dépend du seeding, donc il ne va
+  qu'au staff. Une semaine pas encore publiée compte comme un match possible. `season_teams.preseason_min_warned_at` est écrit
+  avec l'événement : jamais deux fois, même après un redémarrage. Équipes à l'éligibilité forcée exclues.
 
 **Publication** : `week-start` traite aussi les semaines de pré-saison publiées et pas finies (saison en inscription ou en
 cours), dans la minute, même publiées avant leur lundi. Il crée d'abord les salons qui manquent
@@ -144,6 +148,7 @@ avertissement, ni seeding dans les messages. Les matchs libres n'y figurent pas 
 | Événement | Émis par | Effet |
 |---|---|---|
 | `match.replaced` `{week_id, thread_id, announcement_ids, team_a_id, team_b_id}` | `swap_teams` sur une semaine publiée, pour chaque match remplacé qui avait un fil ou une annonce | Avis dans l'ancien fil, retrait des joueurs des deux équipes, partis compris (sauf les référents), puis correction des messages d'annonce concernés. Le fil reste, pour le staff |
+| `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` | tâche `preseason-minimum`, une fois par équipe | Salon staff (lien vers le seeding), puis capitaines en message privé, sans rien du seeding ni de l'Elo. `over` : pré-saison finie, plus de match libre possible |
 | `preseason.deadline_changed` `{match_id}` | `set_preseason_config` (durée modifiée), pour chaque match libre à jouer qui a un fil | Nouvelle échéance dans le fil du match |
 
 Échange après publication : les matchs touchés sont supprimés et recréés, donc les boutons de l'ancien fil répondent « match

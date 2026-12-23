@@ -74,7 +74,7 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
     let standing = current_standing(&mut conn, season_id).await?;
     let names = team_names(&mut conn, season_id).await?;
     let teams = sqlx::query!(
-        r#"select st.id, st.preseason_forced, s.preseason_rounds, s.preseason_required, s.preseason_min_matches,
+        r#"select st.id, st.preseason_forced, s.preseason_rounds, s.preseason_min_matches,
                   (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as "size!"
            from season_teams st join seasons s on s.id = st.season_id where st.season_id = $1"#,
         season_id
@@ -126,7 +126,7 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
         }
         matches.sort_by_key(|m| (!m.unexpected, m.week));
         let t = teams.iter().find(|t| t.id == id).ok_or(Error::UnknownSeasonTeam(id))?;
-        let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_required, t.preseason_min_matches);
+        let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_min_matches);
         let done = matches.iter().filter(|m| m.score.is_some()).count() as i64;
         out.push(ComparedTeam {
             season_team_id: id,
@@ -145,7 +145,7 @@ pub async fn seeding_comparison(db: &Db, season_id: Uuid) -> Result<SeedingCompa
         .iter()
         .filter(|t| !standing.seeding.contains(&t.id))
         .map(|t| {
-            let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_required, t.preseason_min_matches);
+            let min = required_matches(t.preseason_rounds.unwrap_or(0), t.preseason_min_matches);
             let ineligible = ineligible(t.size, t.preseason_forced, 0, min)?;
             Ok(UnrankedTeam { season_team_id: t.id, ineligible, forced: t.preseason_forced })
         })

@@ -398,3 +398,88 @@ async fn pas_de_defi_hors_pre_saison(db: PgPool) {
     let (st, html) = c.post(&format!("{calmars}/defis"), Some(ALICE), &form).await;
     assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("aucune pré-saison en cours"), "{html}");
 }
+
+/// Pré-saison de 4 semaines (minimum 2) commencée il y a trois semaines : inscriptions fermées depuis une semaine.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn inscription_exceptionnelle_apres_la_fermeture(db: PgPool) {
+    let c = setup(db).await;
+    let season = c.season("Saison 1", "2099-01-05", "registration").await;
+    let configure = async |weeks_ago: i32| {
+        sqlx::query(
+            "update seasons set preseason_rounds = 4, preseason_first_monday = date_trunc('week', now())::date - 7 * $1::int",
+        )
+        .bind(weeks_ago)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    };
+    configure(0).await;
+    assert!(c.get("/mon-equipe/nouvelle", Some(ALICE)).await.1.contains("Saison 1 (inscriptions jusqu"));
+    let home = c.get("/", None).await.1;
+    assert!(home.contains("Inscriptions ouvertes") && home.contains("Fermeture le lun."), "{home}");
+
+    configure(3).await;
+    assert!(c.get("/mon-equipe/nouvelle", Some(ALICE)).await.1.contains("Aucune saison n'est ouverte"));
+    assert!(c.get("/", None).await.1.contains("Inscriptions closes"));
+    let form = format!("season_id={season}&name=Calmars");
+    assert_eq!(c.post("/mon-equipe/nouvelle", Some(ALICE), &form).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Lien créé, affiché et annulé par un admin seulement.
+    let s = SessionData {
+        user_id: c.users[CAROL],
+        roles: Roles { admin: true, staff: true },
+        roles_checked_at: jiff::Timestamp::now().as_millisecond(),
+    };
+    let mut c = c;
+    c.cookies.push(format!("__session={}", sign(&["test-secret".to_string()], &s)));
+    let admin = Some(CAROL + 1);
+    let page = format!("/admin/saisons/{season}");
+    assert_eq!(c.post(&format!("{page}/liens"), Some(ALICE), "").await.0, StatusCode::FORBIDDEN);
+    let link = async || {
+        assert_eq!(c.post(&format!("{page}/liens"), admin, "").await, (StatusCode::SEE_OTHER, page.clone()));
+        let html = c.get(&page, admin).await.1;
+        let start = html.find("http://localhost:3000/inscriptions/").expect("lien affiché");
+        let url = &html[start..];
+        url[..url.find('"').unwrap()].trim_start_matches("http://localhost:3000").to_string()
+    };
+    let path = link().await;
+    let id: Uuid = sqlx::query_scalar("select id from registration_links").fetch_one(&c.db).await.unwrap();
+    assert_eq!(c.post(&format!("{page}/liens/{id}/annuler"), Some(ALICE), "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&format!("{page}/liens/{id}/annuler"), admin, "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.get(&path, Some(ALICE)).await.0, StatusCode::NOT_FOUND);
+
+    // Équipe à réinscrire proposée ; une erreur garde le lien, un succès le consomme.
+    let path = link().await;
+    let token = path.rsplit('/').next().unwrap();
+    assert!(c.get(&path, None).await.1.starts_with("/auth/discord?returnTo="));
+    let old = c.season("Saison 0", "2026-01-05", "finished").await;
+    let team: Uuid = sqlx::query_scalar("insert into teams (organization_id, name) values ($1, 'Poulpes') returning id")
+        .bind(c.org)
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "with st as (insert into season_teams (organization_id, season_id, team_id) values ($1, $2, $3) returning id)
+         insert into roster_entries (organization_id, season_id, season_team_id, user_id, is_captain) select $1, $2, id, $4, true from st",
+    )
+    .bind(c.org)
+    .bind(old)
+    .bind(team)
+    .bind(c.users[ALICE])
+    .execute(&c.db)
+    .await
+    .unwrap();
+    let (st, html) = c.get(&path, Some(ALICE)).await;
+    assert!(st == StatusCode::OK && html.contains("Réinscrire Poulpes") && html.contains("Créer une équipe"), "{html}");
+    let (st, html) = c.post("/mon-equipe/nouvelle", Some(BOB), &format!("season_id={season}&name=X&link={token}")).await;
+    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("2 à 32") && html.contains(token), "{html}");
+    let reregister = format!("/mon-equipe/reinscription/{team}");
+    let form = format!("season_id={season}&copy_previous=on&link={token}");
+    let (st, to) = c.post(&reregister, Some(ALICE), &form).await;
+    assert!(st == StatusCode::SEE_OTHER && to.starts_with("/mon-equipe/inscription/"), "{to}");
+    assert_eq!(c.get(&path, Some(BOB)).await.0, StatusCode::NOT_FOUND);
+    let (st, _) = c.post("/mon-equipe/nouvelle", Some(BOB), &format!("season_id={season}&name=Calmars&link={token}")).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let html = c.get(&page, admin).await.1;
+    assert!(html.contains("Lien utilisé le") && !html.contains(token));
+}

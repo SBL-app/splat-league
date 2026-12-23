@@ -262,6 +262,18 @@ async fn creation_de_saison(db: PgPool) {
     assert_eq!(c.count("seasons").await, 1);
     let (st, html) = c.get(&loc, &c.admin).await;
     assert!(st.is_success() && html.contains("Brouillon") && html.contains("Ouvrir les inscriptions"));
+    assert!(!html.contains("Fermeture automatique"), "case décochée : pas de pré-saison");
+
+    // Pré-saison cochée par défaut, encore après une erreur seulement si elle l'était.
+    let checked = r#"name="preseason" value="1" checked"#;
+    assert!(c.get("/admin/saisons", &c.admin).await.1.contains(checked));
+    assert!(!c.post("/admin/saisons", &c.admin, &form("2099-01-06")).await.1.contains(checked));
+    let (st, loc) = c.post("/admin/saisons", &c.admin, &format!("{}&preseason=1", form("2099-01-05"))).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let html = c.get(&loc, &c.admin).await.1;
+    assert!(html.contains(r#"value="2098-12-08""#) && html.contains("Vide : 2"), "{html}");
+    assert!(html.contains("Fermeture automatique le lun. 22/12 à 00:00"), "{html}");
+    assert!(!html.contains(r#"name="required""#) && !html.contains("/liens"));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
