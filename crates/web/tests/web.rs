@@ -528,7 +528,8 @@ async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
             .unwrap();
     }
     let cases = [
-        ("/seasons".to_string(), "/saisons".to_string()),
+        ("/home".to_string(), "/".to_string()),
+        ("/seasons".into(), "/saisons".into()),
         ("/events".into(), "/saisons".into()),
         ("/season/12?x=1".to_string(), format!("/saisons/{}", ids[0].1)),
         ("/event/3".into(), "/saisons".into()),
@@ -544,6 +545,17 @@ async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
     for bad in ["/team/abc", "/team/999", "/season/999", "/division/999", "/player/999", "/event/abc"] {
         assert_eq!(send(&app, bad, "").await.status(), StatusCode::NOT_FOUND, "{bad}");
     }
+}
+
+/// L'ancien site était une PWA : sans ce script, son service worker continue de servir l'ancien accueil depuis le cache.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn ancien_service_worker_neutralise(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = send(&app, "/sw.js", "").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/javascript; charset=utf-8");
+    assert_eq!(res.headers()["cache-control"], "no-cache");
+    assert!(body(res).await.contains("registration.unregister()"));
 }
 
 /// Utilisateur connecté (cookie de session valide, rôles vides).
