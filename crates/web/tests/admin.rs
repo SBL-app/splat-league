@@ -647,6 +647,35 @@ async fn semaine_imposee_sur_deux_divisions_et_copie(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_cartes_generees(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let one = format!("/admin/saisons/{season}/semaines/1");
+    assert!(c.get(&one, &c.admin).await.1.contains("Générer les cartes"));
+    assert_eq!(c.post(&one, &c.admin, &imposed_form("makomart")).await.0, StatusCode::SEE_OTHER);
+
+    // Modes changés mais pas enregistrés : conservés ; cartes toutes différentes ; base intacte.
+    let form = (1..=7).map(|n| format!("mode_{n}=CB&stage_{n}=")).collect::<Vec<_>>().join("&") + "&map_mode=imposed&op=generer";
+    assert_eq!(c.post(&one, &c.staff, &form).await.0, StatusCode::FORBIDDEN);
+    let (st, html) = c.post(&one, &c.admin, &form).await;
+    assert!(
+        st == StatusCode::OK && html.contains("Cartes tirées au hasard") && html.contains("rien n&#39;est enregistré"),
+        "{html}"
+    );
+    assert_eq!(html.matches(r#"<option value="CB" selected>"#).count(), 7);
+    let games = html.split("Pick/ban</legend>").next().unwrap();
+    let drawn: Vec<_> = splat_core::splatoon::STAGES
+        .iter()
+        .map(|s| games.matches(&format!(r#"<option value="{}" selected>"#, s.id)).count())
+        .filter(|n| *n > 0)
+        .collect();
+    assert_eq!(drawn, [1; 7]);
+    let kept: i64 =
+        sqlx::query_scalar("select count(*) from week_games where stage = 'makomart'").fetch_one(&c.db).await.unwrap();
+    assert_eq!((kept, c.count("week_games").await), (14, 14));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn semaine_pickban_liste_explicite(db: PgPool) {
     let c = setup(db).await;
     let season = season_with_calendars(&c).await;
@@ -680,6 +709,10 @@ async fn semaine_erreurs_de_validation(db: PgPool) {
         .post(&one, &c.admin, &pickban_form("bans_per_turn=1&pool_all_SZ=1&pool_stage_RM=makomart&pool_stage_RM=makomart"))
         .await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("carte en double pour le mode RM : makomart"), "{html}");
+    // Génération en pick/ban : saisie intacte, et un message.
+    let (st, html) = c.post(&one, &c.admin, &(pickban_form("bans_per_turn=2&pool_all_SZ=1") + "&op=generer")).await;
+    assert!(st == StatusCode::OK && html.contains("Rien à générer en pick/ban") && html.contains(r#"value="pickban" checked"#));
+    assert!(html.contains(r#"<option value="2" selected>"#));
     // Carte manquante en cartes imposées : refus avant le service, saisie conservée.
     let (st, html) = c.post(&one, &c.admin, &imposed_form("")).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("Choisissez une carte pour la manche 1"));
@@ -703,9 +736,11 @@ async fn semaine_verrouillee_en_lecture_seule(db: PgPool) {
     let uri = format!("/admin/saisons/{season}/semaines/{index}");
     let (st, html) = c.get(&uri, &c.admin).await;
     assert!(st.is_success() && html.contains("Semaine verrouillée") && html.contains("<fieldset disabled>"));
-    assert!(!html.contains("Enregistrer la configuration"));
-    let (st, html) = c.post(&uri, &c.admin, &imposed_form("makomart")).await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("règles figées"));
+    assert!(!html.contains("Enregistrer la configuration") && !html.contains("Générer les cartes"));
+    for op in ["", "&op=generer"] {
+        let (st, html) = c.post(&uri, &c.admin, &(imposed_form("makomart") + op)).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("règles figées"));
+    }
     assert_eq!(c.count("week_games").await, 0);
 }
 

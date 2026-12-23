@@ -100,6 +100,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
   - **imposées** : l'organisation fixe la carte de chaque manche ;
   - **pick/ban** : voir ci-dessous.
 - Liste de cartes par mode et par semaine configurable, avec option « toutes les cartes du jeu ».
+- **Génération facultative** des cartes imposées d'une semaine, pré-saison comprise : sept cartes au hasard parmi toutes celles du jeu, jamais deux fois la même. Les modes ne changent pas ; rien n'est enregistré avant la validation de l'admin.
 - Cartes et modes de Splatoon 3 : **liste statique dans le code**.
 
 ### Pick/ban
