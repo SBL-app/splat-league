@@ -530,21 +530,22 @@ impl SeedingPage<'_> {
         ]
     }
 
-    /// Seeding figé : équipes à ajouter, puis celles dont la place peut encore être corrigée. (id, titre, équipes).
-    fn late_sections(&self) -> [(&'static str, &'static str, Vec<&SeedingTeam>); 2] {
-        let first = &self.data.first;
-        [
-            ("ajouts", "Équipes à ajouter à la pré-saison", first.to_place.iter().collect()),
-            ("corrections", "Places encore modifiables", first.order.iter().filter(|t| t.movable()).collect()),
-        ]
+    /// Seeding figé : équipe tardive dont la place se corrige encore.
+    fn movable(&self, id: &Uuid) -> bool {
+        self.data.first.order.iter().any(|t| t.season_team_id == *id && t.movable())
     }
 
-    fn place_hint(&self, t: &SeedingTeam) -> &'static str {
-        if t.has_match {
-            "Définitive : son premier match est déjà publié."
-        } else {
-            "Modifiable jusqu'à la publication de son premier match."
+    /// Équipe à ajouter, avec ce qu'il faut savoir avant de choisir sa place.
+    fn late_label(&self, s: &SeedingTeam) -> String {
+        let t = self.team(&s.season_team_id);
+        let mut label = t.name.clone();
+        if t.small() {
+            label += &format!(" — {}", self.small_label(t));
         }
+        if s.has_match {
+            label += " — place définitive, premier match déjà publié";
+        }
+        label
     }
 
     /// Place et division provisoire d'une équipe du premier seeding : « 3e, Division 1 ».

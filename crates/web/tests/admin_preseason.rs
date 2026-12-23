@@ -418,11 +418,11 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     // Équipe tardive : l'écran s'ouvre sur l'ajout, sans rien déplier. Insérée à la place choisie, une seule fois.
     let late = c.registered(season, "Tardive", 3).await;
     let html = c.get(&uri, &c.admin).await.1;
-    assert!(html.contains("Équipes à ajouter à la pré-saison") && !html.contains("seeding-form"));
-    let section = html.split(r#"id="ajouts""#).nth(1).unwrap().split("</section>").next().unwrap();
+    assert!(html.contains("1 équipe à ajouter à la pré-saison") && !html.contains("seeding-form"));
+    let section = html.split(r#"id="ajouts""#).nth(1).unwrap().split("</form>").next().unwrap();
     assert!(section.contains("Tardive") && !section.contains("<details"), "rien à déplier");
     assert!(html.contains("Ajouter à la pré-saison<") && html.contains("2e, avant T1"));
-    assert!(html.find("Équipes à ajouter").unwrap() < html.find(r#"id="liste""#).unwrap(), "en haut de l'écran");
+    assert!(html.find("à ajouter à la pré-saison").unwrap() < html.find(r#"id="liste""#).unwrap(), "en haut de l'écran");
     let compare = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
     assert!(compare.contains("1 équipe à ajouter à la pré-saison") && compare.contains("ouvrir le seeding de départ"));
     let insert = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=1:2");
@@ -442,8 +442,10 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     assert!(position(&html, late) < position(&html, t[1]));
     assert_eq!(c.post(&uri, &c.admin, &insert.replace("1:2", "x")).await.0, StatusCode::BAD_REQUEST);
 
-    // Place corrigée, puis remise.
-    assert!(html.contains("Places encore modifiables") && html.contains("Déplacer à cette place<"));
+    // Place corrigée depuis le détail de l'équipe, puis remise ; rien en haut de l'écran, seule la tardive est signalée.
+    assert!(!html.contains(r#"id="ajouts""#) && html.matches("place modifiable</span>").count() == 1);
+    let detail = |id: Uuid| html.split(&format!("<section id=\"detail-{id}")).nth(1).unwrap().split("</section>").next().unwrap();
+    assert!(detail(late).contains("Déplacer à cette place<") && !detail(t[0]).contains("Déplacer à cette place"));
     let moved = form("avant", &html, &[], "inserer") + &format!("&equipe={late}&position=2:3");
     assert_eq!(c.post(&uri, &c.admin, &moved).await.0, StatusCode::SEE_OTHER);
     let html = c.get(&uri, &c.admin).await.1;
@@ -493,7 +495,7 @@ async fn seeding_avant_puis_apres(db: PgPool) {
         assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
     let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;
-    assert!(!html.contains("Places encore modifiables"));
+    assert!(!html.contains("place modifiable</span>"));
     let html = c.get(&uri, &c.admin).await.1;
     assert!(html.contains("Classement actuel") && html.contains("restant à jouer ou à valider : <strong>3</strong>"), "{html}");
     assert!(html.contains("Ne démarre pas la saison.") && html.contains(r#"id="seeding-dirty""#));
