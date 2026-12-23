@@ -219,7 +219,7 @@ async fn configuration_et_semaines(db: PgPool) {
         (weeks.clone(), ""),
         (format!("{weeks}/1"), &*maps()),
         (format!("{weeks}/1/generer"), ""),
-        (format!("{weeks}/1/publier"), "confirm=1"),
+        (format!("{weeks}/1/publier"), ""),
         (format!("{weeks}/1/echanger"), &swap),
     ] {
         assert_eq!(c.post(&uri, &c.staff, form).await.0, StatusCode::FORBIDDEN, "{uri}");
@@ -242,11 +242,10 @@ async fn configuration_et_semaines(db: PgPool) {
     let (st, html) = c.post(&format!("{weeks}/1/echanger"), &c.admin, &format!("team_a={0}&team_b={0}", teams[0])).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("échange impossible"));
 
-    // Publication : confirmation, puis cartes, imposées seulement.
+    // Publication : cartes d'abord, imposées seulement ; pas de fenêtre de confirmation sans elles.
+    assert!(!c.get(&config, &c.admin).await.1.contains("popovertarget=\"publier-1\""));
     let publish = format!("{weeks}/1/publier");
     let (st, html) = c.post(&publish, &c.admin, "").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("Cochez la case de confirmation"));
-    let (st, html) = c.post(&publish, &c.admin, "confirm=1").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("cartes imposées de la semaine non définies"));
     let html = c.get(&format!("{weeks}/1"), &c.admin).await.1;
     assert!(!html.contains("map_mode") && !html.contains("bans_per_turn") && html.contains("pas de pick/ban"), "{html}");
@@ -256,13 +255,17 @@ async fn configuration_et_semaines(db: PgPool) {
     let saved = c.post(&format!("{weeks}/1"), &c.admin, &maps()).await;
     assert_eq!(saved, (StatusCode::SEE_OTHER, format!("{config}?saved=1")));
     assert_eq!(c.get(&format!("{weeks}/9"), &c.admin).await.0, StatusCode::NOT_FOUND);
-    let done = c.post(&publish, &c.admin, "confirm=1").await;
+    let html = c.get(&config, &c.admin).await.1;
+    for e in ["popovertarget=\"publier-1\"", "Les 2 matchs proposés", "est annoncée au repos", "seeding de départ est figé"] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    let done = c.post(&publish, &c.admin, "").await;
     assert_eq!(done, (StatusCode::SEE_OTHER, format!("{config}?publiee=1#semaine-1")));
     let html = c.get(&config, &c.admin).await.1;
     assert!(html.contains("Publiée</span>") && html.contains("À planifier") && !html.contains("Publier la semaine 1"));
     let (st, html) = c.post(&format!("{weeks}/1/generer"), &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà publiée"));
-    let (st, html) = c.post(&format!("{weeks}/2/publier"), &c.admin, "confirm=1").await;
+    let (st, html) = c.post(&format!("{weeks}/2/publier"), &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("rien à publier"));
     assert_eq!(c.post(&format!("{weeks}/1/autre"), &c.admin, "").await.0, StatusCode::NOT_FOUND);
 
@@ -383,7 +386,7 @@ async fn seeding_avant_puis_apres(db: PgPool) {
 
     // Semaine 1 publiée : figé ; le classement actuel est montré, sans aucune écriture possible.
     let weeks = format!("/admin/saisons/{season}/pre-saison/semaines");
-    for (path, form) in [("", ""), ("/1", &*maps()), ("/1/generer", ""), ("/1/publier", "confirm=1")] {
+    for (path, form) in [("", ""), ("/1", &*maps()), ("/1/generer", ""), ("/1/publier", "")] {
         assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
     let html = c.get(&format!("{uri}?vue=apres"), &c.admin).await.1;
@@ -486,7 +489,7 @@ async fn seeding_avant_puis_apres(db: PgPool) {
     .execute(&c.db)
     .await
     .unwrap();
-    for (path, form) in [("/2", &*maps()), ("/2/generer", ""), ("/2/publier", "confirm=1")] {
+    for (path, form) in [("/2", &*maps()), ("/2/generer", ""), ("/2/publier", "")] {
         assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
     let html = c.get(&format!("{uri}?vue=avant"), &c.admin).await.1;

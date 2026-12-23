@@ -323,13 +323,25 @@ async fn generation_puis_effacement_du_calendrier(db: PgPool) {
     let (st, html) = c.post(&generate, &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà un calendrier"));
 
-    // Effacement : confirmation obligatoire côté serveur.
+    // Effacement, sans confirmation : le calendrier se régénère.
     let clear = format!("{base}/{}/effacer", divs[0]);
-    let (st, html) = c.post(&clear, &c.admin, "").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("confirmation"));
-    assert_eq!(c.count("matches").await, 1);
-    assert_eq!(c.post(&clear, &c.admin, "confirm=1").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&clear, &c.admin, "").await.0, StatusCode::SEE_OTHER);
     assert_eq!((c.count("matches").await, c.count("weeks").await), (0, 0));
+
+    // Démarrage : grisé tant qu'une division n'a pas de calendrier, puis confirmé dans une fenêtre.
+    let page = format!("/admin/saisons/{season}");
+    assert_eq!(c.post(&generate, &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    sqlx::query("update seasons set status = 'registration' where id = $1").bind(season).execute(&c.db).await.unwrap();
+    let html = c.get(&page, &c.admin).await.1;
+    assert!(html.contains("Créez d'abord les divisions") && !html.contains("popovertarget=\"demarrer\""), "{html}");
+    sqlx::query("update season_teams set division_id = null where division_id = $1").bind(divs[1]).execute(&c.db).await.unwrap();
+    assert_eq!(c.post(&format!("{base}/{}/supprimer", divs[1]), &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&page, &c.admin).await.1;
+    for e in ["popovertarget=\"demarrer\"", "name=\"to\" value=\"running\"", "1 équipe(s) sans division ne joueront pas"] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert_eq!(c.post(&format!("{page}/statut"), &c.admin, "to=running").await.0, StatusCode::SEE_OTHER);
+    assert!(!c.get(&page, &c.admin).await.1.contains("Démarrer la saison"));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]

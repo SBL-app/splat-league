@@ -65,6 +65,8 @@ struct WeeksPage {
     overview: SeasonOverview,
     enabled: bool,
     weeks: Vec<WeekCard>,
+    /// Aucune semaine publiée : la prochaine publication fige le premier seeding.
+    first_publication: bool,
     /// Message de réussite.
     done: Option<String>,
     /// Refus d'une action, et sa semaine (0 : toute la page).
@@ -94,6 +96,7 @@ async fn render_page(
         .into_iter()
         .map(|w| WeekCard { starts: fmt_date(&w.starts_at, &tz), ends: fmt_date(&w.ends_at, &tz), w })
         .collect();
+    let first_publication = !weeks.iter().any(WeekCard::published);
     let published = |n: i32| weeks.iter().any(|c| c.w.index == n && c.published());
     let done = match q {
         DoneQuery { saved: Some(n), .. } => Some(format!("Cartes de la semaine {n} enregistrées.")),
@@ -107,7 +110,7 @@ async fn render_page(
         _ => None,
     };
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    Ok(page(status, &WeeksPage { user: Some(user), overview, enabled, weeks, done, error }))
+    Ok(page(status, &WeeksPage { user: Some(user), overview, enabled, weeks, first_publication, done, error }))
 }
 
 pub async fn show(
@@ -161,13 +164,12 @@ pub async fn create(
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct ActionForm {
-    confirm: Option<String>,
     team_a: String,
     team_b: String,
 }
 
 /// POST /admin/saisons/{id}/pre-saison/semaines/{semaine}/{action} : generer (ou refaire) le brouillon, echanger deux
-/// équipes, publier (`confirm` requis).
+/// équipes, publier.
 pub async fn action(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -181,7 +183,6 @@ pub async fn action(
     let (db, now) = (&state.db, jiff::Timestamp::now());
     let (done, result) = match action.as_str() {
         "generer" => ("", svc(preseason::generate_week_draft(db, sid, index, now).await)?.map(drop)),
-        "publier" if f.confirm.is_none() => ("", Err("Cochez la case de confirmation pour publier la semaine.".into())),
         "publier" => ("publiee", svc(preseason::publish_week(db, sid, index, now).await)?.map(drop)),
         "echanger" => match (f.team_a.parse::<Uuid>(), f.team_b.parse::<Uuid>()) {
             (Ok(a), Ok(b)) => ("echange", svc(preseason::swap_teams(db, sid, index, a, b, now).await)?),
