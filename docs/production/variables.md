@@ -46,6 +46,7 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 | `BACKUP_UPTIME_KUMA_PUSH_URL` | backup | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | |
 | `UPTIME_KUMA_PUSH_URL` | bot | **oui** (le jeton est dans l'URL) | Uptime Kuma | non | vide : aucun heartbeat (docs/production/supervision.md) |
 | `UPTIME_KUMA_PUSH_INTERVAL` | bot | non | — | non | défaut `60` (secondes) |
+| `BESZEL_AGENT_KEY` | beszel-agent | non (clé publique) | Beszel | non | entre guillemets ; vide : l'agent redémarre en boucle (docs/production/supervision.md) |
 | `ALERT_DISCORD_WEBHOOK` | backup, web | **oui** | Discord ; reprise possible | non | |
 
 ## 2. GitHub Actions (secrets)

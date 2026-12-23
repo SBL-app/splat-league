@@ -56,7 +56,7 @@ echo "==> Profils"
 services() { compose config --services | sort | tr '\n' ' '; }
 [ "$(services)" = "backup postgres web " ] || { echo "Sans profil : $(services)" >&2; exit 1; }
 live=$(COMPOSE_PROFILES=live compose config --services | sort | tr '\n' ' ')
-[ "$live" = "backup bot caddy postgres uptime-kuma web " ] || { echo "Profil live : $live" >&2; exit 1; }
+[ "$live" = "backup beszel beszel-agent bot caddy postgres uptime-kuma web " ] || { echo "Profil live : $live" >&2; exit 1; }
 
 echo "==> Structure"
 compose --profile live --profile tools config --format json | jq -e '
@@ -64,7 +64,7 @@ compose --profile live --profile tools config --format json | jq -e '
   and .networks.data.internal == true
   and ([.services[] | .volumes[]? | select(.source == "/var/run/docker.sock")] | length) == 0
   and ([.services[] | select(.build or .container_name)] | length) == 0
-  and ([.services[] | select(.ports) | .ports[] | "\(.host_ip // "")"] | sort) == ["", "", "", "127.0.0.1"]
+  and ([.services[] | select(.ports) | .ports[] | "\(.host_ip // "")"] | sort) == ["", "", "", "127.0.0.1", "127.0.0.1"]
 ' >/dev/null || { echo "Structure inattendue (réseau de postgres, socket Docker, build, container_name ou ports)" >&2; exit 1; }
 
 echo "==> Build des images migrate et web"
