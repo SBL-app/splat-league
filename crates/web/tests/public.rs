@@ -199,7 +199,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "Passage Turbot",
         "Pont Esturgeon",
         "Bans et picks",
-        "joueurAlpha</a> (capitaine)",
+        "<span>joueurAlpha</span><small>Capitaine</small>",
         "Ban",
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
@@ -217,7 +217,7 @@ async fn division_match_forfait_report_et_pick_ban(db: PgPool) {
         "{html}"
     );
     let (_, html) = w.get("/saisons").await;
-    assert!(html.contains("Hiver") && html.contains("(En cours)") && html.contains("<title>Saisons"), "{html}");
+    assert!(html.contains("Hiver") && html.contains("En cours") && html.contains("<title>Saisons"), "{html}");
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -347,8 +347,8 @@ async fn joueur_passe_par_deux_equipes(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
-    use splat_db::preseason::{GenerateOpts, create_preseason, generate_preseason_round};
+async fn pre_saison_matchs_et_resultats_sans_classement(db: PgPool) {
+    use splat_db::preseason::{create_preseason, generate_week_draft, publish_week};
     let w = world(db).await;
     let season = w.season("Hiver", "registration").await;
     sqlx::query("update seasons set preseason_rounds = 2, preseason_first_monday = '2026-12-07' where id = $1::uuid")
@@ -380,41 +380,55 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
         }
     }
     let season_id: Uuid = season.parse().unwrap();
-    let identity = || GenerateOpts { shuffle: Some(Box::new(|v| v)) };
+    let teams: Vec<Uuid> = sqlx::query_scalar("select id from season_teams where season_id = $1 order by created_at, id")
+        .bind(season_id)
+        .fetch_all(&w.db)
+        .await
+        .unwrap();
+    splat_db::seeding::save_first_seeding(&w.db, season_id, &teams, &[3], None).await.unwrap();
+    let now: jiff::Timestamp = "2026-12-08T12:00:00Z".parse().unwrap();
     let container = create_preseason(&w.db, season_id).await.unwrap().division_id;
 
-    let (_, html) = w.get(&format!("/divisions/{container}")).await;
-    assert!(html.contains("Ronde pas encore générée."), "{html}");
+    sqlx::query("insert into week_games (organization_id, week_id, number, mode, stage) select organization_id, id, n, 'SZ', 'scorch-gorge' from weeks, generate_series(1, 7) n where division_id = $1")
+        .bind(container).execute(&w.db).await.unwrap();
 
-    generate_preseason_round(&w.db, season_id, 1, identity()).await.unwrap();
-    let round_match = |round: i32| {
+    let (_, html) = w.get(&format!("/divisions/{container}")).await;
+    assert!(html.contains("Aucun match publié."), "{html}");
+    let empty = html;
+
+    // Brouillon : la page publique ne change pas.
+    generate_week_draft(&w.db, season_id, 1, now).await.unwrap();
+    let (_, html) = w.get(&format!("/divisions/{container}")).await;
+    assert_eq!(html, empty);
+    let draft: Uuid = sqlx::query_scalar("select id from matches where kind = 'preseason'").fetch_one(&w.db).await.unwrap();
+    assert_eq!(w.get(&format!("/matchs/{draft}")).await.0, StatusCode::NOT_FOUND);
+    publish_week(&w.db, season_id, 1, now).await.unwrap();
+    let week_match = |week: i32| {
         let db = w.db.clone();
         async move {
             sqlx::query_scalar::<_, Uuid>("select m.id from matches m join weeks w on w.id = m.week_id where w.index = $1")
-                .bind(round)
+                .bind(week)
                 .fetch_one(&db)
                 .await
                 .unwrap()
         }
     };
-    let played = round_match(1).await;
+    let played = week_match(1).await;
     for n in 1..=4 {
         sqlx::query("insert into games (organization_id, match_id, number, mode, stage, winner) values ($1::uuid, $2, $3, 'SZ', 'scorch-gorge', 'A')")
             .bind(&w.org).bind(played).bind(n).execute(&w.db).await.unwrap();
     }
     sqlx::query("update matches set status = 'validated' where id = $1").bind(played).execute(&w.db).await.unwrap();
-    generate_preseason_round(&w.db, season_id, 2, identity()).await.unwrap();
-    let unplayed = round_match(2).await;
+    generate_week_draft(&w.db, season_id, 2, now).await.unwrap();
+    publish_week(&w.db, season_id, 2, now).await.unwrap();
+    let unplayed = week_match(2).await;
     sqlx::query("update matches set status = 'not_played' where id = $1").bind(unplayed).execute(&w.db).await.unwrap();
 
     let (st, html) = w.get(&format!("/divisions/{container}")).await;
     assert_eq!(st, StatusCode::OK);
     for e in [
-        ">Classement suisse</caption>",
-        "Buchholz",
-        "Ronde 1",
-        "Ronde 2",
-        "bye (exemptée)",
+        "Semaine 1 (pré-saison)",
+        "Semaine 2 (pré-saison)",
         "4 – 0",
         "validé",
         "non joué",
@@ -423,12 +437,13 @@ async fn pre_saison_classement_suisse_rondes_bye_et_non_joue(db: PgPool) {
     ] {
         assert!(html.contains(e), "{e} absent de {html}");
     }
-    assert_eq!(html.matches("bye (exemptée)").count(), 2, "{html}");
+    assert_eq!(html.matches("Au repos cette semaine").count(), 2, "une équipe par semaine publiée");
+    assert!(!html.to_lowercase().contains("classement") && !html.contains(">Rang<"), "{html}");
     assert!(!html.contains("SECRET-DISCORD") && !html.contains(">Points<"));
 
     let (_, html) = w.get(&format!("/saisons/{season}")).await;
     assert!(html.contains(&format!("<a href=\"/divisions/{container}\">Pré-saison</a>")), "{html}");
     let (st, html) = w.get(&format!("/matchs/{played}")).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(html.contains("Ronde 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
+    assert!(html.contains("Semaine 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
 }

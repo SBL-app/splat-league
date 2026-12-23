@@ -13,6 +13,7 @@ use splat_db::Error;
 use splat_db::SeasonStatus;
 use splat_db::moves::{moves_for_player, respond_to_move};
 use splat_db::players::{declare_in_game_name, player_profile};
+use splat_db::preseason_challenges::{ReceivedChallenge, challenges_for_user};
 use splat_db::slots::open_slots_for_user;
 use splat_db::teams::my_teams;
 use uuid::Uuid;
@@ -60,6 +61,7 @@ struct Me {
     reregistrable: Vec<RegisterRow>,
     slots: Vec<SlotRow>,
     requests: Vec<MoveRow>,
+    challenges: Vec<ReceivedChallenge>,
     move_error: Option<String>,
     return_to: String,
     value: String,
@@ -138,6 +140,7 @@ async fn page(
         })
         .collect();
     let requests = moves_for_player(&state.db, user.id).await?.into_iter().map(|m| move_row(m, &tz)).collect();
+    let challenges = challenges_for_user(&state.db, user.id, Timestamp::now()).await?;
     let user_id = user.id;
     Ok(render(&Me {
         user: Some(viewer_of(state, user).await?),
@@ -149,6 +152,7 @@ async fn page(
         reregistrable,
         slots,
         requests,
+        challenges,
         move_error,
         return_to: safe_return_to(Some(return_to)).unwrap_or_default().to_string(),
         value,

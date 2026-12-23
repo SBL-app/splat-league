@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.preseason_rounds as last_week,\n                  (s.preseason_rounds is null or (s.status = 'running' and s.preseason_division_sizes is null)\n                   or coalesce((select w.published_at is not null or w.ends_at <= $2\n                                from weeks w join divisions d on d.id = w.division_id\n                                where d.season_id = s.id and d.kind = 'preseason' and w.index = s.preseason_rounds),\n                               (s.preseason_first_monday + 7 * s.preseason_rounds)::timestamp at time zone o.timezone\n                               - interval '1 millisecond' <= $2, false)) as \"open!\",\n                  (select count(*) from matches m join divisions d on d.id = m.division_id\n                   where d.season_id = s.id and d.kind = 'preseason' and match_visible(m)\n                   and m.status not in ('validated', 'forfeit', 'not_played')) as \"remaining!\"\n           from seasons s join organizations o on o.id = s.organization_id where s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_week",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "open!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "remaining!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "fcb728e88b99dcfa32136023a5aaed02f60a085507869fded9213d2e7e07991f"
+}

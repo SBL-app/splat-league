@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use crate::{Db, Result, Ts};
 
-/// Match `unscheduled` avec fil, d'une semaine en cours d'une saison `running`, pas encore relancé.
+/// Match `unscheduled` avec fil, d'une semaine en cours d'une saison `running` (pré-saison : inscriptions comprises), pas
+/// encore relancé. Un match libre est relancé la dernière semaine de la pré-saison, celle de son échéance.
 /// Le jeudi dépend du fuseau : la tâche filtre avec `starts_at` et `timezone`.
 #[derive(Debug, Clone)]
 pub struct NudgeCandidate {
@@ -14,19 +15,22 @@ pub struct NudgeCandidate {
     pub team_b_id: Uuid,
     pub week_starts_at: Ts,
     pub timezone: String,
+    /// Sans horaire, le match passera « non joué » (ni report ni forfait).
+    pub preseason: bool,
 }
 
 pub async fn nudge_candidates(db: &Db, now: jiff::Timestamp) -> Result<Vec<NudgeCandidate>> {
     Ok(sqlx::query_as!(
         NudgeCandidate,
         r#"select m.id as match_id, m.discord_thread_id as "thread_id!", m.team_a_id, m.team_b_id,
-                  w.starts_at as "week_starts_at: Ts", o.timezone
+                  w.starts_at as "week_starts_at: Ts", o.timezone, m.kind = 'preseason' as "preseason!"
            from matches m
-           join weeks w on w.id = m.week_id
+           join weeks w on w.id = case when m.preseason_origin = 'free'
+               then (select x.id from weeks x where x.division_id = m.division_id order by x.index desc limit 1) else m.week_id end
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = m.organization_id
-           where s.status = 'running' and m.status = 'unscheduled' and m.nudge_sent_at is null
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m) and m.status = 'unscheduled' and m.nudge_sent_at is null
              and m.discord_thread_id is not null and w.starts_at <= $1 and w.ends_at >= $1
            order by w.starts_at, m.id"#,
         crate::ts(now) as _
@@ -43,7 +47,7 @@ pub async fn mark_nudge_sent(db: &Db, match_id: Uuid, now: jiff::Timestamp) -> R
     Ok(())
 }
 
-/// Match `scheduled` avec fil, saison `running`, dont l'heure tombe dans l'heure qui vient, pas encore rappelé.
+/// Match `scheduled` avec fil, saison `running` (pré-saison : inscriptions comprises), dont l'heure tombe dans l'heure qui vient, pas encore rappelé.
 #[derive(Debug, Clone)]
 pub struct ReminderCandidate {
     pub match_id: Uuid,
@@ -65,7 +69,7 @@ pub async fn reminder_candidates(db: &Db, now: jiff::Timestamp) -> Result<Vec<Re
            join divisions d on d.id = m.division_id
            join seasons s on s.id = d.season_id
            join organizations o on o.id = m.organization_id
-           where s.status = 'running' and m.status = 'scheduled' and m.reminder_sent_at is null
+           where (s.status = 'running' or (m.kind = 'preseason' and s.status = 'registration')) and match_visible(m) and m.status = 'scheduled' and m.reminder_sent_at is null
              and m.discord_thread_id is not null
              and m.scheduled_at - interval '1 hour' <= $1 and $1 < m.scheduled_at
            order by m.scheduled_at, m.id"#,

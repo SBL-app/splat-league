@@ -206,18 +206,21 @@ async fn creation_des_matchs_de_departage(db: PgPool) {
 async fn cloture_de_la_saison(db: PgPool) {
     let c = setup(db).await;
     let uri = format!("{}/clore", c.base());
-    let (st, html) = c.post(&uri, &c.admin, "").await;
-    assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("case de confirmation"));
+    // Fenêtre de confirmation : égalité restante annoncée.
+    let html = c.get(&c.base(), &c.admin).await.1;
+    assert!(html.contains("popovertarget=\"clore\"") && html.contains("partagent le rang 1"), "{html}");
 
     // Match en attente : refus avec la liste.
     let form = format!("division_id={}&starts_on=2027-02-01&pair={}%3A{}", c.division, c.teams[0], c.teams[1]);
     assert_eq!(c.post(&format!("{}/departage", c.base()), &c.admin, &form).await.0, StatusCode::SEE_OTHER);
-    let (st, html) = c.post(&uri, &c.admin, "confirm=1").await;
+    let (st, html) = c.post(&uri, &c.admin, "").await;
     assert!(st == StatusCode::UNPROCESSABLE_ENTITY && html.contains("matchs non terminés : Alpha – Bravo (semaine 2)"), "{html}");
+    assert!(html.contains("1 match(s) à terminer d&#39;abord") || html.contains("1 match(s) à terminer d'abord"));
+    assert!(!html.contains("popovertarget=\"clore\""));
 
     // Égalité restante acceptée (rang partagé).
     sqlx::query("delete from matches where kind = 'tiebreak'").execute(&c.db).await.unwrap();
-    assert_eq!(c.post(&uri, &c.admin, "confirm=1").await, (StatusCode::SEE_OTHER, c.base()));
+    assert_eq!(c.post(&uri, &c.admin, "").await, (StatusCode::SEE_OTHER, c.base()));
     assert_eq!(c.count("select count(*) from seasons where status = 'finished'").await, 1);
     let (st, html) = c.get(&c.base(), &c.admin).await;
     assert!(

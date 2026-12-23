@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select message_id from week_announcements where week_id = $1 and match_id is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "week_announcements",
+            "name": "message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5f64ae327e5fe1f3c307000c4960a80965dc5287d622151c5817197a5776eea5"
+}

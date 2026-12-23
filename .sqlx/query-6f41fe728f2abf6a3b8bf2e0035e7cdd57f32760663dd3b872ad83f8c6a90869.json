@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select l.id, (select count(*) from seasons s where s.league_id = l.id) as \"saisons!\"\n           from leagues l where l.organization_id = $1 order by l.created_at limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "leagues",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "saisons!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "6f41fe728f2abf6a3b8bf2e0035e7cdd57f32760663dd3b872ad83f8c6a90869"
+}

@@ -136,6 +136,22 @@ async fn liaison_nintendo(db: PgPool) {
     assert_eq!(s.events().await.len(), 1);
 }
 
+/// Pendant les inscriptions (donc la pré-saison), le déliage alerte aussi ; pas pour une saison finie ou en brouillon.
+#[sqlx::test]
+async fn deliage_pendant_les_inscriptions(db: PgPool) {
+    let s = Seed::new(db).await;
+    sqlx::query("update organizations set import_required = true").execute(&s.db).await.unwrap();
+    let season = s.season("S1", "registration", "2027-02-01").await;
+    let (st, users) = s.team_with_players(season, "A", None, 2).await;
+    for status in ["draft", "finished", "registration"] {
+        s.set_status(season, status).await;
+        link_nintendo(&s.db, &[9u8; 32], users[0], "t").await.unwrap();
+        let expected = if status == "registration" { vec![st] } else { vec![] };
+        assert_eq!(unlink_nintendo(&s.db, users[0]).await.unwrap(), expected, "{status}");
+    }
+    assert_eq!(s.events().await, [("team.no_nintendo_link".to_string(), serde_json::json!({ "season_team_id": st }))]);
+}
+
 #[sqlx::test]
 async fn equipe_sans_joueur_lie_enfilee_dans_la_transaction(db: PgPool) {
     let s = Seed::new(db).await;

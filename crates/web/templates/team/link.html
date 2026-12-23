@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Inscription exceptionnelle – Splat League{% endblock %}
+{% block content %}
+{% call ui::page_header(title="Inscription exceptionnelle", subtitle=season_name.as_str()) %}{% endcall %}
+<p>Ce lien inscrit une seule équipe, après la fermeture des inscriptions. Tu en seras capitaine.</p>
+{% if let Some(link) = name_link %}<p class="notice" role="status">Déclare d'abord ton pseudo en jeu, tu reviendras ensuite ici : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+{% call ui::card() %}
+<h2>Créer une équipe</h2>
+<form method="post" action="/mon-equipe/nouvelle" class="team-form">
+  <input type="hidden" name="season_id" value="{{ season_id }}">
+  <input type="hidden" name="link" value="{{ token }}">
+  {% call ui::field(label="Nom de l'équipe", for_id="name", hint="2 à 32 caractères.") %}
+  <input id="name" name="name" value="{{ name_value }}" required minlength="2" maxlength="32" autocomplete="off" aria-describedby="name-hint">
+  {% endcall %}
+  {% call ui::button() %}Créer l'équipe{% endcall %}
+</form>
+{% endcall %}
+{% for t in teams %}
+{% call ui::card() %}
+<h2>Réinscrire {{ t.team_name }}</h2>
+<form method="post" action="/mon-equipe/reinscription/{{ t.team_id }}" class="team-form">
+  <input type="hidden" name="season_id" value="{{ season_id }}">
+  <input type="hidden" name="link" value="{{ token }}">
+  <div class="field">
+    <label class="check"><input type="checkbox" name="copy_previous" checked> Reprendre le roster précédent</label>
+    <p class="field-hint">Les joueurs sans pseudo en jeu ou déjà dans une autre équipe de la saison ne sont pas repris.</p>
+  </div>
+  {% call ui::button() %}Réinscrire{% endcall %}
+</form>
+{% endcall %}
+{% endfor %}
+{% endblock %}

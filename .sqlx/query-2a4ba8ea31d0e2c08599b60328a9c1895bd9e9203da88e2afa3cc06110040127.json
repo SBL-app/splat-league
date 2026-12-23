@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select challenger_id, challenged_id from preseason_challenges where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "challenger_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "challenger_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "challenged_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "challenged_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2a4ba8ea31d0e2c08599b60328a9c1895bd9e9203da88e2afa3cc06110040127"
+}

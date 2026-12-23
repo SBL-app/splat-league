@@ -1,62 +1,100 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
+{% import "components/icon.html" as ic %}
+{% import "components/admin.html" as nav %}
 {% block head %}<link rel="stylesheet" href="/admin-season.css">{% endblock %}
 {% block content %}
 {% let sid = overview.season.id %}
-<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › {{ overview.season.name }}</nav>
-<h1>{{ overview.season.name }}</h1>
-<p>Ligue {{ overview.league.name }} — statut : <strong>{{ overview.season.status.label() }}</strong> — premier lundi
-  {{ overview.season.first_monday.to_jiff() }} — {{ overview.season.catchup_weeks }} semaine(s) de rattrapage —
-  {{ overview.unplaced_team_count }} équipe(s) non placée(s).</p>
-<p><a href="/admin/saisons/{{ sid }}/placement">Placement des équipes</a> · <a href="/admin/saisons/{{ sid }}/semaines">Configuration des semaines</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clôture</a></p>
+{% let monday = overview.season.first_monday.to_jiff().strftime("%d/%m/%Y").to_string() %}
+{% let subtitle = format!("{}. Premier lundi : {}. {} semaine(s) de rattrapage. {} équipe(s) non placée(s).", self.overview.league.name, monday, self.overview.season.catchup_weeks, self.overview.unplaced_team_count) %}
+{% let crumbs = crate::ui::season_crumbs(sid, "", overview.season.name.as_str()) %}
+{% call ui::page_header(overview.season.name.as_str(), subtitle.as_str(), crumbs) %}{% endcall %}
+<ol class="steps" aria-label="Statut de la saison">
+  {% for (label, state) in steps %}<li{% if *state == "current" %} aria-current="step"{% else %} class="step-{{ state }}"{% endif %}>{{ label }}</li>{% endfor %}
+</ol>
+{% call nav::season_tabs(sid, "Réglages") %}{% endcall %}
 
-{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 
+<div class="season-status actions">
 {% if !transitions.is_empty() %}
 <form method="post" action="/admin/saisons/{{ sid }}/statut">
-  {% for (value, label) in transitions %}<button type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
+  {% for (value, label) in transitions %}<button class="btn btn-secondary" type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
 </form>
 {% endif %}
+{% if let Some(ready) = start %}
+{% if *ready %}
+{% let url = format!("/admin/saisons/{}/statut", sid) %}
+{% call ui::confirm(id="demarrer", label="Démarrer la saison", action=url, name="to", value="running") %}
+<p><strong>Ce qui va se passer</strong></p>
+<ul>
+  <li>La saison passe en « en cours », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %} et le calendrier généré.</li>
+  <li>Le bot ouvre les fils Discord et annonce les matchs au début de chaque semaine.</li>
+  <li>Les inscriptions d'équipes sont closes, liens exceptionnels compris.</li>
+  {% if overview.unplaced_team_count > 0 %}<li><strong>{{ overview.unplaced_team_count }} équipe(s) sans division ne joueront pas la saison.</strong></li>{% endif %}
+</ul>
+<p><strong>Encore possible ensuite</strong></p>
+<ul>
+  <li>Configurer les cartes d'une semaine tant qu'aucun de ses matchs n'a commencé.</li>
+  <li>Renommer une division et changer ses référents.</li>
+</ul>
+<p><strong>Plus possible</strong></p>
+<ul>
+  <li>Revenir aux inscriptions ou au brouillon.</li>
+  <li>Effacer ou refaire un calendrier.</li>
+  <li>Ajouter une division ou changer son rang.</li>
+</ul>
+{% endcall %}
+{% else %}
+{% call ui::button(type="button", disabled=true) %}Démarrer la saison{% endcall %}
+<p class="field-hint">Créez d'abord les divisions et générez le calendrier de chacune.</p>
+{% endif %}
+{% endif %}
+</div>
 
 {% let ps = preseason %}
-<section class="preseason-admin" aria-labelledby="pre-saison">
+<section class="card" aria-labelledby="pre-saison">
   <h2 id="pre-saison">Pré-saison</h2>
-  <form method="post" action="/admin/saisons/{{ sid }}/pre-saison" class="stack">
-    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison (rondes suisses)</label>
-    {% call ui::field(label="Nombre de rondes", for_id="ps-rounds", hint=format!("Suggéré : {} pour {} équipe(s) inscrite(s) (⌈log₂ N⌉).", ps.suggested, ps.team_count)) %}
-    <input id="ps-rounds" name="rounds" type="number" min="1" value="{% if let Some(c) = ps.config %}{{ c.rounds }}{% else %}{{ ps.suggested }}{% endif %}" aria-describedby="ps-rounds-hint">
+  <form method="post" action="/admin/saisons/{{ sid }}/pre-saison">
+    <label class="check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison (obligatoire pour toutes les équipes)</label>
+    <div class="fields">
+    {% call ui::field(label="Durée (semaines)", for_id="ps-rounds", hint="4 par défaut, modifiable en cours de pré-saison. Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; l'échéance des matchs libres suit la nouvelle fin.") %}
+    <input id="ps-rounds" name="rounds" type="number" min="1" max="16" value="{{ ps.weeks }}" aria-describedby="ps-rounds-hint">
     {% endcall %}
     {% call ui::field(label="Premier lundi de la pré-saison", for_id="ps-first") %}
     <input id="ps-first" name="first_monday" type="date" value="{% if let Some(c) = ps.config %}{{ c.first_monday }}{% endif %}">
     {% endcall %}
-    <label class="preseason-check"><input type="checkbox" name="required" value="1"{% if let Some(c) = ps.config %}{% if c.required %} checked{% endif %}{% endif %}> Pré-saison obligatoire</label>
-    {% call ui::field(label="Minimum de matchs joués (pré-saison obligatoire)", for_id="ps-min", hint=format!("Vide : {} (⌈rondes / 2⌉).", ps.default_min)) %}
+    {% call ui::field(label="Minimum de matchs joués", for_id="ps-min", hint=format!("Vide : {} (⌈semaines / 2⌉).", ps.default_min)) %}
     <input id="ps-min" name="min_matches" type="number" min="0" value="{% if let Some(c) = ps.config %}{% if let Some(m) = c.min_matches %}{{ m }}{% endif %}{% endif %}" aria-describedby="ps-min-hint">
     {% endcall %}
+    </div>
     {% call ui::button() %}Enregistrer la pré-saison{% endcall %}
   </form>
   {% if ps.config.is_some() %}
-  <h3>Rondes</h3>
-  {% if ps.rounds.is_empty() %}
-  <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/1">
-    {% call ui::button(name="op", value="generer") %}Générer la ronde 1{% endcall %}
+  <p><a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison : brouillons, cartes et publication</a>. Le <a href="/admin/saisons/{{ sid }}/placement?vue=avant">premier seeding</a> doit être enregistré avant le premier brouillon.</p>
+  {% endif %}
+  {% if let Some(c) = ps.closes %}
+  <h3 id="inscriptions">Inscriptions des équipes</h3>
+  <p>{% if ps.closed %}Fermées depuis le {{ c }}.{% else %}Fermeture automatique le {{ c }}.{% endif %} Cette date suit la durée et le minimum de matchs. Les joueurs peuvent toujours rejoindre une équipe inscrite.</p>
+  {% if ps.can_link %}
+  <form method="post" action="/admin/saisons/{{ sid }}/liens">
+    {% call ui::button(variant="secondary") %}Créer un lien d'inscription exceptionnel{% endcall %}
+    <p class="field-hint">Une seule équipe par lien, valable 7 jours au plus et jusqu'à la génération des calendriers.</p>
   </form>
   {% endif %}
-  <ul class="preseason-rounds">
-    {% for r in ps.rounds %}
+  {% endif %}
+  {% if !ps.links.is_empty() %}
+  <ul class="list">
+    {% for l in ps.links %}
     <li>
-      <strong>Ronde {{ r.index }}</strong> — {{ r.starts }}
-      {% if r.generated %}
-      <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
-        {% call ui::button(variant="secondary", disabled=r.locked || r.later, name="op", value="regenerer") %}Régénérer{% endcall %}
-      </form>
-      {% if r.locked %}<span class="preseason-reason">Régénération impossible : un match de la ronde est déjà planifié.</span>
-      {% else if r.later %}<span class="preseason-reason">Régénération impossible : une ronde suivante est déjà générée.</span>{% endif %}
-      {% else if r.next %}
-      <form method="post" action="/admin/saisons/{{ sid }}/pre-saison/rondes/{{ r.index }}">
-        {% call ui::button(name="op", value="generer") %}Générer{% endcall %}
-      </form>
-      {% else %}<span class="preseason-reason">À générer après la ronde {{ r.index - 1 }}.</span>{% endif %}
+      {% if let Some(u) = l.used %}Lien utilisé le {{ u }}
+      {% else %}
+      {% if l.expired %}Lien expiré le {{ l.expires }}
+      {% else if ps.closed && !ps.can_link %}Lien sans effet : les inscriptions exceptionnelles sont closes
+      {% else %}<input type="text" readonly value="{{ l.url }}" aria-label="Lien d'inscription exceptionnel"> valable jusqu'au {{ l.expires }}
+      {% endif %}
+      <form method="post" action="/admin/saisons/{{ sid }}/liens/{{ l.id }}/annuler">{% call ui::button(variant="danger") %}{% if l.expired %}Supprimer{% else %}Annuler ce lien{% endif %}{% endcall %}</form>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -64,70 +102,63 @@
 </section>
 
 <h2>Divisions</h2>
-{% if divisions.is_empty() %}<p>Aucune division.</p>{% endif %}
+{% if divisions.is_empty() %}{% call ui::empty_state() %}Aucune division.{% endcall %}{% endif %}
 {% for d in divisions %}
 {% let div = d.o.division.id %}
-<section aria-labelledby="div-{{ div }}">
-  <h3 id="div-{{ div }}">{{ d.o.division.rank }}. {{ d.o.division.name }}</h3>
+<section class="division-admin" aria-labelledby="div-{{ div }}">
+  <span class="division-rank division-rank-{{ d.o.division.rank }}" aria-hidden="true">{{ d.o.division.rank }}</span>
+  <div>
+    <h3 class="sr-only" id="div-{{ div }}">{{ d.o.division.rank }}. {{ d.o.division.name }}</h3>
+    <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/modifier" class="inline-form">
+      <label>Nom <input name="name" value="{{ d.o.division.name }}" required></label>
+      <label class="division-admin-rank">Rang <input name="rank" type="number" min="1" value="{{ d.o.division.rank }}" required></label>
+      {% call ui::button(variant="secondary") %}Modifier{% endcall %}
+    </form>
+    <p>{{ d.o.team_count }} équipe(s), {% if d.o.has_schedule %}calendrier généré{% else %}sans calendrier{% endif %}</p>
+  </div>
+  <div>
+    <form method="get" action="/admin/saisons/{{ sid }}#div-{{ div }}" role="search" class="inline-form">
+      <input type="hidden" name="division" value="{{ div }}">
+      <label>Référents <input name="q" value="{{ d.query }}" placeholder="Rechercher un utilisateur"></label>
+      {% call ui::button(variant="secondary") %}Rechercher{% endcall %}
+    </form>
+    {% if d.staff.is_empty() %}<p>Aucun référent.</p>{% endif %}
+    <ul class="list">
+      {% for u in d.staff %}
+      <li>{{ u.discord_username }}
+        <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents">
+          <input type="hidden" name="op" value="retirer"><input type="hidden" name="user_id" value="{{ u.user_id }}">
+          <button type="submit">Retirer</button>
+        </form>
+      </li>
+      {% endfor %}
+      {% for u in d.results %}
+      <li>{{ u.discord_username }}
+        <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents">
+          <input type="hidden" name="op" value="ajouter"><input type="hidden" name="user_id" value="{{ u.user_id }}">
+          <button type="submit">Ajouter</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
   {% if let Some(e) = d.error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
-  <p>{{ d.o.team_count }} équipe(s) — {% if d.o.has_schedule %}calendrier généré{% else %}sans calendrier{% endif %}</p>
-
-  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/modifier">
-    <label>Nom <input name="name" value="{{ d.o.division.name }}" required></label>
-    <label>Rang <input name="rank" type="number" min="1" value="{{ d.o.division.rank }}" required></label>
-    <button type="submit">Modifier</button>
-  </form>
-
-  {% if d.o.has_schedule %}
-  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/effacer">
-    <label><input type="checkbox" name="confirm" value="1" required> Je confirme l'effacement du calendrier</label>
-    <button type="submit" class="danger">Effacer le calendrier</button>
-  </form>
-  {% else %}
-  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/generer">
-    <button type="submit">Générer le calendrier</button>
-  </form>
-  <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/supprimer">
-    <button type="submit" class="danger">Supprimer la division</button>
-  </form>
-  {% endif %}
-
-  <h4>Référents</h4>
-  {% if d.staff.is_empty() %}<p>Aucun référent.</p>{% endif %}
-  <ul>
-    {% for u in d.staff %}
-    <li>{{ u.discord_username }}
-      <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents" style="display:inline">
-        <input type="hidden" name="op" value="retirer"><input type="hidden" name="user_id" value="{{ u.user_id }}">
-        <button type="submit">Retirer</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-  <form method="get" action="/admin/saisons/{{ sid }}#div-{{ div }}" role="search">
-    <input type="hidden" name="division" value="{{ div }}">
-    <label>Rechercher un utilisateur <input name="q" value="{{ d.query }}"></label>
-    <button type="submit">Rechercher</button>
-  </form>
-  {% if !d.results.is_empty() %}
-  <ul>
-    {% for u in d.results %}
-    <li>{{ u.discord_username }}
-      <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents" style="display:inline">
-        <input type="hidden" name="op" value="ajouter"><input type="hidden" name="user_id" value="{{ u.user_id }}">
-        <button type="submit">Ajouter</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+  <div class="division-admin-foot actions">
+    {% if d.o.has_schedule %}
+    <small>Supprime aussi les cartes déjà configurées pour cette division.</small>
+    <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/effacer">{% call ui::button(variant="danger") %}Effacer le calendrier{% endcall %}</form>
+    {% else %}
+    <small>Une fois le calendrier généré, les équipes ne pourront plus changer de division.</small>
+    <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/supprimer">{% call ui::button(variant="danger") %}Supprimer la division{% endcall %}</form>
+    <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/generer">{% call ui::button(variant="secondary") %}Générer le calendrier{% endcall %}</form>
+    {% endif %}
+  </div>
 </section>
 {% endfor %}
 
-<h3>Nouvelle division</h3>
-<form method="post" action="/admin/saisons/{{ sid }}/divisions" class="stack">
-  <label>Nom <input name="name" required></label>
+<form method="post" action="/admin/saisons/{{ sid }}/divisions" class="division-new inline-form">
+  <label>Nouvelle division <input name="name" placeholder="Nom" required></label>
   <label>Rang <input name="rank" type="number" min="1" value="{{ divisions.len() + 1 }}" required></label>
-  <button type="submit">Créer la division</button>
+  <button class="btn btn-secondary" type="submit">{% call ic::icon("plus") %}{% endcall %} Créer la division</button>
 </form>
 {% endblock %}

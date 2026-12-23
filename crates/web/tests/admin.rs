@@ -262,6 +262,18 @@ async fn creation_de_saison(db: PgPool) {
     assert_eq!(c.count("seasons").await, 1);
     let (st, html) = c.get(&loc, &c.admin).await;
     assert!(st.is_success() && html.contains("Brouillon") && html.contains("Ouvrir les inscriptions"));
+    assert!(!html.contains("Fermeture automatique"), "case décochée : pas de pré-saison");
+
+    // Pré-saison cochée par défaut, encore après une erreur seulement si elle l'était.
+    let checked = r#"name="preseason" value="1" checked"#;
+    assert!(c.get("/admin/saisons", &c.admin).await.1.contains(checked));
+    assert!(!c.post("/admin/saisons", &c.admin, &form("2099-01-06")).await.1.contains(checked));
+    let (st, loc) = c.post("/admin/saisons", &c.admin, &format!("{}&preseason=1", form("2099-01-05"))).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let html = c.get(&loc, &c.admin).await.1;
+    assert!(html.contains(r#"value="2098-12-08""#) && html.contains("Vide : 2"), "{html}");
+    assert!(html.contains("Fermeture automatique le lun. 22/12 à 00:00"), "{html}");
+    assert!(!html.contains(r#"name="required""#) && !html.contains("/liens"));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -311,13 +323,25 @@ async fn generation_puis_effacement_du_calendrier(db: PgPool) {
     let (st, html) = c.post(&generate, &c.admin, "").await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà un calendrier"));
 
-    // Effacement : confirmation obligatoire côté serveur.
+    // Effacement, sans confirmation : le calendrier se régénère.
     let clear = format!("{base}/{}/effacer", divs[0]);
-    let (st, html) = c.post(&clear, &c.admin, "").await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("confirmation"));
-    assert_eq!(c.count("matches").await, 1);
-    assert_eq!(c.post(&clear, &c.admin, "confirm=1").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&clear, &c.admin, "").await.0, StatusCode::SEE_OTHER);
     assert_eq!((c.count("matches").await, c.count("weeks").await), (0, 0));
+
+    // Démarrage : grisé tant qu'une division n'a pas de calendrier, puis confirmé dans une fenêtre.
+    let page = format!("/admin/saisons/{season}");
+    assert_eq!(c.post(&generate, &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    sqlx::query("update seasons set status = 'registration' where id = $1").bind(season).execute(&c.db).await.unwrap();
+    let html = c.get(&page, &c.admin).await.1;
+    assert!(html.contains("Créez d'abord les divisions") && !html.contains("popovertarget=\"demarrer\""), "{html}");
+    sqlx::query("update season_teams set division_id = null where division_id = $1").bind(divs[1]).execute(&c.db).await.unwrap();
+    assert_eq!(c.post(&format!("{base}/{}/supprimer", divs[1]), &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    let html = c.get(&page, &c.admin).await.1;
+    for e in ["popovertarget=\"demarrer\"", "name=\"to\" value=\"running\"", "1 équipe(s) sans division ne joueront pas"] {
+        assert!(html.contains(e), "{e} absent de {html}");
+    }
+    assert_eq!(c.post(&format!("{page}/statut"), &c.admin, "to=running").await.0, StatusCode::SEE_OTHER);
+    assert!(!c.get(&page, &c.admin).await.1.contains("Démarrer la saison"));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
@@ -363,35 +387,52 @@ async fn statut_divisions_et_referents(db: PgPool) {
     assert_eq!(c.count("divisions").await, 0);
 }
 
+/// Champs `l` d'une liste : divisions, puis équipes à placer.
+fn lines(divisions: &[&[Uuid]], rest: &[Uuid]) -> String {
+    let mut out = "vue=simple".to_string();
+    for d in divisions {
+        out += "&l=division";
+        d.iter().for_each(|t| out += &format!("&l={t}"));
+    }
+    out += "&l=reste";
+    rest.iter().for_each(|t| out += &format!("&l={t}"));
+    out
+}
+
+fn version(html: &str) -> String {
+    html.split(r#"name="version" value=""#).nth(1).unwrap().split('"').next().unwrap().to_string()
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn placement_acces_et_rendu(db: PgPool) {
     let c = setup(db).await;
     let (season, divs) = c.season(&["Alpha", "Beta"]).await;
     c.registered(season, "Placée", Some(divs[0]), 4).await;
-    c.registered(season, "AttendNom", None, 5).await;
+    c.registered(season, "<b>Attend</b>", None, 5).await;
     c.registered(season, "Petite", None, 3).await;
     let uri = format!("/admin/saisons/{season}/placement");
 
     assert_eq!(c.get(&uri, &c.staff).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.get(&uri, "").await.0, StatusCode::SEE_OTHER);
-    assert_eq!(c.post(&uri, &c.staff, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&uri, &c.staff, "op=confirmer").await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.post(&uri, "", "").await.0, StatusCode::SEE_OTHER);
     assert_eq!(c.get(&format!("/admin/saisons/{}/placement", Uuid::new_v4()), &c.admin).await.0, StatusCode::NOT_FOUND);
 
     let (st, html) = c.get(&uri, &c.admin).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(html.contains("1. Alpha") && html.contains("2. Beta") && html.contains("À placer"));
-    assert!(html.contains("Placée") && html.contains("AttendNom") && html.contains("Petite"));
-    assert_eq!(html.matches("<select").count(), 3);
-    assert_eq!(html.matches("placement-small").count(), 1);
-    assert!(html.contains("Enregistrer le placement"));
+    assert!(html.contains("Placement des équipes") && html.contains("1. Alpha") && html.contains("À placer"));
+    assert!(html.contains("Placée") && !html.contains("<b>Attend") && html.contains("3 joueurs sur 4 : pas plaçable"));
+    assert!(!html.contains("Seeding de départ"), "un seul seeding sans pré-saison");
+    // Division vide signalée, avec sa suppression.
+    assert!(html.contains("Supprimer Beta") && html.contains(&format!("/divisions/{}/supprimer", divs[1])));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn placement_action(db: PgPool) {
     let c = setup(db).await;
     let (season, divs) = c.season(&["Alpha", "Beta"]).await;
-    let ok = c.registered(season, "Prête", None, 4).await;
+    let a = c.registered(season, "A", None, 4).await;
+    let b = c.registered(season, "B", None, 4).await;
     let small = c.registered(season, "Petite", None, 3).await;
     let uri = format!("/admin/saisons/{season}/placement");
     let division_of = |st: Uuid| {
@@ -404,41 +445,119 @@ async fn placement_action(db: PgPool) {
                 .unwrap()
         }
     };
+    let v = version(&c.get(&uri, &c.admin).await.1);
+    let send = async |op: &str, list: String| c.post(&uri, &c.admin, &format!("{list}&version={v}&op={op}")).await;
 
-    // Saison en brouillon : refus du service affiché.
-    let form = format!("team_{ok}={}&team_{small}=", divs[0]);
-    let (st, html) = c.post(&uri, &c.admin, &form).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
-    assert!(html.contains("interdit cette modification"));
-
+    // Saison en brouillon, puis roster trop petit, puis division vide : refus expliqués avant la confirmation.
+    let (st, html) = send("valider", lines(&[&[a], &[b]], &[small])).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("ouvrez les inscriptions"));
     c.set_status(season, "registration").await;
-    // Roster trop petit : rien n'est écrit, même pour l'équipe valide.
-    let form = format!("team_{ok}={}&team_{small}={}", divs[0], divs[0]);
-    let (st, html) = c.post(&uri, &c.admin, &form).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
-    assert!(html.contains("« Petite » n&#39;a que 3 joueur(s)") || html.contains("« Petite » n'a que 3 joueur(s)"));
-    assert_eq!((division_of(ok).await, division_of(small).await), (None, None));
+    for op in ["valider", "confirmer"] {
+        let (st, html) = send(op, lines(&[&[a, small], &[b]], &[])).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("moins de 4 joueurs") && html.contains("Petite."), "{op}");
+        let (st, html) = send(op, lines(&[&[a, b], &[]], &[small])).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("au moins une équipe"), "{op}");
+    }
 
-    // Placement accepté.
-    let (st, loc) = c.post(&uri, &c.admin, &format!("team_{ok}={}&team_{small}=", divs[1])).await;
-    assert_eq!((st, loc.as_str()), (StatusCode::SEE_OTHER, format!("{uri}?saved=1").as_str()));
-    assert_eq!(division_of(ok).await, Some(divs[1]));
-    assert!(c.get(&format!("{uri}?saved=1"), &c.admin).await.1.contains("Placement enregistré"));
-
-    // Division avec calendrier : lecture seule et refus côté serveur.
-    c.registered(season, "Deuxième", Some(divs[1]), 4).await;
-    assert_eq!(
-        c.post(&format!("/admin/saisons/{season}/divisions/{}/generer", divs[1]), &c.admin, "").await.0,
-        StatusCode::SEE_OTHER
+    // Une opération ne fait que réafficher la liste.
+    let (st, html) = send(&format!("bas:{a}"), lines(&[&[a], &[b]], &[small])).await;
+    assert!(st == StatusCode::OK && html.contains("data-modified"));
+    let used = html.split(&format!(r#"value="bas:{a}""#)).nth(1).unwrap().split('>').next().unwrap();
+    assert!(used.contains("autofocus") && html.matches(" autofocus").count() == 1, "retour à la flèche utilisée");
+    assert!(html.find(&format!("id=\"e-{b}")).unwrap() < html.find(&format!("id=\"e-{a}")).unwrap());
+    // Confirmation : divisions créées, laissées vides, équipes sans division.
+    let (st, html) = send("valider", lines(&[&[a], &[b]], &[small])).await;
+    assert!(
+        st == StatusCode::OK
+            && html.contains("Enregistrer cette répartition ?")
+            && html.contains("Sans division :</strong> Petite")
     );
-    let (_, html) = c.get(&uri, &c.admin).await;
-    assert!(html.contains("lecture seule"));
-    assert_eq!(html.matches("<select").count(), 1); // seule « Petite » reste placable
-    assert!(!html.contains(&format!(r#"value="{}""#, divs[1])));
-    let (st, html) = c.post(&uri, &c.admin, &format!("team_{small}={}", divs[1])).await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("déjà un calendrier"));
+    assert!(!html.contains("Laissées vides") && !html.contains("sera créée"));
+    let html = send("valider", lines(&[&[a, b]], &[small])).await.1;
+    assert!(html.contains("Laissées vides :</strong> Beta"));
+    assert_eq!((division_of(a).await, division_of(b).await), (None, None), "rien n'est écrit avant la confirmation");
 
-    assert_eq!(c.post(&uri, &c.admin, "team_nope=").await.0, StatusCode::BAD_REQUEST);
+    let saved = format!("{uri}?vue=apres&base=enregistre&saved=1");
+    assert_eq!(send("confirmer", lines(&[&[b], &[a]], &[small])).await, (StatusCode::SEE_OTHER, saved.clone()));
+    assert_eq!((division_of(b).await, division_of(a).await), (Some(divs[0]), Some(divs[1])));
+    assert!(c.get(&saved, &c.admin).await.1.contains("Répartition enregistrée. Vous pouvez encore la modifier."));
+
+    // Un autre admin parti de l'ancien état : refusé, sa liste est conservée, un second envoi l'emporte.
+    let list = lines(&[&[a], &[b]], &[small]);
+    let (st, html) = send("confirmer", list.clone()).await;
+    assert!(st == StatusCode::CONFLICT && html.contains("modifié entre-temps") && html.contains("Votre liste est conservée"));
+    assert_eq!(division_of(b).await, Some(divs[0]));
+    let form = format!("{list}&version={}&op=confirmer", version(&html));
+    assert_eq!(c.post(&uri, &c.admin, &form).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(division_of(b).await, Some(divs[1]));
+
+    // Champs falsifiés.
+    let (other, _) = c.season(&[]).await;
+    let stranger = c.registered(other, "Ailleurs", None, 4).await;
+    for list in [lines(&[&[stranger]], &[]), lines(&[&[a, a]], &[]), "vue=simple&l=nope".into(), "vue=simple".into()] {
+        assert_eq!(send("confirmer", list).await.0, StatusCode::BAD_REQUEST);
+    }
+    for op in ["", "autre", "enregistrer", "supprimer:x"] {
+        assert_eq!(send(op, lines(&[&[a], &[b]], &[])).await.0, StatusCode::BAD_REQUEST, "{op}");
+    }
+    assert_eq!(send(&format!("haut:{stranger}"), lines(&[&[a], &[b]], &[])).await.0, StatusCode::NOT_FOUND);
+
+    // Une équipe placée absente de la liste envoyée : refus, jamais de retrait en silence.
+    let v = version(&c.get(&uri, &c.admin).await.1);
+    for op in ["valider", "confirmer", "ajouter"] {
+        let (st, html) = c.post(&uri, &c.admin, &format!("{}&version={v}&op={op}", lines(&[&[a]], &[small]))).await;
+        assert!(st == StatusCode::CONFLICT && html.contains("était incomplète") && html.contains("« À placer » : B."), "{op}");
+    }
+    assert_eq!(division_of(b).await, Some(divs[1]));
+    // Double clic sur la validation : le second envoi réussit aussi.
+    let form = format!("{}&version={v}&op=confirmer", lines(&[&[b], &[a]], &[small]));
+    for _ in 0..2 {
+        assert_eq!(c.post(&uri, &c.admin, &form).await, (StatusCode::SEE_OTHER, saved.clone()));
+    }
+
+    // Division avec calendrier : ses équipes et ses limites sont fixes, refus avant la confirmation.
+    let e = c.registered(season, "E", Some(divs[1]), 4).await;
+    let d = c.registered(season, "D", Some(divs[0]), 4).await;
+    let generate = async |d: Uuid| c.post(&format!("/admin/saisons/{season}/divisions/{d}/generer"), &c.admin, "").await.0;
+    assert_eq!(generate(divs[1]).await, StatusCode::SEE_OTHER);
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(html.contains("calendrier généré") && html.contains("seeding-form"));
+    for (op, movable) in [(b, true), (d, true), (small, true), (a, false), (e, false)] {
+        assert_eq!(html.contains(&format!(r#"value="haut:{op}""#)), movable);
+        assert_eq!(html.contains(&format!(r#"value="retirer:{op}""#)), movable);
+    }
+    assert!(!html.contains("haut:limite-1"));
+    let v = version(&html);
+    let send = async |op: &str, list: String| c.post(&uri, &c.admin, &format!("{list}&version={v}&op={op}")).await;
+    let ok = || lines(&[&[b, d], &[a, e]], &[small]);
+    for list in [lines(&[&[b, d, a], &[e]], &[small]), lines(&[&[b, d, a, e]], &[small]), lines(&[&[b], &[d, a, e]], &[small])] {
+        let (st, html) = send("valider", list).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("Beta a déjà un calendrier") && !html.contains("Valider ces"));
+    }
+    for op in [format!("bas:{d}"), format!("retirer:{a}"), "haut:limite-1".into(), "supprimer:1".into(), format!("haut:{small}")]
+    {
+        let (st, html) = send(&op, ok()).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("Beta a déjà un calendrier"), "{op}");
+        assert!(!html.contains("data-modified"), "{op} : la liste reste celle d'avant");
+    }
+    let (st, html) = send("valider", ok()).await;
+    assert!(st == StatusCode::OK && html.contains("Enregistrer cette répartition ?"));
+    let (st, html) = send("ajouter", ok()).await;
+    assert!(st == StatusCode::OK && html.contains("Division 3"));
+
+    // Saison commencée : plus de nouvelle division, ni bouton, ni opération, ni confirmation.
+    c.set_status(season, "running").await;
+    assert!(!c.get(&uri, &c.admin).await.1.contains(r#"value="ajouter""#));
+    for (op, list) in [("ajouter", ok()), ("valider", lines(&[&[b], &[a, e], &[d]], &[small]))] {
+        let (st, html) = send(op, list).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("La saison a commencé") && !html.contains("Valider ces"), "{op}");
+    }
+    c.set_status(season, "registration").await;
+    let form = format!("{}&version={v}&op=confirmer", ok());
+    assert_eq!(generate(divs[0]).await, StatusCode::SEE_OTHER);
+    let html = c.get(&uri, &c.admin).await.1;
+    assert!(html.contains("Lecture seule") && !html.contains("seeding-form"));
+    assert_eq!(c.post(&uri, &c.admin, &form).await.0, StatusCode::CONFLICT);
 }
 
 fn imposed_form(stage: &str) -> String {
@@ -528,6 +647,35 @@ async fn semaine_imposee_sur_deux_divisions_et_copie(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn semaine_cartes_generees(db: PgPool) {
+    let c = setup(db).await;
+    let season = season_with_calendars(&c).await;
+    let one = format!("/admin/saisons/{season}/semaines/1");
+    assert!(c.get(&one, &c.admin).await.1.contains("Générer les cartes"));
+    assert_eq!(c.post(&one, &c.admin, &imposed_form("makomart")).await.0, StatusCode::SEE_OTHER);
+
+    // Modes changés mais pas enregistrés : conservés ; cartes toutes différentes ; base intacte.
+    let form = (1..=7).map(|n| format!("mode_{n}=CB&stage_{n}=")).collect::<Vec<_>>().join("&") + "&map_mode=imposed&op=generer";
+    assert_eq!(c.post(&one, &c.staff, &form).await.0, StatusCode::FORBIDDEN);
+    let (st, html) = c.post(&one, &c.admin, &form).await;
+    assert!(
+        st == StatusCode::OK && html.contains("Cartes tirées au hasard") && html.contains("rien n&#39;est enregistré"),
+        "{html}"
+    );
+    assert_eq!(html.matches(r#"<option value="CB" selected>"#).count(), 7);
+    let games = html.split("Pick/ban</legend>").next().unwrap();
+    let drawn: Vec<_> = splat_core::splatoon::STAGES
+        .iter()
+        .map(|s| games.matches(&format!(r#"<option value="{}" selected>"#, s.id)).count())
+        .filter(|n| *n > 0)
+        .collect();
+    assert_eq!(drawn, [1; 7]);
+    let kept: i64 =
+        sqlx::query_scalar("select count(*) from week_games where stage = 'makomart'").fetch_one(&c.db).await.unwrap();
+    assert_eq!((kept, c.count("week_games").await), (14, 14));
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn semaine_pickban_liste_explicite(db: PgPool) {
     let c = setup(db).await;
     let season = season_with_calendars(&c).await;
@@ -561,6 +709,10 @@ async fn semaine_erreurs_de_validation(db: PgPool) {
         .post(&one, &c.admin, &pickban_form("bans_per_turn=1&pool_all_SZ=1&pool_stage_RM=makomart&pool_stage_RM=makomart"))
         .await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("carte en double pour le mode RM : makomart"), "{html}");
+    // Génération en pick/ban : saisie intacte, et un message.
+    let (st, html) = c.post(&one, &c.admin, &(pickban_form("bans_per_turn=2&pool_all_SZ=1") + "&op=generer")).await;
+    assert!(st == StatusCode::OK && html.contains("Rien à générer en pick/ban") && html.contains(r#"value="pickban" checked"#));
+    assert!(html.contains(r#"<option value="2" selected>"#));
     // Carte manquante en cartes imposées : refus avant le service, saisie conservée.
     let (st, html) = c.post(&one, &c.admin, &imposed_form("")).await;
     assert!(st == StatusCode::BAD_REQUEST && html.contains("Choisissez une carte pour la manche 1"));
@@ -584,9 +736,11 @@ async fn semaine_verrouillee_en_lecture_seule(db: PgPool) {
     let uri = format!("/admin/saisons/{season}/semaines/{index}");
     let (st, html) = c.get(&uri, &c.admin).await;
     assert!(st.is_success() && html.contains("Semaine verrouillée") && html.contains("<fieldset disabled>"));
-    assert!(!html.contains("Enregistrer la configuration"));
-    let (st, html) = c.post(&uri, &c.admin, &imposed_form("makomart")).await;
-    assert!(st == StatusCode::BAD_REQUEST && html.contains("règles figées"));
+    assert!(!html.contains("Enregistrer la configuration") && !html.contains("Générer les cartes"));
+    for op in ["", "&op=generer"] {
+        let (st, html) = c.post(&uri, &c.admin, &(imposed_form("makomart") + op)).await;
+        assert!(st == StatusCode::BAD_REQUEST && html.contains("règles figées"));
+    }
     assert_eq!(c.count("week_games").await, 0);
 }
 

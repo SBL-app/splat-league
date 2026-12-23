@@ -1,0 +1,71 @@
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% if let Some(c) = challenges %}
+<section id="matchs-libres" aria-labelledby="matchs-libres-titre">
+<h2 id="matchs-libres-titre">Matchs libres de pré-saison</h2>
+<p>Défie autant d'équipes que tu veux, revanches comprises. Un match libre se joue jusqu'à la fin de la pré-saison ({{ c.deadline }}), avec les cartes de la semaine où le défi est accepté.</p>
+{% if !c.maps_ready %}
+<p class="notice" role="status">Les cartes de cette semaine ne sont pas encore définies. Les défis restent possibles : le score pourra être saisi dès que l'organisation les aura choisies.</p>
+{% endif %}
+
+{% if !c.pending.is_empty() %}
+<h3>Défis en attente</h3>
+<ul class="list">
+  {% for p in c.pending %}
+  <li>
+    <span><strong>{{ p.opponent }}</strong> {% if p.sent %}{% call data::status_badge("neutral") %}envoyé{% endcall %}{% else %}{% call data::status_badge("warning") %}reçu{% endcall %}{% endif %}</span>
+    {% if is_captain %}
+    <div class="actions">
+      {% if p.sent %}
+      <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/defis/{{ p.id }}/annuler">
+        {% call ui::button(variant="secondary") %}Annuler{% endcall %}
+      </form>
+      {% else %}
+      <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/defis/{{ p.id }}/accepter">
+        {% call ui::button() %}Accepter{% endcall %}
+      </form>
+      <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/defis/{{ p.id }}/refuser">
+        {% call ui::button(variant="danger") %}Refuser{% endcall %}
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if is_captain %}
+{% call ui::card() %}
+<h3>Défier une équipe</h3>
+{% if !c.roster_ok %}
+<p>Il faut au moins 4 joueurs dans le roster pour jouer un match de pré-saison.</p>
+{% elif c.opponents.is_empty() %}
+<p>Aucune équipe à défier pour le moment.</p>
+{% else %}
+<form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/defis" class="inline-form">
+  {% call ui::field(label="Équipe", for_id="challenge-opponent") %}
+  <select id="challenge-opponent" name="opponent" required>
+    <option value="">Choisir une équipe</option>
+    {% for o in c.opponents %}<option value="{{ o.season_team_id }}">{{ o.name }}</option>{% endfor %}
+  </select>
+  {% endcall %}
+  {% call ui::button() %}Envoyer le défi{% endcall %}
+</form>
+<p class="field-hint">Les capitaines adverses sont prévenus sur Discord. Seules les équipes d'au moins 4 joueurs, sans défi en attente avec la tienne, sont proposées.</p>
+{% endif %}
+{% endcall %}
+{% endif %}
+
+{% if !c.matches.is_empty() %}
+{% call data::table(caption="Matchs libres de l'équipe") %}
+<thead><tr><th scope="col">Adversaire</th><th scope="col">Statut</th><th scope="col">Heure</th></tr></thead>
+<tbody>
+  {% for m in c.matches %}
+  <tr><td><a href="/matchs/{{ m.id }}">{{ m.opponent }}</a></td><td>{% call data::match_status_badge(m.status) %}{% endcall %}</td><td>{{ m.when }}</td></tr>
+  {% endfor %}
+</tbody>
+{% endcall %}
+{% endif %}
+</section>
+{% endif %}

@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.preseason_seed as seed,\n                  st.preseason_late and not exists (select 1 from matches m where st.id in (m.team_a_id, m.team_b_id)\n                                                    and m.kind = 'preseason' and match_visible(m)) as \"movable!\"\n           from season_teams st where st.id = $1 and st.season_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "preseason_seed"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "1ba672cc70079b3ed6d578170b837f0ce719307a10a92c856f99859890e6f5d4"
+}

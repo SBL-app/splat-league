@@ -9,17 +9,17 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
-use splat_db::placement::{self, PlacementRow};
 use splat_db::preseason::{self, PreseasonConfig};
-use splat_db::preseason_placement::{self as preseason_placement, PreseasonMatchStatus, PreseasonTeamDetail};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
+use splat_db::teams;
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
-use splat_db::{Error, League, SeasonStatus, UserRef, WeekKind, season};
-use std::collections::HashMap;
+use splat_db::{DivisionKind, Error, League, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
 use crate::pages::{Viewer, viewer_of};
+use crate::public::{SeasonCard, season_cards};
+use crate::team::site_url;
 use crate::{AppError, AppState, render};
 
 /// Erreur métier du service → message affichable ; introuvable → 404 ; erreur SQL → 500.
@@ -56,17 +56,16 @@ pub(crate) fn page(status: StatusCode, t: &impl Template) -> Response {
 struct Index {
     user: Option<Viewer>,
     is_admin: bool,
-    seasons: Vec<SeasonWithDivisions>,
+    seasons: Vec<SeasonCard>,
 }
 
 pub async fn index(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Staff).await?;
     let org = current_organization(&state).await?;
-    let seasons = list_seasons_with_divisions(&state.db, org.id)
-        .await?
-        .into_iter()
-        .filter(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running))
-        .collect();
+    let tz = jiff::tz::TimeZone::get(&org.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let mut seasons = list_seasons_with_divisions(&state.db, org.id).await?;
+    seasons.retain(|s| matches!(s.status, SeasonStatus::Registration | SeasonStatus::Running));
+    let seasons = season_cards(&state, seasons, &tz).await?;
     Ok(page(StatusCode::OK, &Index { user: Some(viewer_of(&state, user.clone()).await?), is_admin: user.roles.admin, seasons }))
 }
 
@@ -189,6 +188,13 @@ pub struct SeasonForm {
     name: String,
     first_monday: String,
     catchup_weeks: String,
+    /// Case à cocher : présente seulement si cochée.
+    preseason: Option<String>,
+}
+
+/// Formulaire vierge : pré-saison cochée.
+fn new_season_form() -> SeasonForm {
+    SeasonForm { catchup_weeks: "1".into(), preseason: Some("1".into()), ..Default::default() }
 }
 
 async fn saisons_page(state: &AppState, user: Viewer, form: SeasonForm, error: Option<String>) -> Result<Response, AppError> {
@@ -205,8 +211,7 @@ async fn saisons_page(state: &AppState, user: Viewer, form: SeasonForm, error: O
 
 pub async fn saisons(State(state): State<AppState>, jar: CookieJar, OriginalUri(uri): OriginalUri) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let form = SeasonForm { catchup_weeks: "1".into(), ..Default::default() };
-    saisons_page(&state, viewer_of(&state, user.clone()).await?, form, None).await
+    saisons_page(&state, viewer_of(&state, user.clone()).await?, new_season_form(), None).await
 }
 
 #[derive(Deserialize, Default)]
@@ -225,7 +230,7 @@ pub async fn league_post(
     let org = current_organization(&state).await?;
     match svc(admin::create_league(&state.db, org.id, &f.name).await)? {
         Ok(_) => Ok(Redirect::to("/admin/saisons").into_response()),
-        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, SeasonForm::default(), Some(msg)).await,
+        Err(msg) => saisons_page(&state, viewer_of(&state, user.clone()).await?, new_season_form(), Some(msg)).await,
     }
 }
 
@@ -237,7 +242,10 @@ pub async fn season_post(
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let result = match (f.league_id.parse::<Uuid>(), f.catchup_weeks.parse::<i32>()) {
-        (Ok(league), Ok(catchup)) => svc(admin::create_season(&state.db, league, &f.name, f.first_monday.trim(), catchup).await)?,
+        (Ok(league), Ok(catchup)) => {
+            let preseason = f.preseason.as_ref().map(|_| preseason::PRESEASON_DEFAULT_WEEKS);
+            svc(admin::create_season(&state.db, league, &f.name, f.first_monday.trim(), catchup, preseason).await)?
+        }
         _ => Err("Ligue ou nombre de semaines de rattrapage invalide.".to_string()),
     };
     match result {
@@ -263,57 +271,85 @@ struct SeasonPage {
     overview: SeasonOverview,
     divisions: Vec<DivisionView>,
     transitions: Vec<(&'static str, &'static str)>,
+    /// Démarrage, irréversible donc confirmé : `Some(prête)` pendant les inscriptions.
+    start: Option<bool>,
     preseason: PreseasonView,
+    /// Étapes de la saison : (libellé, `done` | `current` | `todo`).
+    steps: Vec<(&'static str, &'static str)>,
     error: Option<String>,
 }
 
-struct PreseasonRoundView {
-    index: i32,
-    starts: String,
-    generated: bool,
-    locked: bool,
-    /// Une ronde suivante est générée : régénération refusée.
-    later: bool,
-    /// Prochaine ronde à générer.
-    next: bool,
+/// La pré-saison n'est pas un statut : elle se joue pendant les inscriptions, à partir de son premier lundi.
+fn season_steps(status: SeasonStatus, preseason_first: Option<&str>, today: &str) -> Vec<(&'static str, &'static str)> {
+    let mut labels = vec!["Brouillon", "Inscriptions"];
+    if preseason_first.is_some() {
+        labels.push("Pré-saison");
+    }
+    labels.extend(["En cours", "Terminée"]);
+    let current = match status {
+        SeasonStatus::Draft => 0,
+        // Dates `AAAA-MM-JJ` : l'ordre du texte est l'ordre chronologique.
+        SeasonStatus::Registration => 1 + usize::from(preseason_first.is_some_and(|d| d <= today)),
+        SeasonStatus::Running => labels.len() - 2,
+        SeasonStatus::Finished => labels.len() - 1,
+    };
+    let state = |i: usize| match i.cmp(&current) {
+        std::cmp::Ordering::Less => "done",
+        std::cmp::Ordering::Equal => "current",
+        std::cmp::Ordering::Greater => "todo",
+    };
+    labels.into_iter().enumerate().map(|(i, l)| (l, state(i))).collect()
 }
 
-/// Configuration et rondes de la pré-saison (#25).
+/// Configuration de la pré-saison (#25) ; ses semaines ont leur page (`preseason_weeks`).
 struct PreseasonView {
     config: Option<PreseasonConfig>,
-    team_count: usize,
-    /// ⌈log₂ N⌉ (`suggested_swiss_rounds`).
-    suggested: usize,
-    /// ⌈rondes / 2⌉ pour les rondes configurées, ou suggérées.
+    /// Durée affichée, en semaines.
+    weeks: i32,
+    /// ⌈semaines / 2⌉.
     default_min: usize,
-    rounds: Vec<PreseasonRoundView>,
+    /// Fermeture automatique des inscriptions ; `None` sans pré-saison.
+    closes: Option<String>,
+    closed: bool,
+    /// Inscriptions fermées, saison en inscription, aucun calendrier : un lien exceptionnel peut être créé.
+    can_link: bool,
+    links: Vec<LinkRow>,
 }
 
-async fn preseason_view(state: &AppState, season_id: Uuid) -> Result<PreseasonView, AppError> {
-    use splat_core::swiss::seeding::{default_min_preseason_matches, suggested_swiss_rounds};
-    let a = preseason::preseason_admin(&state.db, season_id).await?;
+/// Lien d'inscription exceptionnel.
+struct LinkRow {
+    id: Uuid,
+    url: String,
+    expires: String,
+    /// `None` : pas encore utilisé.
+    used: Option<String>,
+    expired: bool,
+}
+
+async fn preseason_view(state: &AppState, overview: &SeasonOverview) -> Result<PreseasonView, AppError> {
+    let season_id = overview.season.id;
     let tz = current_organization(state).await?.timezone;
-    let suggested = suggested_swiss_rounds(a.team_count);
-    let mut previous_generated = true;
-    let last_generated = a.rounds.iter().filter(|r| r.generated).map(|r| r.index).max().unwrap_or(0);
-    let rounds = a
-        .rounds
-        .iter()
-        .map(|r| {
-            let next = !r.generated && previous_generated;
-            previous_generated = r.generated;
-            PreseasonRoundView {
-                index: r.index,
-                starts: fmt_date(&r.starts_at, &tz),
-                generated: r.generated,
-                locked: r.locked,
-                later: r.index < last_generated,
-                next,
-            }
+    let now = jiff::Timestamp::now();
+    let closes_at = teams::registration_closes_at(&state.db, season_id).await?;
+    let closed = closes_at.is_some_and(|at| at <= now);
+    let links = teams::registration_links(&state.db, season_id)
+        .await?
+        .into_iter()
+        .map(|l| LinkRow {
+            id: l.id,
+            url: site_url(state, &format!("/inscriptions/{}", l.token)),
+            expires: fmt_date(&l.expires_at, &tz),
+            used: l.used_at.map(|at| fmt_date(&at, &tz)),
+            expired: l.expires_at.to_jiff() <= now,
         })
         .collect();
-    let default_min = default_min_preseason_matches(a.config.as_ref().map_or(suggested, |c| c.rounds as usize));
-    Ok(PreseasonView { config: a.config, team_count: a.team_count, suggested, default_min, rounds })
+    let can_link =
+        closed && overview.season.status == SeasonStatus::Registration && !overview.divisions.iter().any(|d| d.has_schedule);
+    let config = preseason::preseason_config(&state.db, season_id).await?;
+    let weeks = config.as_ref().map_or(preseason::PRESEASON_DEFAULT_WEEKS, |c| c.rounds);
+    let default_min = splat_core::preseason::eligibility::default_min_preseason_matches(weeks as usize);
+    let closes = closes_at.map(|at| fmt_date(&splat_db::ts(at), &tz));
+    Ok(PreseasonView { config, weeks, default_min, closes, closed, can_link, links })
 }
 
 #[derive(Deserialize, Default)]
@@ -323,7 +359,7 @@ pub struct SeasonQuery {
 }
 
 /// Saison de l'organisation courante ou 404.
-async fn overview(state: &AppState, season_id: &str) -> Result<SeasonOverview, AppError> {
+pub(crate) async fn overview(state: &AppState, season_id: &str) -> Result<SeasonOverview, AppError> {
     let org = current_organization(state).await?;
     let ov = svc(admin::season_admin_overview(&state.db, uuid(season_id)?).await)?
         .map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?;
@@ -364,14 +400,20 @@ async fn season_page(
     }
     let transitions = match overview.season.status {
         SeasonStatus::Draft => vec![("registration", "Ouvrir les inscriptions")],
-        SeasonStatus::Registration => vec![("draft", "Repasser en brouillon"), ("running", "Démarrer la saison")],
+        SeasonStatus::Registration => vec![("draft", "Repasser en brouillon")],
         _ => vec![],
     };
+    let ready = !divisions.is_empty() && divisions.iter().all(|d| d.o.has_schedule && d.o.team_count >= 2);
+    let start = (overview.season.status == SeasonStatus::Registration).then_some(ready);
     let error = error.filter(|e| e.1.is_none()).map(|e| e.0);
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    let preseason = preseason_view(state, overview.season.id).await?;
-    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, preseason, error }))
+    let preseason = preseason_view(state, &overview).await?;
+    let tz = jiff::tz::TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date().to_string();
+    let first = preseason.config.as_ref().map(|c| c.first_monday.as_str());
+    let steps = season_steps(overview.season.status, first, &today);
+    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, start, preseason, steps, error }))
 }
 
 pub async fn season(
@@ -458,7 +500,6 @@ pub async fn division_create(
 pub struct DivisionForm {
     name: Option<String>,
     rank: Option<String>,
-    confirm: Option<String>,
     op: Option<String>,
     user_id: Option<String>,
 }
@@ -496,13 +537,7 @@ pub async fn division_action(
         }
         "supprimer" => outcome(&state, user, &id, Some(did), admin::delete_division(db, did).await).await,
         "generer" => outcome(&state, user, &id, Some(did), season::generate_division_schedule(db, did).await).await,
-        "effacer" => {
-            if f.confirm.is_none() {
-                let e = invalid("Cochez la case de confirmation pour effacer le calendrier.");
-                return season_page(&state, user, &id, Default::default(), e).await;
-            }
-            outcome(&state, user, &id, Some(did), admin::clear_division_schedule(db, did).await).await
-        }
+        "effacer" => outcome(&state, user, &id, Some(did), admin::clear_division_schedule(db, did).await).await,
         "referents" => {
             let Some(uid) = f.user_id.as_deref().and_then(|u| u.parse::<Uuid>().ok()) else {
                 return Err(AppError::status(StatusCode::BAD_REQUEST, "Utilisateur invalide"));
@@ -524,8 +559,9 @@ pub struct PreseasonForm {
     enabled: Option<String>,
     rounds: String,
     first_monday: String,
-    required: Option<String>,
     min_matches: String,
+    /// Suppression confirmée du brouillon des semaines retirées.
+    drop_drafts: Option<String>,
 }
 
 /// POST /admin/saisons/{id}/pre-saison : configuration (case décochée = pas de pré-saison).
@@ -545,298 +581,54 @@ pub async fn preseason_post(
     };
     let config = match (f.enabled, f.rounds.trim().parse(), min_matches) {
         (None, _, _) => None,
-        (Some(_), Ok(rounds), Ok(min_matches)) => Some(PreseasonConfig {
-            rounds,
-            first_monday: f.first_monday.trim().into(),
-            required: f.required.is_some(),
-            min_matches,
-        }),
+        (Some(_), Ok(rounds), Ok(min_matches)) => {
+            Some(PreseasonConfig { rounds, first_monday: f.first_monday.trim().into(), min_matches })
+        }
         _ => {
-            let e = Some(("Nombre de rondes et minimum de matchs : nombres entiers attendus.".to_string(), None));
+            let e = Some(("Durée et minimum de matchs : nombres entiers attendus.".to_string(), None));
             return season_page(&state, user, &id, SeasonQuery::default(), e).await;
         }
     };
-    outcome(&state, user, &id, None, preseason::set_preseason_config(&state.db, sid, config.as_ref()).await).await
+    let drop_drafts = f.drop_drafts.is_some();
+    let r = preseason::set_preseason_config(&state.db, sid, config.as_ref(), drop_drafts, jiff::Timestamp::now()).await;
+    match (r, config) {
+        (Err(Error::PreseasonDraftRemoval(weeks)), Some(c)) => {
+            crate::preseason_weeks::confirm_removal(&state, user, &id, weeks, c).await
+        }
+        (r, _) => outcome(&state, user, &id, None, r).await,
+    }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct RoundForm {
-    op: String,
-}
-
-/// POST /admin/saisons/{id}/pre-saison/rondes/{ronde} : `op` = generer (la ronde 1 crée d'abord le conteneur) ou
-/// regenerer.
-pub async fn preseason_round_post(
+/// POST /admin/saisons/{id}/liens : lien d'inscription exceptionnel, affiché ensuite sur la page de la saison.
+pub async fn link_create(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path((id, round)): Path<(String, String)>,
-    Form(f): Form<RoundForm>,
+    Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
-    let round: i32 = round.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "Page introuvable"))?;
-    let db = &state.db;
-    let r = match f.op.as_str() {
-        "regenerer" => preseason::regenerate_preseason_round(db, sid, round, Default::default()).await.map(|_| ()),
-        "generer" => {
-            async {
-                if round == 1 {
-                    preseason::create_preseason(db, sid).await?;
-                }
-                preseason::generate_preseason_round(db, sid, round, Default::default()).await.map(|_| ())
-            }
-            .await
-        }
-        _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Opération inconnue")),
-    };
-    outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, r).await
+    let r = teams::create_registration_link(&state.db, sid, user.id, jiff::Timestamp::now()).await;
+    outcome(&state, viewer_of(&state, user).await?, &id, None, r).await
 }
 
-// ---------- /admin/saisons/{id}/placement ----------
-
-struct PlacementTeam {
-    row: PlacementRow,
-    /// Division choisie (UUID) ou chaîne vide : « À placer ».
-    chosen: String,
-    editable: bool,
-    /// Raison de non-éligibilité (libellé de core), saison avec pré-saison.
-    ineligible: Option<String>,
-    forced: bool,
-}
-
-struct PlacementColumn {
-    id: Uuid,
-    rank: i32,
-    name: String,
-    has_schedule: bool,
-    /// Taille saisie pour la proposition.
-    size: String,
-    teams: Vec<PlacementTeam>,
-}
-
-#[derive(Template)]
-#[template(path = "admin/placement.html")]
-struct PlacementPage {
-    user: Option<Viewer>,
-    overview: SeasonOverview,
-    columns: Vec<PlacementColumn>,
-    unplaced: Vec<PlacementTeam>,
-    ineligible: Vec<PlacementTeam>,
-    /// Divisions sans calendrier : les seules destinations possibles.
-    open_divisions: Vec<(Uuid, String)>,
-    has_editable: bool,
-    /// Pré-saison configurée : proposition et éligibilité ; créée : panneau de détail.
-    has_preseason: bool,
-    preseason_created: bool,
-    proposed: bool,
-    detail: Option<PreseasonTeamDetail>,
-    error: Option<String>,
-    saved: bool,
-}
-
-/// Paramètres de l'écran : `saved`, `equipe` (panneau de détail), `taille_{division}` (proposition).
-#[derive(Default)]
-struct PlacementQuery {
-    saved: bool,
-    detail: Option<Uuid>,
-    sizes: HashMap<Uuid, String>,
-}
-
-async fn placement_page(
-    state: &AppState,
-    user: Viewer,
-    season_id: &str,
-    chosen: &HashMap<Uuid, String>,
-    q: PlacementQuery,
-    mut error: Option<String>,
-) -> Result<Response, AppError> {
-    let overview = overview(state, season_id).await?;
-    let sid = overview.season.id;
-    let board = svc(placement::placement_board(&state.db, sid).await)?.map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?;
-    let ps = preseason::preseason_admin(&state.db, sid).await?;
-    let open: Vec<Uuid> = board.divisions.iter().filter(|d| !d.has_schedule).map(|d| d.id).collect();
-
-    // Proposition (#22) : ne fait que préremplir les listes, rien n'est écrit sans « Enregistrer ».
-    let mut proposal = None;
-    let (mut ineligible, mut forced) = (HashMap::new(), vec![]);
-    if ps.config.is_some() {
-        let proposed = !q.sizes.is_empty();
-        let sizes: Option<Vec<usize>> =
-            open.iter().map(|d| if proposed { q.sizes.get(d)?.trim().parse().ok() } else { None }).collect();
-        match (proposed, sizes) {
-            (true, None) => error = Some("Taille de chaque division : nombre entier ≥ 1 attendu.".into()),
-            (_, sizes) => {
-                match svc(preseason_placement::propose_season_placement(&state.db, sid, &sizes.unwrap_or_default()).await)? {
-                    Ok(p) => {
-                        ineligible = p.ineligible.iter().cloned().collect();
-                        proposal = proposed.then_some(p);
-                    }
-                    Err(e) => error = Some(e),
-                }
-            }
-        }
-        forced = preseason_placement::preseason_forced_teams(&state.db, sid).await?;
-    }
-    let proposed_division: HashMap<Uuid, String> = proposal
-        .iter()
-        .flat_map(|p| p.divisions.iter().zip(&open).flat_map(|(teams, d)| teams.iter().map(move |t| (*t, d.to_string()))))
-        .collect();
-
-    let detail = match q.detail {
-        None => None,
-        Some(team) => match preseason_placement::preseason_team_detail(&state.db, sid, team).await {
-            Ok(d) => Some(d),
-            Err(Error::UnknownSeasonTeam(_)) => return Err(AppError::status(StatusCode::NOT_FOUND, "équipe introuvable")),
-            Err(e) => svc(Err(e))?.map_err(|e| AppError::status(StatusCode::NOT_FOUND, e))?,
-        },
-    };
-
-    let mut columns: Vec<PlacementColumn> = vec![];
-    let (mut unplaced, mut ineligible_col) = (vec![], vec![]);
-    let mut pending = vec![];
-    for d in board.divisions {
-        for row in d.teams {
-            pending.push((row, Some(d.id), !d.has_schedule));
-        }
-        let size = q.sizes.get(&d.id).cloned().unwrap_or_default();
-        columns.push(PlacementColumn { id: d.id, rank: d.rank, name: d.name, has_schedule: d.has_schedule, size, teams: vec![] });
-    }
-    pending.extend(board.unplaced.into_iter().map(|r| (r, None, true)));
-    for (row, current, editable) in pending {
-        let id = row.season_team_id;
-        let chosen = match (editable, chosen.get(&id)) {
-            (true, Some(c)) => c.clone(),
-            (true, None) if proposal.is_some() => proposed_division.get(&id).cloned().unwrap_or_default(),
-            _ => current.map(|d| d.to_string()).unwrap_or_default(),
-        };
-        let team =
-            PlacementTeam { row, editable, ineligible: ineligible.get(&id).cloned(), forced: forced.contains(&id), chosen };
-        let column = if editable { team.chosen.parse().ok() } else { current };
-        match column.and_then(|c: Uuid| columns.iter_mut().find(|col| col.id == c)) {
-            Some(col) => col.teams.push(team),
-            None if team.ineligible.is_some() => ineligible_col.push(team),
-            None => unplaced.push(team),
-        }
-    }
-    let open_divisions = columns.iter().filter(|c| !c.has_schedule).map(|c| (c.id, c.name.clone())).collect();
-    let has_editable = columns.iter().flat_map(|c| &c.teams).chain(&unplaced).chain(&ineligible_col).any(|t| t.editable);
-    let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
-    let t = PlacementPage {
-        user: Some(user),
-        overview,
-        columns,
-        unplaced,
-        ineligible: ineligible_col,
-        open_divisions,
-        has_editable,
-        has_preseason: ps.config.is_some(),
-        preseason_created: !ps.rounds.is_empty(),
-        proposed: proposal.is_some(),
-        detail,
-        error,
-        saved: q.saved,
-    };
-    Ok(page(status, &t))
-}
-
-pub async fn placement(
+/// POST /admin/saisons/{id}/liens/{link}/annuler
+pub async fn link_cancel(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path(id): Path<String>,
-    Query(params): Query<Vec<(String, String)>>,
+    Path((id, link)): Path<(String, String)>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let mut q = PlacementQuery::default();
-    for (key, value) in params {
-        match (key.as_str(), key.strip_prefix("taille_")) {
-            ("saved", _) => q.saved = true,
-            ("equipe", _) => q.detail = Some(uuid(&value)?),
-            (_, Some(d)) => _ = q.sizes.insert(uuid(d)?, value),
-            _ => {}
-        }
-    }
-    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), q, None).await
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct EligibilityForm {
-    forcer: String,
-}
-
-/// POST /admin/saisons/{id}/placement/eligibilite/{season_team} : `forcer` = 1 (forcer) ou 0 (annuler, US 19).
-pub async fn eligibility_post(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    OriginalUri(uri): OriginalUri,
-    Path((id, team)): Path<(String, String)>,
-    Form(f): Form<EligibilityForm>,
-) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &parent(&uri, 4), Role::Admin).await?;
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
-    let team = uuid(&team)?;
-    let r = preseason_placement::set_preseason_eligibility_override(&state.db, sid, team, f.forcer == "1", user.id).await;
-    let error = match r {
-        Ok(()) => return Ok(Redirect::to(&format!("/admin/saisons/{id}/placement")).into_response()),
-        Err(Error::UnknownSeasonTeam(_)) => return Err(AppError::status(StatusCode::NOT_FOUND, "équipe introuvable")),
-        Err(Error::RosterTooSmall { size, .. }) => format!(
-            "Roster de {size} joueur(s) : le forçage ne contourne pas le minimum de {} joueurs.",
-            splat_core::roster::ROSTER_MIN
-        ),
-        Err(e) => svc::<()>(Err(e))?.unwrap_err(),
-    };
-    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &HashMap::new(), PlacementQuery::default(), Some(error))
-        .await
-}
-
-/// Champs `team_{season_team_id}` = UUID de division, ou vide pour « À placer ».
-pub async fn placement_post(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    OriginalUri(uri): OriginalUri,
-    Path(id): Path<String>,
-    Form(fields): Form<Vec<(String, String)>>,
-) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let sid = overview(&state, &id).await?.season.id;
-    let bad = || AppError::status(StatusCode::BAD_REQUEST, "Affectation invalide");
-    let mut assignments = vec![];
-    let mut chosen = HashMap::new();
-    for (key, value) in fields {
-        let Some(team) = key.strip_prefix("team_") else { continue };
-        let team: Uuid = team.parse().map_err(|_| bad())?;
-        let division = match value.as_str() {
-            "" => None,
-            v => Some(v.parse::<Uuid>().map_err(|_| bad())?),
-        };
-        chosen.insert(team, value);
-        assignments.push((team, division));
-    }
-    let error = match placement::assign_season_teams(&state.db, sid, &assignments).await {
-        Ok(()) => return Ok(Redirect::to(&format!("/admin/saisons/{id}/placement?saved=1")).into_response()),
-        Err(Error::RosterTooSmall { season_team_id, size }) => {
-            let board = placement::placement_board(&state.db, sid).await?;
-            let name = board
-                .divisions
-                .iter()
-                .flat_map(|d| &d.teams)
-                .chain(&board.unplaced)
-                .find(|t| t.season_team_id == season_team_id)
-                .map_or_else(|| season_team_id.to_string(), |t| t.team_name.clone());
-            format!("L'équipe « {name} » n'a que {size} joueur(s) actif(s) : placement impossible (4 minimum).")
-        }
-        Err(e) => svc::<()>(Err(e))?.unwrap_err(),
-    };
-    placement_page(&state, viewer_of(&state, user.clone()).await?, &id, &chosen, PlacementQuery::default(), Some(error)).await
+    let r = teams::cancel_registration_link(&state.db, sid, uuid(&link)?).await;
+    outcome(&state, viewer_of(&state, user).await?, &id, None, r).await
 }
 
 // ---------- /admin/saisons/{id}/semaines ----------
 
 /// `lun. 12/01 à 21:00`, dans le fuseau de l'organisation.
-fn fmt_date(ts: &splat_db::Ts, tz: &str) -> String {
+pub(crate) fn fmt_date(ts: &splat_db::Ts, tz: &str) -> String {
     const DAYS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
     let z = match jiff::tz::TimeZone::get(tz) {
         Ok(tz) => ts.to_jiff().to_zoned_datetime(tz),
@@ -875,7 +667,7 @@ pub async fn semaines(
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let overview = overview(&state, &id).await?;
     let tz = current_organization(&state).await?.timezone;
-    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, DivisionKind::Division).await?;
     let now = jiff::Timestamp::now();
     let weeks = status
         .iter()
@@ -988,6 +780,16 @@ impl WeekForm {
         }
     }
 
+    /// Une carte au hasard par manche, jamais deux fois la même ; les modes ne changent pas.
+    fn draw_stages(&mut self) {
+        let mut ids: Vec<&str> = STAGES.iter().map(|s| s.id).collect();
+        // Mélange par clés aléatoires (UUID v4) : pas de dépendance.
+        ids.sort_by_cached_key(|_| Uuid::new_v4());
+        for ((_, stage), id) in self.games.iter_mut().zip(ids) {
+            *stage = id.to_string();
+        }
+    }
+
     /// Configuration à enregistrer, ou motif de refus (le service valide le reste : cartes connues, listes vides…).
     fn to_config(&self) -> Result<WeekConfig, String> {
         let mut modes = vec![];
@@ -1035,6 +837,8 @@ struct SemainePage {
     bans_options: Vec<(i32, bool)>,
     locked: bool,
     has_previous: bool,
+    /// Semaine de pré-saison : cartes imposées seulement.
+    preseason: bool,
     info: Option<String>,
     error: Option<String>,
 }
@@ -1042,21 +846,25 @@ struct SemainePage {
 async fn semaine_page(
     state: &AppState,
     user: Viewer,
-    season_id: &str,
-    index: &str,
+    (season_id, index): (&str, &str),
+    kind: DivisionKind,
     form: Option<WeekForm>,
     copy: bool,
-    error: Option<String>,
+    // Information ou erreur à afficher.
+    notice: Result<Option<String>, String>,
 ) -> Result<Response, AppError> {
     let overview = overview(state, season_id).await?;
     let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
     let index: i32 = index.parse().map_err(|_| not_found())?;
     let tz = current_organization(state).await?.timezone;
-    let status = week_config::season_weeks_config_status(&state.db, overview.season.id).await?;
+    let status = week_config::season_weeks_config_status(&state.db, overview.season.id, kind).await?;
     let current = status.iter().find(|w| w.index == index).ok_or_else(not_found)?;
     let previous = status.iter().find(|w| w.index == index - 1);
-    let locked = week_config::season_week_locked(&state.db, overview.season.id, index).await?;
-    let mut info = None;
+    let locked = week_config::season_week_locked(&state.db, overview.season.id, kind, index).await?;
+    let (mut info, error) = match notice {
+        Ok(info) => (info, None),
+        Err(e) => (None, Some(e)),
+    };
     let form = match form {
         Some(f) => f,
         None if copy => {
@@ -1114,45 +922,120 @@ async fn semaine_page(
         pools,
         locked,
         has_previous: previous.is_some(),
+        preseason: kind == DivisionKind::Preseason,
         info,
         error,
     };
     Ok(page(status, &t))
 }
 
+/// Écran de configuration d'une semaine, pour les divisions ou la pré-saison.
+pub(crate) async fn week_get(
+    state: &AppState,
+    jar: &CookieJar,
+    uri: &Uri,
+    (id, index): (String, String),
+    kind: DivisionKind,
+    copy: bool,
+) -> Result<Response, AppError> {
+    let user = require_role(state, jar, uri, Role::Admin).await?;
+    semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, None, copy, Ok(None)).await
+}
+
+/// `op=generer` : réaffiche le formulaire avec des cartes tirées au hasard, sans rien enregistrer. Sinon :
+/// enregistre la configuration, puis renvoie sur la liste des semaines (`back`, sous la page de la saison).
+pub(crate) async fn week_post(
+    state: &AppState,
+    jar: &CookieJar,
+    uri: &Uri,
+    (id, index): (String, String),
+    kind: DivisionKind,
+    back: &str,
+    fields: &[(String, String)],
+) -> Result<Response, AppError> {
+    let user = require_role(state, jar, uri, Role::Admin).await?;
+    let sid = overview(state, &id).await?.season.id;
+    let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
+    let mut form = WeekForm::from_fields(fields);
+    if fields.iter().any(|(k, v)| k == "op" && v == "generer") {
+        let user = viewer_of(state, user).await?;
+        if week_config::season_week_locked(&state.db, sid, kind, number).await? {
+            return semaine_page(state, user, (&id, &index), kind, None, false, Err(Error::WeekLocked.to_string())).await;
+        }
+        let info = if form.pickban {
+            "Rien à générer en pick/ban : les équipes choisissent les cartes. Passez en cartes imposées pour en tirer au hasard."
+        } else {
+            form.draw_stages();
+            "Cartes tirées au hasard, sans doublon : rien n'est enregistré tant que vous n'enregistrez pas."
+        };
+        return semaine_page(state, user, (&id, &index), kind, Some(form), false, Ok(Some(info.into()))).await;
+    }
+    let result = match form.to_config() {
+        Err(msg) => Err(msg),
+        Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, kind, number, &config).await)?.map(|_| ()),
+    };
+    match result {
+        Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/{back}?saved={number}")).into_response()),
+        Err(msg) => semaine_page(state, viewer_of(state, user).await?, (&id, &index), kind, Some(form), false, Err(msg)).await,
+    }
+}
+
 pub async fn semaine(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path((id, index)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
     Query(q): Query<CopyQuery>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    semaine_page(&state, viewer_of(&state, user).await?, &id, &index, None, q.copier.is_some(), None).await
+    week_get(&state, &jar, &uri, path, DivisionKind::Division, q.copier.is_some()).await
 }
 
 #[derive(Deserialize)]
 pub struct CopyQuery {
-    copier: Option<String>,
+    pub(crate) copier: Option<String>,
 }
 
 pub async fn semaine_post(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
-    Path((id, index)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
-    let user = require_role(&state, &jar, &uri, Role::Admin).await?;
-    let sid = overview(&state, &id).await?.season.id;
-    let number: i32 = index.parse().map_err(|_| AppError::status(StatusCode::NOT_FOUND, "semaine introuvable"))?;
-    let form = WeekForm::from_fields(&fields);
-    let result = match form.to_config() {
-        Err(msg) => Err(msg),
-        Ok(config) => svc(week_config::set_season_week_config(&state.db, sid, number, &config).await)?.map(|_| ()),
-    };
-    match result {
-        Ok(()) => Ok(Redirect::to(&format!("/admin/saisons/{id}/semaines?saved={number}")).into_response()),
-        Err(msg) => semaine_page(&state, viewer_of(&state, user).await?, &id, &index, Some(form), false, Some(msg)).await,
+    week_post(&state, &jar, &uri, path, DivisionKind::Division, "semaines", &fields).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn etape_courante_de_la_saison() {
+        let current = |s, first| {
+            let steps = season_steps(s, first, "2027-01-10");
+            assert_eq!(steps.iter().filter(|x| x.1 == "current").count(), 1);
+            steps.into_iter().find(|x| x.1 == "current").unwrap().0
+        };
+        assert_eq!(current(SeasonStatus::Draft, None), "Brouillon");
+        assert_eq!(current(SeasonStatus::Registration, None), "Inscriptions");
+        assert_eq!(current(SeasonStatus::Registration, Some("2027-01-11")), "Inscriptions");
+        assert_eq!(current(SeasonStatus::Registration, Some("2027-01-04")), "Pré-saison");
+        assert_eq!(current(SeasonStatus::Running, Some("2027-01-04")), "En cours");
+        assert_eq!(current(SeasonStatus::Finished, None), "Terminée");
+    }
+
+    #[test]
+    fn tirage_sans_doublon_modes_conserves() {
+        let modes = |f: &WeekForm| f.games.iter().map(|g| g.0.clone()).collect::<Vec<_>>();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..500 {
+            let mut f = WeekForm::blank();
+            f.draw_stages();
+            assert_eq!(modes(&f), modes(&WeekForm::blank()));
+            let drawn: std::collections::HashSet<_> = f.games.iter().map(|g| g.1.clone()).collect();
+            assert!(drawn.len() == 7 && drawn.iter().all(|d| STAGES.iter().any(|s| s.id == d)), "{drawn:?}");
+            seen.extend(drawn);
+        }
+        assert_eq!(seen.len(), STAGES.len(), "toutes les cartes du jeu peuvent sortir");
     }
 }

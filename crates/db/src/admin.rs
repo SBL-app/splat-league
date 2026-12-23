@@ -7,6 +7,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
+use crate::preseason::check_rounds;
 use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
@@ -48,6 +49,13 @@ pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Sea
     .fetch_optional(conn)
     .await?
     .ok_or(Error::SeasonNotFound)
+}
+
+/// Sérialise l'inscription d'une équipe et la génération des calendriers. À prendre en premier, avant toute lecture.
+/// `no key` : compatible avec les clés étrangères des écritures de roster concurrentes, donc sans interblocage avec elles.
+pub(crate) async fn lock_season_registration(conn: &mut PgConnection, season_id: Uuid) -> Result<()> {
+    sqlx::query!("select id from seasons where id = $1 for no key update", season_id).fetch_optional(conn).await?;
+    Ok(())
 }
 
 pub(crate) async fn load_division(conn: &mut PgConnection, id: Uuid) -> Result<Division> {
@@ -190,31 +198,43 @@ fn check_catchup(n: i32) -> Result<()> {
     if n == 1 || n == 2 { Ok(()) } else { Err(Error::InvalidSetting("catchupWeeks must be 1 or 2".into())) }
 }
 
-pub async fn create_season(db: &Db, league_id: Uuid, name: &str, first_monday: &str, catchup_weeks: i32) -> Result<Season> {
+/// Saison en brouillon. `preseason_weeks` : durée de la pré-saison, qui se termine au premier lundi (`None` : sans
+/// pré-saison) ; modifiable ensuite par [`crate::preseason::set_preseason_config`].
+pub async fn create_season(
+    db: &Db,
+    league_id: Uuid,
+    name: &str,
+    first_monday: &str,
+    catchup_weeks: i32,
+    preseason_weeks: Option<i32>,
+) -> Result<Season> {
     let first_monday = monday(first_monday)?;
     check_catchup(catchup_weeks)?;
     non_blank(name)?;
+    preseason_weeks.map(check_rounds).transpose()?;
     let org = sqlx::query_scalar!("select organization_id from leagues where id = $1", league_id)
         .fetch_optional(db)
         .await?
         .ok_or(Error::LeagueNotFound)?;
     Ok(sqlx::query_as!(
         Season,
-        r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status)
-           values ($1, $2, $3, $4, $5, 'draft')
+        r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,
+                                preseason_rounds, preseason_first_monday, preseason_required)
+           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
            returning id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
                      catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,
         first_monday as _,
-        catchup_weeks
+        catchup_weeks,
+        preseason_weeks
     )
     .fetch_one(db)
     .await?)
 }
 
-async fn season_has_schedule(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
+pub(crate) async fn season_has_schedule(conn: &mut PgConnection, season_id: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar!(
         "select exists (select 1 from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and d.kind = 'division')",
         season_id
@@ -387,9 +407,16 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
+    let division = create_division_on(&mut tx, &season, name, rank).await?;
+    tx.commit().await?;
+    Ok(division)
+}
+
+/// Corps de [`create_division`], dans la transaction de l'appelant.
+pub(crate) async fn create_division_on(conn: &mut PgConnection, season: &Season, name: &str, rank: i32) -> Result<Division> {
     let taken =
-        sqlx::query_scalar!("select exists (select 1 from divisions where season_id = $1 and rank = $2)", season_id, rank)
-            .fetch_one(&mut *tx)
+        sqlx::query_scalar!("select exists (select 1 from divisions where season_id = $1 and rank = $2)", season.id, rank)
+            .fetch_one(&mut *conn)
             .await?;
     if taken == Some(true) {
         return Err(Error::RankTaken(rank));
@@ -397,15 +424,14 @@ pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) ->
     let id = sqlx::query_scalar!(
         "insert into divisions (organization_id, season_id, name, rank) values ($1, $2, $3, $4) returning id",
         season.organization_id,
-        season_id,
+        season.id,
         name,
         rank
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
-    let division = load_division(&mut tx, id).await?;
-    enqueue_bot_event(&mut tx, season.organization_id, "division.created", &serde_json::json!({ "division_id": id })).await?;
-    tx.commit().await?;
+    let division = load_division(conn, id).await?;
+    enqueue_bot_event(conn, season.organization_id, "division.created", &serde_json::json!({ "division_id": id })).await?;
     Ok(division)
 }
 
@@ -507,11 +533,15 @@ pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
 }
 
 /// Supprime semaines et matchs d'une division tant qu'aucun match n'a quitté l'état « non planifié ».
-/// Renvoie (semaines, matchs) supprimés.
+/// Renvoie (semaines, matchs) supprimés. Jamais le conteneur de pré-saison : ses matchs libres seraient perdus.
 pub async fn clear_division_schedule(db: &Db, division_id: Uuid) -> Result<(u64, u64)> {
     let mut tx = db.begin().await?;
     let division = load_division(&mut tx, division_id).await?;
     editable(load_season(&mut tx, division.season_id).await?.status)?;
+    // Rang 0 : conteneur de pré-saison (CHECK `divisions_rank`).
+    if division.rank == 0 {
+        return Err(Error::DivisionNotFound);
+    }
     let started = sqlx::query_scalar!(
         "select exists (select 1 from matches where division_id = $1 and status <> $2)",
         division_id,

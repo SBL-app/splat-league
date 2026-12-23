@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.status as \"status: _\", ta.name as challenger, tb.name as challenged, c.challenged_id,\n                  exists (select 1 from preseason_challenges p\n                          join bot_events e on e.kind = 'challenge.created' and e.payload->>'challenge_id' = p.id::text\n                          where p.challenger_id = c.challenger_id and p.challenged_id = c.challenged_id and p.id <> c.id\n                            and p.status = 'cancelled' and e.discord_message_id is not null\n                            and p.created_at > c.created_at - make_interval(secs => $2)) as \"already_notified!\"\n           from preseason_challenges c\n           join season_teams sa on sa.id = c.challenger_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = c.challenged_id join teams tb on tb.id = sb.team_id\n           where c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "challenge_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "accepted",
+                "declined",
+                "cancelled"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "challenger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "challenged",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "challenged_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "preseason_challenges",
+            "name": "challenged_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "already_notified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "0d78574b253db00d69cc28cc0f21d6c03e8bfc0b791300ad49057de13ee6f229"
+}

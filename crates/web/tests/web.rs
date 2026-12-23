@@ -386,9 +386,12 @@ async fn images_des_cartes_servies(db: PgPool) {
         assert!(res.headers()["cache-control"].to_str().unwrap().contains("max-age=31536000"));
         assert_eq!(&res.into_body().collect().await.unwrap().to_bytes()[..8], b"\x89PNG\r\n\x1a\n");
     }
-    for uri in
-        ["/img/stages/inconnue.png", "/img/stages/urchin-underpass", "/img/stages/SOURCE.md", "/img/stages/..%2Fsbl-logo.png"]
-    {
+    for uri in [
+        "/img/stages/inconnue.png",
+        "/img/stages/urchin-underpass",
+        "/img/stages/SOURCE.md",
+        "/img/stages/..%2Fapple-touch-icon-180x180.png",
+    ] {
         assert_eq!(send(&app, uri, "").await.status(), StatusCode::NOT_FOUND, "{uri}");
     }
 }
@@ -396,25 +399,22 @@ async fn images_des_cartes_servies(db: PgPool) {
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn polices_et_css_servis(db: PgPool) {
     let app = app(&db, false, None).await;
-    for f in ["outfit-latin.woff2", "outfit-latin-ext.woff2"] {
-        let res = send(&app, &format!("/fonts/outfit/{f}"), "").await;
+    for f in
+        ["barlow/barlow-400-latin.woff2", "barlow/barlow-700-latin-ext.woff2", "big-shoulders/big-shoulders-display-latin.woff2"]
+    {
+        let res = send(&app, &format!("/fonts/{f}"), "").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()["content-type"], "font/woff2");
         assert!(res.headers()["cache-control"].to_str().unwrap().contains("immutable"));
         assert_eq!(&res.into_body().collect().await.unwrap().to_bytes()[..4], b"wOF2");
     }
-    assert_eq!(send(&app, "/fonts/outfit/../x.woff2", "").await.status(), StatusCode::NOT_FOUND);
-    assert_eq!(send(&app, "/fonts/outfit/inconnu.woff2", "").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(send(&app, "/fonts/barlow/../x.woff2", "").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(send(&app, "/fonts/barlow/inconnu.woff2", "").await.status(), StatusCode::NOT_FOUND);
     let res = send(&app, "/app.css", "").await;
     assert_eq!(res.headers()["content-type"], "text/css; charset=utf-8");
     let css = body(res).await;
-    for needle in [
-        "--color-bg: #08080f",
-        "[data-theme=\"light\"]",
-        ":root:not([data-theme])",
-        "font-display: swap",
-        "prefers-reduced-motion",
-    ] {
+    for needle in ["#4c1d9c", "[data-theme=\"light\"]", ":root:not([data-theme])", "font-display: swap", "prefers-reduced-motion"]
+    {
         assert!(css.contains(needle), "{needle}");
     }
     assert!(!css.contains("googleapis") && !css.contains("gstatic"));
@@ -445,7 +445,12 @@ async fn barre_du_haut_selon_le_visiteur(db: PgPool) {
     // Connecté sans rôle
     let cookie = session_cookie(&db, false).await;
     let html = body(send(&app, "/", &cookie).await).await;
-    assert!(html.contains("alice") && html.contains("Se déconnecter") && !html.contains("href=\"/admin\""));
+    assert!(
+        html.contains("alice")
+            && html.contains("Ma page publique")
+            && html.contains("Se déconnecter")
+            && !html.contains("href=\"/admin\"")
+    );
     // Staff
     let cookie = session_cookie(&db, true).await;
     let html = body(send(&app, "/", &cookie).await).await;
@@ -490,17 +495,15 @@ async fn page_erreur_404(db: PgPool) {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let html = body(res).await;
     assert!(html.contains("<h1>Page introuvable</h1>") && html.contains("<a href=\"/\">Retour à l'accueil</a>"));
-    assert!(html.contains("sbl-logo.png") && html.contains("<footer"));
+    assert!(html.contains("<footer"));
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn fichiers_statiques_identiques(db: PgPool) {
     let app = app(&db, false, None).await;
-    for (url, file) in [
-        ("/img/sbl-logo.png", "assets/img/sbl-logo.png"),
-        ("/img/apple-touch-icon-180x180.png", "assets/img/apple-touch-icon-180x180.png"),
-        ("/favicon.ico", "assets/favicon.ico"),
-    ] {
+    for (url, file) in
+        [("/img/apple-touch-icon-180x180.png", "assets/img/apple-touch-icon-180x180.png"), ("/favicon.ico", "assets/favicon.ico")]
+    {
         let res = send(&app, url, "").await;
         assert_eq!(res.status(), StatusCode::OK, "{url}");
         let served = res.into_body().collect().await.unwrap().to_bytes();
@@ -525,7 +528,8 @@ async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
             .unwrap();
     }
     let cases = [
-        ("/seasons".to_string(), "/saisons".to_string()),
+        ("/home".to_string(), "/".to_string()),
+        ("/seasons".into(), "/saisons".into()),
         ("/events".into(), "/saisons".into()),
         ("/season/12?x=1".to_string(), format!("/saisons/{}", ids[0].1)),
         ("/event/3".into(), "/saisons".into()),
@@ -541,6 +545,17 @@ async fn anciennes_adresses_redirigees_en_301(db: PgPool) {
     for bad in ["/team/abc", "/team/999", "/season/999", "/division/999", "/player/999", "/event/abc"] {
         assert_eq!(send(&app, bad, "").await.status(), StatusCode::NOT_FOUND, "{bad}");
     }
+}
+
+/// L'ancien site était une PWA : sans ce script, son service worker continue de servir l'ancien accueil depuis le cache.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn ancien_service_worker_neutralise(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let res = send(&app, "/sw.js", "").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/javascript; charset=utf-8");
+    assert_eq!(res.headers()["cache-control"], "no-cache");
+    assert!(body(res).await.contains("registration.unregister()"));
 }
 
 /// Utilisateur connecté (cookie de session valide, rôles vides).
@@ -579,7 +594,7 @@ async fn moi_rendu_et_bandeau(db: PgPool) {
         "non déclaré",
         "nom#1234",
         "Déclare ton pseudo en jeu pour rejoindre une équipe",
-        "href=\"/moi\">alice",
+        "href=\"/moi\">Mon espace",
         &format!("href=\"/joueurs/{id}\""),
     ] {
         assert!(html.contains(expected), "{expected} absent de {html}");
@@ -597,7 +612,7 @@ async fn moi_declaration_valide_puis_inchangee(db: PgPool) {
     let res = post_form(&app, "/moi", &cookie, "in_game_name=+Ink%231234+").await;
     assert_eq!(res.status(), StatusCode::OK);
     let html = body(res).await;
-    assert!(html.contains("Pseudo en jeu enregistré.") && html.contains("<td>Ink#1234</td>"), "{html}");
+    assert!(html.contains("Pseudo en jeu enregistré.") && html.contains("<strong>Ink#1234</strong> depuis"), "{html}");
     assert_eq!(
         sqlx::query_scalar::<_, String>("select name from in_game_names where user_id = $1")
             .bind(id)
@@ -649,7 +664,7 @@ async fn moi_return_to(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
-async fn accueil_une_carte_par_saison(db: PgPool) {
+async fn accueil_une_section_par_saison(db: PgPool) {
     let app = app(&db, true, None).await;
     let html = body(send(&app, "/", "").await).await;
     assert!(html.contains("class=\"empty-state\"") && !html.contains("<h2"));
@@ -672,5 +687,5 @@ async fn accueil_une_carte_par_saison(db: PgPool) {
     }
     let html = body(send(&app, "/", "").await).await;
     assert_eq!(html.matches("<h2").count(), 2, "{html}");
-    assert!(html.contains("class=\"card ") && !html.contains("empty-state"));
+    assert!(html.contains("class=\"card ") && html.contains("Aucune équipe inscrite pour l'instant."));
 }

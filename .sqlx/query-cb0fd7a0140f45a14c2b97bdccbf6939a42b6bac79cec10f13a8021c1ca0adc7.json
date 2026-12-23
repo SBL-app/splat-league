@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select max(decided_at) as \"at: Ts\" from preseason_challenges\n           where challenger_id = $1 and challenged_id = $2 and status = 'declined' and decided_at > $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cb0fd7a0140f45a14c2b97bdccbf6939a42b6bac79cec10f13a8021c1ca0adc7"
+}

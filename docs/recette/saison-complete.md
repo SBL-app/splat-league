@@ -19,8 +19,10 @@ Durée indicative : une demi-journée, plus l'installation.
 6. [Enregistrer les commandes slash](#6-enregistrer-les-commandes-slash)
 7. [L'outil `splat-recette`](#7-loutil-splat-recette)
 8. [Scénario pas à pas](#8-scénario-pas-à-pas)
-9. [Compte rendu à poster sur #95](#9-compte-rendu-à-poster-sur-95)
-10. [Remise à zéro et nettoyage](#10-remise-à-zéro-et-nettoyage)
+9. [Pré-saison pas à pas](#9-pré-saison-pas-à-pas-219)
+10. [Mettre à jour une recette déjà installée sans perdre ses données](#10-mettre-à-jour-une-recette-déjà-installée-sans-perdre-ses-données)
+11. [Compte rendu à poster sur #95](#11-compte-rendu-à-poster-sur-95)
+12. [Remise à zéro et nettoyage](#12-remise-à-zéro-et-nettoyage)
 
 ## 1. Principe
 
@@ -32,8 +34,8 @@ Durée indicative : une demi-journée, plus l'installation.
   réelle.
 - **Temps** : une semaine de jeu dure sept vrais jours. `splat-recette avancer` décale vers le passé toutes les dates de
   la saison de recette, si bien que pour le site et pour le bot le temps a passé. Les colonnes concernées sont listées
-  dans `crates/recette/src/lib.rs` : `DECALEES` (décalées à la seconde), `RECALEES` (`seasons.first_monday`, recalée
-  par semaines entières) et `EXCLUES`. Un test vérifie que chaque colonne de date du schéma figure dans l'une des trois.
+  dans `crates/recette/src/lib.rs` : `DECALEES` (décalées à la seconde), `RECALEES` (les premiers lundis de `seasons`,
+  recalés par semaines entières) et `EXCLUES`. Un test vérifie que chaque colonne de date du schéma figure dans l'une des trois.
   Les semaines de playoffs sont calculées depuis `first_monday` : voir 8.13.
 - **Joueurs fictifs** : leurs snowflakes Discord sont inférieurs à 2^22, `1000011` par exemple. Un tel identifiant
   correspond à un horodatage nul, donc à aucun compte réel. Le bot échoue à les inviter dans les fils ou à leur écrire en
@@ -175,21 +177,25 @@ recette                      # affiche l'aide
 
 | Commande | Effet |
 |---|---|
-| `amorcer --guild-id … --admin-role-id … --staff-role-id … [--premier-lundi AAAA-MM-JJ]` | organisation `Ligue de recette [RECETTE]` (rôles admin et staff), ligue, saison en inscription (premier lundi : le prochain par défaut, 1 semaine de rattrapage), Division 1 et Division 2, 7 équipes fictives (Alpha et Bravo à 5 joueurs, les autres à 4) et 3 agents libres. S'arrête avant le placement. |
-| `avancer --heures N` / `--jours N` / `--semaine N` / `--realigner oui` | décale les dates. `--semaine N` amène au début de la semaine N (une minute après). `--realigner oui` avance du reste qui ramène le décalage cumulé à un multiple de 7 jours, à faire avant de lancer des playoffs (8.13). |
-| `matchs` | liste les matchs de la saison en cours avec leur identifiant, à copier dans les commandes suivantes. |
+| `amorcer --guild-id … --admin-role-id … --staff-role-id … [--premier-lundi AAAA-MM-JJ] [--pre-saison N]` | organisation `Ligue de recette [RECETTE]` (rôles admin et staff), ligue, saison en inscription (premier lundi : le prochain par défaut, 1 semaine de rattrapage), Division 1 et Division 2, 7 équipes fictives (Alpha et Bravo à 5 joueurs, les autres à 4) et 3 agents libres. S'arrête avant le placement. Avec `--pre-saison N` : une pré-saison obligatoire de N semaines commence lundi prochain, la saison régulière la suit, et aucune division n'est créée. |
+| `nouvelle-saison --pre-saison N` | sur une base déjà amorcée : ajoute une saison en inscription avec une pré-saison de N semaines dès lundi prochain, où les équipes fictives se réinscrivent avec leur roster actuel. Ne supprime rien. |
+| `avancer --heures N` / `--jours N` / `--semaine N` / `--semaine-pre-saison N` / `--realigner oui` | décale les dates. `--semaine N` amène au début de la semaine N des divisions (une minute après). `--semaine-pre-saison N` avance d'un nombre entier de semaines jusque dans la semaine N de la pré-saison (section 9). `--realigner oui` avance du reste qui ramène le décalage cumulé à un multiple de 7 jours, à faire avant de lancer des playoffs (8.13). |
+| `matchs` | liste les matchs des saisons en cours, et ceux de pré-saison publiés ou libres, avec leur identifiant, à copier dans les commandes suivantes. |
 | `jouer --match <id> --score A-B` | match entre deux équipes fictives, joué jusqu'au score validé : créneau, manches ou pick/ban complet, validation adverse. Refuse un match où un compte réel est capitaine. |
 | `proposer-creneau --match <id> --dans-minutes N [--equipe <nom>]` | le capitaine fictif propose un créneau. |
 | `accepter-creneau --match <id>` | le capitaine fictif adverse accepte le dernier créneau ouvert. |
 | `saisir-score --match <id> --score A-B [--equipe <nom>]` | le capitaine fictif saisit le score (cartes imposées). |
 | `confirmer-score --match <id>` | le capitaine fictif opposé à l'auteur du score le valide. |
 | `accepter-report --match <id>` | le capitaine fictif adverse accepte le report demandé. |
+| `defier --equipe <nom> --adversaire <nom>` | pré-saison : l'équipe fictive défie une équipe, la vôtre comprise, pour un match libre. Si c'est la vôtre, le bot envoie un **vrai message privé** Discord à ses capitaines. |
+| `repondre-defi --equipe <nom> [--adversaire <nom>] [--refuser oui]` | pré-saison : l'équipe fictive accepte (et affiche l'identifiant du match créé) ou refuse le défi reçu. `--adversaire` si elle en a reçu plusieurs. |
 | `repondre-transfert --joueur <pseudo> [--refuser oui]` | le joueur fictif répond à la demande d'ajout ou de transfert. |
 | `quitter-equipe --joueur <pseudo>` | le joueur fictif demande à quitter son équipe. |
 | `rejoindre --invitation <lien> --joueur <pseudo>` | le joueur fictif accepte un lien d'invitation. |
 
 Un score `A-B` donne les manches de l'équipe A puis celles de l'équipe B, dans l'ordre affiché par `matchs`. Une
-équipe en a 4, l'autre de 0 à 3. Sans `--equipe`, l'outil joue le côté sans capitaine réel. Entre deux équipes
+équipe en a 4, l'autre de 0 à 3. Sans `--equipe`, l'outil joue le côté sans capitaine réel. Il refuse
+d'agir pour une équipe dont un compte réel est capitaine, même si un joueur fictif l'est aussi. Entre deux équipes
 fictives, `--equipe` est obligatoire. Les pseudos fictifs sont affichés par `amorcer` : `Alpha1#0011` … `Golf4#0074`
 et `Libre1#0081` … `Libre3#0083`.
 
@@ -199,6 +205,10 @@ produisent donc les mêmes événements que celles du site (`origin = site`) : l
 **Attention au temps** : `avancer --semaine N` franchit la fin de la semaine en cours. Tout match encore à jouer passe
 alors en report automatique, en forfait ou en décision du staff (#93). Terminez les matchs de la semaine avant de
 sauter, sauf celui que le scénario garde exprès pour l'échéance.
+
+**Votre pseudo vieillit aussi** : `avancer` décale la date de validité des pseudos de tous les joueurs des rosters, le
+vôtre compris, pour qu'ils restent valables à la date des matchs. Sur `/moi` et sur votre page publique, « depuis » recule
+donc à chaque avancée. C'est attendu, et propre à la recette.
 
 ## 8. Scénario pas à pas
 
@@ -245,10 +255,12 @@ rc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select ki
 
 1. **[Site]** Placement : votre équipe, **Fictifs Alpha**, **Fictifs Bravo** et **Fictifs Charlie** en Division 1 ;
    **Fictifs Delta**, **Echo**, **Foxtrot** et **Golf** en Division 2. Alpha (transfert) et Bravo (départ) ont
-   5 joueurs : il faut qu'ils restent au-dessus du minimum de 4.
+   5 joueurs : il faut qu'ils restent au-dessus du minimum de 4. « Placer toutes les équipes restantes » les répartit
+   en deux divisions ; déplacez-les avec les flèches ou la poignée, puis « Enregistrer la répartition »
+   et confirmez.
 2. **[Site]** Générez le calendrier de chaque division : 3 semaines et 1 de rattrapage, 6 matchs par division.
 3. **[Site]** Semaines : S1 en cartes imposées, **S2 en pick/ban**, S3 et S4 (rattrapage) en cartes imposées.
-4. **[Site]** Démarrez la saison (statut « En cours »).
+4. **[Site]** « Démarrer la saison », puis confirmez dans la fenêtre (statut « En cours »).
 5. **[Outil]** `recette matchs`. **Constater** : 12 matchs, conformes au calendrier du site.
 
 ### 8.4 Début de semaine : annonce et fils privés (#86)
@@ -375,7 +387,7 @@ scores qui ne créent pas d'égalité.
 3. **Constater** : semaine « Barrage » annoncée en D2 avec ses fils.
 4. **[Outil]** `recette matchs`, puis `recette jouer` sur les trois départages : Delta bat Echo, Delta bat Foxtrot,
    Echo bat Foxtrot.
-5. **[Site]** Clôture : plus d'égalité, Delta 1er, Echo 2e, Foxtrot 3e. **Clore la saison**. **Constater** : statut
+5. **[Site]** Clôture : plus d'égalité, Delta 1er, Echo 2e, Foxtrot 3e. **Clore la saison**, puis confirmez dans la fenêtre. **Constater** : statut
    « Terminée ».
 
 Si vous testez les playoffs (8.13), faites-le avant de clore la saison.
@@ -413,7 +425,196 @@ signale à chaque appel (« Attention : … décalage cumulé non multiple de 7 
    est qualifiée, faites les étapes 8.5 et 8.6 ; sinon, `recette jouer`. **Constater** : annonce « Playoffs », fils,
    tour suivant créé jusqu'à la finale.
 
-## 9. Compte rendu à poster sur #95
+## 9. Pré-saison pas à pas (#219)
+
+La pré-saison précède la saison régulière. Vous pouvez donc jouer cette section **avant** la section 8, dans la même
+saison, ou à part. Règles : `SPEC.md` §16. Remplacez « Mon équipe » par le nom de votre équipe.
+
+**Le temps** : pendant la pré-saison, avancez avec `--semaine-pre-saison N` ou `--jours 7`. Le décalage est alors un
+nombre entier de semaines : vous arrivez dans la semaine voulue, **le même jour et à la même heure qu'aujourd'hui**, et
+les semaines commencent toujours un vrai lundi. Évitez `--heures` et les autres valeurs de `--jours` : la durée modifiée
+(9.10) déplacerait les semaines, l'outil vous le signalerait. Un dimanche soir, la semaine se termine à minuit :
+commencez un autre jour.
+
+### 9.0 Démarrer une saison avec pré-saison
+
+Sections 2 à 7 faites, choisissez selon votre base :
+
+- **Base vide** : **[Outil]** `recette amorcer --guild-id <serveur> --admin-role-id <Admin recette> --staff-role-id <Staff recette> --pre-saison 3`,
+  puis l'étape 8.1 sauf la division à renommer et les référents (aucune division n'existe encore).
+- **Base déjà amorcée** (mise à jour d'abord : section 10) : **[Outil]** `recette nouvelle-saison --pre-saison 3`. Une
+  « Saison de recette 2 » s'ajoute, les équipes fictives s'y réinscrivent, rien n'est supprimé.
+  **Attention** : `avancer` décale toutes les saisons. Si une autre saison est en cours, ses semaines passent aussi, avec
+  leurs échéances et leurs messages Discord.
+
+**Constater** : `/admin/saisons` montre la saison en « Inscriptions » ; sur sa page, la pré-saison est activée, pour
+3 semaines à partir de lundi prochain, et obligatoire.
+
+### 9.1 Inscription
+
+1. **[Site]** Créez une équipe dans cette saison (`/mon-equipe/nouvelle`) après avoir déclaré votre pseudo (`/moi`), puis
+   un lien d'invitation sur la page de l'équipe.
+2. **[Outil]** Pour `Libre1#0081`, `Libre2#0082` et `Libre3#0083` :
+   `recette rejoindre --invitation '<lien>' --joueur 'Libre1#0081'`
+3. **Constater** : quatre joueurs dans votre équipe ; huit équipes inscrites sur la page publique de la saison.
+4. **Constater** : la date de fermeture des inscriptions sur `/mon-equipe/nouvelle`, l'accueil et la page de la saison en
+   administration (3 semaines, minimum 2 : début de la semaine 2). Changez le minimum : la date suit. Remettez-le.
+5. Plus tard, en semaine 2 : **[Site]** `/mon-equipe/nouvelle` ne propose plus la saison. Page de la saison →
+   « Créer un lien d'inscription exceptionnel ». **Constater** : ouvert avec un compte Discord sans équipe dans la saison, le
+   lien permet une seule inscription ; un lien annulé ou déjà utilisé est refusé.
+
+### 9.2 Premier seeding
+
+1. **[Site]** Page de la saison → « Seeding et placement ». **Constater** : huit équipes à placer (nouvelles, ou avec leur
+   dernière saison).
+2. **[Site]** « Placer toutes les équipes restantes », puis réglez les limites (« Ajouter une division » si besoin) pour
+   avoir deux divisions de 4. Mettez votre équipe 4e, juste au-dessus de la limite. « Enregistrer le premier seeding ».
+3. **Constater** : « Premier seeding enregistré » ; aucune équipe n'a de division sur la page publique de la saison.
+
+### 9.3 Cartes
+
+1. **[Site]** « Semaines de pré-saison » → « Créer les semaines » (sinon le bot le fait le premier lundi).
+2. **[Site]** Pour chacune des 3 semaines : « Définir les cartes ». « Générer les cartes » en tire sept différentes sans
+   toucher aux modes ; relancez ou retouchez, puis « Enregistrer la configuration ».
+3. **Constater** : aucun choix de pick/ban ; « Cartes imposées : définies » sur les 3 semaines.
+
+### 9.4 Brouillon
+
+1. **[Outil]** `recette avancer --semaine-pre-saison 1`
+2. **Constater** (≤ 1 min) : message du bot dans `#staff`, « brouillon de 4 match(s) à relire puis publier », avec le
+   lien. Sur la page des semaines : badge « Brouillon », quatre matchs, chacun avec son intention.
+3. **Constater**, dans une fenêtre privée : la page publique de la pré-saison (lien sur la page de la saison) affiche
+   « Aucun match publié ». `recette matchs` ne liste aucun match de pré-saison.
+
+### 9.5 Échange dans le brouillon
+
+1. **[Site]** « Échanger » deux équipes de deux matchs différents. **Constater** : les adversaires changent, l'intention
+   est recalculée, un écart élargi est signalé sous « À vérifier ».
+2. **[Site]** Essayez d'échanger deux équipes du même match. **Constater** : refus expliqué.
+
+### 9.6 Publication, fils et annonces
+
+1. **[Site]** « Publier la semaine 1 ». **Constater** : une fenêtre annonce les quatre matchs et le seeding figé, puis ce
+   qui reste possible ; « Annuler » ne publie rien. Confirmez.
+2. **Constater** (≤ 1 min) dans Discord : catégorie « <saison> — Pré-saison » et ses trois salons ; annonce « Pré-saison,
+   semaine 1 » dans `#matchs-de-la-semaine` ; un fil privé `<A> vs <B> — pré-saison S1` par match, avec les cartes et
+   **sans** bouton de report. Avec huit équipes, personne n'est au repos ; avec un nombre impair, l'annonce et la page
+   publique nommeraient l'équipe au repos, choisie sans rapport avec le classement. Vous n'êtes invité que dans le vôtre (en tant que propriétaire du serveur, vous pouvez
+   ouvrir les autres).
+3. **Constater** : la page publique liste les quatre matchs, sans classement ni intention. L'onglet « 1. Seeding de
+   départ » est figé et reste l'écran par défaut ; « 2. Répartition en divisions » est en lecture seule.
+
+### 9.7 Match proposé
+
+Un score `A-B` donne les manches de l'équipe A puis de l'équipe B, dans l'ordre affiché par `matchs`. L'équipe A n'est pas
+la mieux classée : regardez l'ordre avant chaque score. Pour qu'Echo gagne 4-2, écrivez `4-2` si Echo est l'équipe A,
+`2-4` sinon.
+
+1. **[Outil]** `recette matchs`, pour les identifiants et l'ordre des équipes.
+2. **[Outil]** `recette proposer-creneau --match <votre match> --dans-minutes 5`. **[Discord]** **Accepter** dans le fil.
+   **Constater** : « Match fixé » épinglé.
+3. **[Outil]** `recette saisir-score --match <votre match> --score <vous gagnez 4-1>` (`4-1` si vous êtes l'équipe
+   A, `1-4` sinon). **[Discord]** **Valider**. **Constater** : résultat dans `#résultats` de la pré-saison et sur la page publique.
+4. **[Outil]** Pour chacun des trois autres matchs : `recette jouer --match <id> --score <4-2 ou 2-4>`. Faites gagner au
+   moins une équipe de la seconde division provisoire contre une de la première, pour avoir un résultat inattendu en 9.11.
+
+### 9.8 Match libre : refus, défi inverse
+
+1. **[Site]** Page de votre équipe → « Matchs libres de pré-saison » : défiez **Fictifs Delta**.
+2. **[Outil]** `recette repondre-defi --equipe "Fictifs Delta" --refuser oui`
+3. **[Site]** Défiez-la à nouveau. **Constater** : refus, avec la date et l'heure à partir desquelles c'est possible (24 h).
+4. **[Outil]** `recette defier --equipe "Fictifs Delta" --adversaire "Mon équipe"`. **Constater** : message privé du bot ;
+   défi « reçu » sur la page de l'équipe et dans « Mon espace ».
+5. **[Site]** **Accepter**. **Constater** : fil `<A> vs <B> — match libre` et annonce « Match libre de pré-saison » ; le
+   match est marqué « match libre » sur la page publique.
+6. Jouez-le comme en 9.7 (étapes 2 et 3). Dans un match libre, l'équipe A est celle qui a lancé le défi : ici Fictifs
+   Delta, vous êtes donc l'équipe B (`1-4` pour gagner 4-1).
+7. **[Outil]** Entre équipes fictives : `recette defier --equipe "Fictifs Echo" --adversaire "Fictifs Golf"`, puis
+   `recette repondre-defi --equipe "Fictifs Golf"`, qui affiche l'identifiant du match, puis
+   `recette jouer --match <id> --score 1-4`. Echo a lancé le défi, c'est l'équipe A : Golf gagne 4-1.
+
+### 9.9 Semaine 2 : revanche, échange après publication
+
+1. **[Outil]** `recette avancer --semaine-pre-saison 2`. **Constater** : nouveau brouillon annoncé dans `#staff`.
+2. **[Site]** Relisez et publiez la semaine 2. **Constater** : aucune rencontre de la semaine 1 n'y revient ; fils et
+   annonce.
+3. **Revanche** : **[Site]** défiez **Fictifs Delta**. Le délai de 24 h est passé, le défi part. **[Outil]**
+   `recette repondre-defi --equipe "Fictifs Delta"`. **Constater** : nouveau fil. **Ne planifiez pas ce match** : il sert
+   en 9.10 et 9.12.
+4. **[Site]** Semaine 2 : échangez **votre adversaire** avec une équipe d'un autre match, avant toute planification. Si
+   l'échange est refusé parce que ces équipes se sont déjà rencontrées, choisissez-en une autre.
+5. **Constater** (≤ 1 min) : l'ancien fil reçoit « Les adversaires de la semaine ont changé », et vous en êtes retiré ;
+   l'annonce d'origine ne cite plus les matchs remplacés ; une annonce « changement d'adversaires » et deux nouveaux fils
+   apparaissent.
+6. **[Outil]** `recette matchs` : les identifiants des deux matchs échangés ont changé, l'ordre A et B a pu changer aussi. Jouez les
+   quatre matchs proposés de la semaine 2 comme en 9.7, en orientant chaque score selon cet ordre.
+
+### 9.10 Durée modifiée
+
+1. **[Site]** Semaines de pré-saison : « Générer le brouillon » de la semaine 3.
+2. **[Site]** Page de la saison → Pré-saison : durée `2`, « Enregistrer la pré-saison ». **Constater** : le site demande de
+   confirmer la suppression du brouillon de la semaine 3 ; rien n'a encore changé. Confirmez.
+3. **Constater** : la semaine 3 a disparu, les semaines 1 et 2 n'ont pas bougé. Dans le fil de la revanche : « La durée de
+   la pré-saison a changé : ce match est à jouer au plus tard le … ».
+
+### 9.11 Second seeding et validation
+
+1. **[Site]** « Seeding et placement ». **Constater** : la semaine 2, désormais la dernière, est publiée : l'écran s'ouvre
+   sur « 2. Répartition en divisions », avec le nombre de matchs restant à jouer. La liste suit le classement actuel (Elo), avec l'écart au
+   classement prévu ; en choisissant une équipe, ses résultats inattendus viennent d'abord, puis les autres, avec
+   « match proposé » ou « match libre ». Les boutons « Classement prévu » et « Classement actuel » changent l'ordre.
+2. **[Site]** Ajustez, puis « Enregistrer la répartition ». **Constater** : la confirmation annonce « Division 1 » et
+   « Division 2 », « sera créée ». Confirmez : « Répartition enregistrée. Vous pouvez encore la modifier. »
+3. **Constater** (≤ 1 min) : une catégorie Discord par division ; les équipes placées sur les pages publiques des divisions.
+
+### 9.12 Passage à la saison régulière
+
+1. **[Site]** Les divisions viennent d'être créées : faites maintenant les étapes 3 et 4 de 8.1. Renommez la Division 2
+   (**Constater** : sa catégorie Discord est renommée) et ajoutez-vous comme référent des **deux** divisions, pour être
+   invité dans tous leurs fils (8.4).
+2. **[Site]** Page de la saison : « Générer le calendrier » des deux divisions, puis « Configuration des semaines » comme en
+   8.3 (étape 3), puis « Démarrer la saison ».
+3. **[Outil]** `recette avancer --semaine 1`
+4. **Constater** : la semaine 1 régulière est annoncée dans chaque division, avec ses fils. La revanche non jouée est « non
+   joué » sur la page publique, sans forfait ni report. Aucun nouveau brouillon dans `#staff`.
+5. **Constater** : le classement des divisions démarre à zéro, la pré-saison n'y compte pas.
+
+La suite est la section 8, à partir de 8.4.
+
+## 10. Mettre à jour une recette déjà installée sans perdre ses données
+
+Les données sont dans le volume de postgres : changer d'image n'y touche pas. **N'utilisez jamais `rc down -v`** ici.
+Depuis le dossier de la recette, avec l'alias `rc` de la section 5 :
+
+```bash
+# 1. Copie de secours de la base, et arrêt des anciens services.
+rc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "$HOME/recette-$(date +%F-%H%M).dump"
+rc stop web bot
+
+# 2. Nouveau code, et nouvelle valeur d'APP_COMMIT dans .env.recette (l'étiquette des images).
+git pull
+sed -i "s/^APP_COMMIT=.*/APP_COMMIT=$(git rev-parse --short HEAD)/" .env.recette
+set -a; . ./.env.recette; set +a
+
+# 3. Nouvelles images.
+for t in migrate web bot; do
+  docker build --target "$t" --build-arg APP_COMMIT="$APP_COMMIT" -t "$IMAGE_PREFIX-$t:$APP_COMMIT" .
+done
+
+# 4. Migrations, puis redémarrage sur les nouvelles images.
+rc run --rm migrate
+rc up -d web bot
+rc ps
+
+# 5. L'outil lui-même.
+SQLX_OFFLINE=true cargo build --release -p splat-recette
+```
+
+**Constater** : `rc ps` montre `web` et `bot` avec la nouvelle étiquette ; `curl -s http://localhost:3000/healthz` répond
+`"status":"ok"`, le nouveau commit et `"pending":0` ; `recette matchs` liste les mêmes matchs qu'avant. Ne relancez pas
+`amorcer` : il refuse une base déjà amorcée. Pour jouer la pré-saison sur cette base : 9.0, « Base déjà amorcée ».
+
+## 11. Compte rendu à poster sur #95
 
 Aucune donnée personnelle : n'y mettez que les comptes fictifs et « le propriétaire ». Ne collez ni jeton ni
 identifiant réel.
@@ -428,6 +629,7 @@ identifiant réel.
 ### Lignes
 - [ ] Admin : réglages de l'organisation, saison, divisions, référents (#69) ; catégories et salons créés (#84).
 - [ ] Joueurs : `/inscription` (#85), pseudo, création d'équipe, invitation, rejoindre, capitaines (#74, #75).
+- [ ] Pré-saison (#219) : seeding, brouillon, publication, matchs libres, échange, durée modifiée, second seeding (section 9).
 - [ ] Placement (#70), configuration des semaines dont une en pick/ban (#71), génération du calendrier, démarrage de la saison.
 - [ ] Début de semaine : annonce et fils privés (#86).
 - [ ] Planification par le site et par le fil (#77, #87) ; relance du jeudi et rappel 1 h (#94).
@@ -457,7 +659,7 @@ identifiant réel.
 |---|---|---|
 ```
 
-## 10. Remise à zéro et nettoyage
+## 12. Remise à zéro et nettoyage
 
 - Repartir de zéro : `rc down -v` (supprime la base de recette), puis `rc run --rm migrate`, `rc up -d web bot` et
   `recette amorcer …`. `amorcer` refuse une base qui contient déjà une organisation.

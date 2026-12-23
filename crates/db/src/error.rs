@@ -62,8 +62,6 @@ pub enum Error {
     ScheduleStarted,
     #[error("la division a {0} équipe(s), il en faut au moins 2")]
     NotEnoughTeams(usize),
-    #[error("{kind} {id} n'appartient pas à la saison")]
-    DivisionMismatch { kind: &'static str, id: Uuid },
     #[error("équipe inscrite {0} inconnue ou d'une autre saison")]
     UnknownSeasonTeam(Uuid),
     #[error("l'équipe {season_team_id} n'a que {size} joueur(s) actif(s), placement impossible")]
@@ -71,6 +69,10 @@ pub enum Error {
 
     #[error("inscriptions closes")]
     RegistrationClosed,
+    #[error("les inscriptions sont encore ouvertes : un lien exceptionnel ne sert qu'après leur fermeture")]
+    RegistrationStillOpen,
+    #[error("lien d'inscription invalide, expiré, annulé ou déjà utilisé")]
+    InvalidRegistrationLink,
     #[error("nom d'équipe déjà pris : {0}")]
     TeamNameTaken(String),
     #[error("le nom d'équipe doit faire 2 à 32 caractères")]
@@ -120,6 +122,8 @@ pub enum Error {
     MatchNotSchedulable,
     #[error("le créneau doit tomber dans la semaine du match, dans le futur")]
     SlotOutOfWeek,
+    #[error("le créneau doit tomber avant la fin de la pré-saison, dans le futur")]
+    SlotAfterPreseason,
     #[error("créneau introuvable")]
     SlotNotFound,
     #[error("créneau plus ouvert ou dépassé")]
@@ -151,18 +155,48 @@ pub enum Error {
 
     #[error("la pré-saison n'est pas activée pour cette saison")]
     PreseasonNotEnabled,
-    #[error("la pré-saison n'existe pas pour cette saison (ou cette ronde)")]
+    #[error("la pré-saison n'existe pas pour cette saison (ou cette semaine)")]
     PreseasonMissing,
-    #[error("la ronde de pré-saison a déjà des matchs ou un bye")]
-    PreseasonRoundExists,
-    #[error("la ronde précédente de la pré-saison n'a pas été générée")]
-    PreseasonPreviousRoundMissing,
-    #[error("régénération impossible : un match de la ronde est déjà planifié")]
-    PreseasonRoundNotEmpty,
-    #[error("régénération impossible : une ronde suivante est déjà générée")]
-    PreseasonLaterRoundExists,
-    #[error("appariement de pré-saison impossible : {0}")]
-    PreseasonPairing(splat_core::swiss::pairing::SwissPairingError),
+    #[error("le premier seeding n'est pas enregistré")]
+    PreseasonSeedingMissing,
+    #[error("premier seeding figé : une semaine de pré-saison est déjà publiée")]
+    PreseasonSeedingFrozen,
+    #[error("la répartition en divisions s'ouvre à la publication de la dernière semaine de pré-saison, ou à la fin de celle-ci")]
+    PreseasonDistributionClosed,
+    #[error("le seeding ou le placement a été modifié entre-temps par un autre admin")]
+    SeedingConflict,
+    #[error("semaine de pré-saison déjà publiée")]
+    PreseasonWeekPublished,
+    #[error("cette semaine de pré-saison est terminée")]
+    PreseasonWeekOver,
+    #[error("aucun match proposé dans cette semaine : rien à publier")]
+    PreseasonDraftEmpty,
+    #[error("cartes imposées de la semaine non définies : définissez-les avant de publier")]
+    PreseasonMapsMissing,
+    #[error("pas de pick/ban en pré-saison : choisissez des cartes imposées")]
+    PreseasonPickban,
+    #[error("le brouillon de la semaine {0} serait supprimé : confirmation nécessaire")]
+    PreseasonDraftRemoval(String),
+    #[error("échange impossible : {0}")]
+    PreseasonSwap(&'static str),
+    #[error("matchs de pré-saison impossibles à proposer : {0}")]
+    PreseasonProposal(#[from] splat_core::preseason::pairing::ProposalError),
+    #[error("aucune pré-saison en cours : les matchs libres ne sont pas ouverts")]
+    PreseasonNotInProgress,
+    #[error("une équipe ne peut pas se défier elle-même")]
+    SelfChallenge,
+    #[error("les deux équipes ne sont pas inscrites à la même saison")]
+    ChallengeOtherSeason,
+    #[error("« {0} » n'a pas les 4 joueurs nécessaires à un match de pré-saison")]
+    ChallengeRosterTooSmall(String),
+    #[error("un défi est déjà en attente entre ces deux équipes")]
+    ChallengeExists,
+    #[error("cette équipe a refusé votre défi : vous pourrez la défier à nouveau à partir du {0}")]
+    ChallengeCooldown(String),
+    #[error("défi introuvable")]
+    ChallengeNotFound,
+    #[error("ce défi n'est plus en attente")]
+    ChallengeNotPending,
 
     #[error("playoffs : {0:?}")]
     Playoffs(PlayoffsError),

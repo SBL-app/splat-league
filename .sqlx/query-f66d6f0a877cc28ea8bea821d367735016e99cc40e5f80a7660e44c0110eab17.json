@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, team_a_id, team_b_id, status as \"status: MatchStatus\", discord_thread_id,\n                  (select a.message_id from week_announcements a where a.week_id = $1 and a.match_id = matches.id) as announcement_id\n           from matches where week_id = $1 and preseason_origin = 'proposed' order by id for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_a_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_a_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team_b_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "team_b_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status: MatchStatus",
+        "type_info": {
+          "Custom": {
+            "name": "match_status",
+            "kind": {
+              "Enum": [
+                "unscheduled",
+                "scheduled",
+                "in_progress",
+                "awaiting_validation",
+                "validated",
+                "disputed",
+                "staff_decision",
+                "forfeit",
+                "not_played"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "discord_thread_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "discord_thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "announcement_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "f66d6f0a877cc28ea8bea821d367735016e99cc40e5f80a7660e44c0110eab17"
+}

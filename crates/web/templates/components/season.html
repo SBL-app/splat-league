@@ -1,0 +1,54 @@
+{# Saison, divisions et matchs. Données préparées par crate::public. #}
+{% import "components/data.html" as data %}
+{% import "components/icon.html" as ic %}
+
+{# SeasonProgress — p : public::Progress. #}
+{% macro progress(p) %}
+<div class="progress" role="progressbar" aria-label="Avancement de la saison" aria-valuemin="0" aria-valuemax="{{ p.weeks.len() }}" aria-valuenow="{{ p.started() }}">
+  <p class="progress-value"><strong>{{ p.percent() }} %</strong>Semaine {{ p.started() }} sur {{ p.weeks.len() }}</p>
+  <ol class="progress-weeks">
+    {% for w in p.weeks %}<li{% if w.started %} class="is-started"{% endif %}><strong>{{ w.label }}</strong> {{ w.period }}</li>{% endfor %}
+  </ol>
+</div>
+{% endmacro %}
+
+{# DivisionRow — d : public::DivisionTeams. #}
+{% macro division_row(d) %}
+<div class="division-row">
+  <div class="division-head">
+    <span class="division-rank division-rank-{{ d.rank }}" aria-hidden="true">{{ d.rank }}</span>
+    <div><a href="/divisions/{{ d.id }}">{{ d.name }}</a> <small>{{ d.count() }}</small></div>
+  </div>
+  <div class="plates">
+    {% for t in d.teams %}<a class="plate" href="/equipes/{{ t.team_id }}">{{ t.name }}</a>{% endfor %}
+  </div>
+</div>
+{% endmacro %}
+
+{# DivisionPlate — d : public::DivisionTeams. #}
+{% macro division_plate(d) %}
+<a class="plate" href="/divisions/{{ d.id }}">
+  <span class="plate-rank plate-rank-{{ d.rank }}" aria-hidden="true">{{ d.rank }}</span>
+  <span>{{ d.name }} <small>{{ d.count() }}</small></span>
+  {% call ic::icon("chevron") %}{% endcall %}
+</a>
+{% endmacro %}
+
+{# MatchRow — r : public::ScheduleRow ; connected : un visiteur ne planifie pas. #}
+{% macro match_row(r, connected) %}
+{% let unscheduled = r.status == splat_db::MatchStatus::Unscheduled %}
+<div class="match-row">
+  <a class="plate" href="/equipes/{{ r.team_a_id }}">{{ r.team_a }}</a>
+  <span class="match-score-plate">{{ r.score }}</span>
+  <a class="plate" href="/equipes/{{ r.team_b_id }}">{{ r.team_b }}</a>
+  <a class="plate" href="/matchs/{{ r.id }}">{% if unscheduled && connected %}{% call ic::icon("clock") %}{% endcall %}Planifier{% else %}Détail{% endif %}</a>
+  {% if !unscheduled || r.postponed || r.free %}
+  <p class="match-row-meta">
+    {% call data::match_status_badge(r.status) %}{% endcall %}
+    {% if let Some(w) = r.when %}<span>{{ w }}</span>{% endif %}
+    {% if r.postponed %}<strong>(reporté)</strong>{% endif %}
+    {% if r.free %}<span>match libre</span>{% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endmacro %}

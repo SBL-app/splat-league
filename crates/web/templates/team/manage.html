@@ -3,19 +3,13 @@
 {% import "components/data.html" as data %}
 {% block title %}{{ team_name }} – Splat League{% endblock %}
 {% block content %}
-<div class="page-team-manage">
-<div class="team-head">
-  {% call data::team_avatar(team_name.as_str(), 64) %}{% endcall %}
-  <div>
-    {% call ui::page_header(title=team_name.as_str(), subtitle=season_name.as_str()) %}{% endcall %}
-  </div>
-</div>
+{% call ui::page_header(title=team_name.as_str(), subtitle=season_name.as_str()) %}{% endcall %}
 <p>{% call data::season_status_badge(season_status) %}{% endcall %}{% if let Some(d) = division %} Division : {{ d }}{% endif %}</p>
 
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 
 {% if in_season %}
-<p class="team-notice" role="status">La saison est en cours : les mouvements de roster passent par une demande validée par le staff.</p>
+<p class="notice" role="status">La saison est en cours : les mouvements de roster passent par une demande validée par le staff.</p>
 {% endif %}
 
 {% if let Some(i) = invite %}
@@ -38,7 +32,6 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 </script>
 {% endif %}
 
-<h2>Roster</h2>
 {% call data::table(caption="Roster") %}
 <thead><tr><th>Joueur</th><th>Compte Discord</th><th>Rôle</th><th>Depuis</th>{% if (is_captain && roster_open) || in_season %}<th>Actions</th>{% endif %}</tr></thead>
 <tbody>
@@ -46,10 +39,10 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
   <tr>
     <td>{{ m.name }}{% if m.is_me %} (moi){% endif %}</td>
     <td>{{ m.discord }}</td>
-    <td>{% if m.is_captain %}{% call data::status_badge("info", false) %}Capitaine{% endcall %}{% else %}Joueur{% endif %}</td>
+    <td>{% if m.is_captain %}{% call data::status_badge("info") %}Capitaine{% endcall %}{% else %}Joueur{% endif %}</td>
     <td>{{ m.joined }}</td>
     {% if is_captain && roster_open %}
-    <td class="team-actions">
+    <td><div class="actions">
       <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/capitaine">
         <input type="hidden" name="user_id" value="{{ m.user_id }}">
         <input type="hidden" name="captain" value="{% if m.is_captain %}false{% else %}true{% endif %}">
@@ -61,16 +54,16 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
         {% call ui::button(variant="danger") %}Retirer du roster{% endcall %}
       </form>
       {% endif %}
-    </td>
+    </div></td>
     {% elif in_season %}
-    <td class="team-actions">
+    <td><div class="actions">
       {% if is_captain || m.is_me %}
       <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/mouvements/depart">
         <input type="hidden" name="user_id" value="{{ m.user_id }}">
         {% call ui::button(variant="danger") %}Demander un départ{% endcall %}
       </form>
       {% endif %}
-    </td>
+    </div></td>
     {% endif %}
   </tr>
   {% endfor %}
@@ -78,7 +71,7 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 {% endcall %}
 
 {% if roster_open %}
-<div class="team-buttons">
+<div class="actions">
   {% if is_captain %}
   <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/invitation">
     {% call ui::button() %}Créer un lien d'invitation{% endcall %}
@@ -90,13 +83,15 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 </div>
 {% endif %}
 
+{% include "team/challenges.html" %}
+
 {% if let Some(mv) = moves %}
 <h2>Mouvements</h2>
 <p>Quotas restants : {{ mv.adds_left }} ajout(s), {{ mv.transfers_left }} transfert(s) entrant(s).</p>
 {% if is_captain %}
 {% call ui::card() %}
 <h3>Ajouter un joueur</h3>
-<form method="get" action="/mon-equipe/inscription/{{ season_team_id }}" class="team-search">
+<form method="get" action="/mon-equipe/inscription/{{ season_team_id }}" class="inline-form">
   {% call ui::field(label="Nom Discord ou pseudo en jeu", for_id="move-search") %}
   <input id="move-search" name="q" type="search" value="{{ mv.search }}" required>
   {% endcall %}
@@ -104,10 +99,10 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 </form>
 {% if !mv.search.is_empty() %}
 {% if mv.hits.is_empty() %}<p>Aucun joueur trouvé.</p>{% else %}
-<ul class="team-hits">
+<ul class="list">
   {% for h in mv.hits %}
   <li>
-    <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/mouvements/ajout">
+    <form method="post" action="/mon-equipe/inscription/{{ season_team_id }}/mouvements/ajout" class="actions">
       <input type="hidden" name="user_id" value="{{ h.user_id }}">
       {{ h.label }} {% call ui::button(variant="secondary") %}Demander l'ajout{% endcall %}
     </form>
@@ -130,5 +125,4 @@ document.querySelectorAll("[data-copy-for]").forEach(function (b) {
 {% endcall %}
 {% endif %}
 {% endif %}
-</div>
 {% endblock %}

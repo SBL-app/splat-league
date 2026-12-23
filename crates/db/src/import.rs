@@ -56,7 +56,7 @@ pub struct ImportContext {
 /// Matchs importables dont la fenêtre contient `now`.
 pub async fn matches_in_import_window(db: &Db, now: Timestamp) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar!(
-        "select id from matches where status in ('scheduled', 'in_progress', 'awaiting_validation')
+        "select id from matches m where match_visible(m) and status in ('scheduled', 'in_progress', 'awaiting_validation')
          and scheduled_at <= $1 and scheduled_at > $2 order by scheduled_at, id",
         ts(now) as _,
         ts(now - IMPORT_WINDOW) as _
@@ -70,7 +70,7 @@ pub async fn load_import_context(db: &Db, match_id: Uuid) -> Result<ImportContex
     let m = sqlx::query!(
         r#"select m.organization_id, m.team_a_id, m.team_b_id, m.scheduled_at as "scheduled_at: Ts",
                   w.id as week_id, w.game0_mode, w.game0_stage
-           from matches m join weeks w on w.id = m.week_id where m.id = $1"#,
+           from matches m join weeks w on w.id = m.week_id where m.id = $1 and match_visible(m)"#,
         match_id
     )
     .fetch_optional(&mut *conn)

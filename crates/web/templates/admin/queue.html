@@ -1,19 +1,25 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
+{% import "components/icon.html" as ic %}
+{% import "components/admin.html" as nav %}
 {% block title %}À traiter – Admin{% endblock %}
 {% block content %}
 {% call ui::page_header("À traiter", "Litiges et décisions du staff.", crumbs) %}{% endcall %}
-<form method="get" action="/admin/a-traiter" class="queue-filter">
-  <label for="queue-division">Division</label>
+{% call nav::admin_tabs(user, "À traiter") %}{% endcall %}
+<form method="get" action="/admin/a-traiter" class="inline-form page-search">
+  {% call ui::field("Division", "queue-division") %}
   <select id="queue-division" name="division">
     <option value=""{% if selected.is_empty() %} selected{% endif %}>Mes divisions (sinon toutes)</option>
     <option value="toutes"{% if selected == "toutes" %} selected{% endif %}>Toutes les divisions</option>
     {% for (id, name) in divisions %}<option value="{{ id }}"{% if id.to_string() == selected %} selected{% endif %}>{{ name }}</option>{% endfor %}
   </select>
+  {% endcall %}
   {% call ui::button("secondary") %}Filtrer{% endcall %}
 </form>
+<div class="queue">
 {% include "admin/queue_disputes.html" %}
 {% include "admin/queue_decisions.html" %}
 {% include "admin/queue_moves.html" %}
 {% include "admin/queue_postponements.html" %}
+</div>
 {% endblock %}

@@ -1,0 +1,147 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select sp.id, sp.match_id, sp.proposed_by, u.discord_username as proposer_name,\n                  t.id as \"team_id?\", t.name as \"team_name?\",\n                  sp.starts_at as \"starts_at: Ts\", sp.status as \"status: SlotStatus\", sp.created_at as \"created_at: Ts\",\n                  sp.discord_message_id\n           from slot_proposals sp\n           join matches m on m.id = sp.match_id\n           join users u on u.id = sp.proposed_by\n           left join roster_entries re on re.user_id = sp.proposed_by and re.left_at is null and re.is_captain\n                and re.season_team_id in (m.team_a_id, m.team_b_id)\n           left join season_teams st on st.id = re.season_team_id\n           left join teams t on t.id = st.team_id\n           where sp.match_id = $1 and match_visible(m)\n           order by sp.created_at desc, sp.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "match_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "match_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "proposed_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "proposed_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "proposer_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "team_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "team_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "starts_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status: SlotStatus",
+        "type_info": {
+          "Custom": {
+            "name": "slot_status",
+            "kind": {
+              "Enum": [
+                "open",
+                "accepted",
+                "withdrawn"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "discord_message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slot_proposals",
+            "name": "discord_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ad4e3161a1de5cafe1ab7dbb9968ea7d7df713e8ebe58daf48d5d59183817cb8"
+}

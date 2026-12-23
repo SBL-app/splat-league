@@ -372,12 +372,15 @@ async fn aucun_report_en_playoffs(db: PgPool) {
     // Ni en playoffs ni en pré-saison, le premier message ne porte le bouton.
     for kind in ["playoff", "preseason"] {
         let round = (kind == "playoff").then_some(1);
-        sqlx::query("update matches set kind = $1::match_kind, playoff_round = $2, playoff_position = $2 - 1")
-            .bind(kind)
-            .bind(round)
-            .execute(&w.db)
-            .await
-            .unwrap();
+        sqlx::query(
+            "update matches set kind = $1::match_kind, playoff_round = $2, playoff_position = $2 - 1,
+                     preseason_origin = case when $1 = 'preseason' then 'free'::match_origin end",
+        )
+        .bind(kind)
+        .bind(round)
+        .execute(&w.db)
+        .await
+        .unwrap();
         splat_bot::match_thread::refresh_first_message(&w.db, &w.gw, w.m).await.unwrap();
         assert_eq!(w.gw.edits().pop().unwrap().buttons, [Action::ProposeSlot(w.m).custom_id()], "{kind}");
     }

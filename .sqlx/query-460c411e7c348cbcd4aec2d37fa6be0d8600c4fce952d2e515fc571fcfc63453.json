@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update preseason_challenges set status = $2, decided_at = $3 where id = $1 and status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "challenge_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "accepted",
+                "declined",
+                "cancelled"
+              ]
+            }
+          }
+        },
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "460c411e7c348cbcd4aec2d37fa6be0d8600c4fce952d2e515fc571fcfc63453"
+}

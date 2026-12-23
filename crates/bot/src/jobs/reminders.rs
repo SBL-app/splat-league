@@ -42,7 +42,11 @@ pub async fn send_nudges<M: Messenger>(db: &Db, gw: &M, now: jiff::Timestamp) ->
         let result = async {
             let mut captains = team_target(db, c.team_a_id).await?.captains;
             captains.extend(team_target(db, c.team_b_id).await?.captains);
-            let text = "Aucun créneau fixé : proposez-en un. Sans horaire avant dimanche soir, l'échéance de la semaine s'appliquera (report, forfait ou décision du staff).";
+            let text = if c.preseason {
+                "Aucun créneau fixé : proposez-en un. Sans horaire avant dimanche soir, le match passera « non joué »."
+            } else {
+                "Aucun créneau fixé : proposez-en un. Sans horaire avant dimanche soir, l'échéance de la semaine s'appliquera (report, forfait ou décision du staff)."
+            };
             gw.post_to_channel(&c.thread_id, &mentioning(captains, text)).await?;
             mark_nudge_sent(db, c.match_id, now).await?;
             anyhow::Ok(())

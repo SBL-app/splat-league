@@ -1,4 +1,4 @@
-//! Anciennes adresses du site (identifiants numériques) : redirections permanentes (301).
+//! Anciennes adresses du site : redirections permanentes (301) et retrait de son service worker.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -19,6 +19,14 @@ fn fixed(to: &'static str) -> impl Fn() -> std::future::Ready<Response> + Clone 
     move || std::future::ready(moved(to.into()))
 }
 
+/// À garder tant que des visiteurs de l'ancien site peuvent revenir : un 404 laisse l'ancien service worker en place.
+async fn service_worker() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
+        include_str!("../assets/legacy-sw.js"),
+    )
+}
+
 fn not_found() -> AppError {
     AppError::status(StatusCode::NOT_FOUND, "Page introuvable")
 }
@@ -33,6 +41,8 @@ async fn by_entity(state: &AppState, id: &str, entity: LegacyEntity, base: &str)
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/home", get(fixed("/")))
+        .route("/sw.js", get(service_worker))
         .route("/seasons", get(fixed("/saisons")))
         .route("/events", get(fixed("/saisons")))
         .route("/teams", get(fixed("/equipes")))

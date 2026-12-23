@@ -3,13 +3,16 @@
 use base64::Engine;
 use jiff::Timestamp;
 use splat_core::Side;
+use splat_core::preseason::eligibility;
 use splat_core::roster::{LeaveBy, PlayerSeasonCtx, ROSTER_MAX, RosterPhase, SeasonTeamCtx, classify_join, classify_leave};
 use splat_core::time::build_season_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::admin::{load_organization, load_season};
+use crate::admin::{load_organization, load_season, lock_season_registration, season_has_schedule};
 use crate::nintendo::{check_import_requirement, enqueue_teams_without_link, is_linked};
+use crate::preseason::preseason_config;
+use crate::preseason_placement::required_matches;
 use crate::{Db, Division, Error, Result, Season, SeasonStatus, Ts, ts};
 
 /// Phase de roster d'une saison ; `None` = fermée (hors inscription ou en cours).
@@ -46,6 +49,125 @@ pub(crate) async fn season_roster_phase(conn: &mut PgConnection, season_id: Uuid
 
 pub async fn season_roster_phase_db(db: &Db, season_id: Uuid, now: Timestamp) -> Result<Option<RosterPhase>> {
     season_roster_phase(&mut *db.acquire().await?, season_id, now).await
+}
+
+async fn closes_at(conn: &mut PgConnection, season: &Season) -> Result<Option<Timestamp>> {
+    let Some(c) = preseason_config(&mut *conn, season.id).await? else { return Ok(None) };
+    let tz = load_organization(conn, season.organization_id).await?.timezone;
+    let min = required_matches(c.rounds, c.min_matches);
+    let at = eligibility::registration_closes_at(&c.first_monday, c.rounds, min, &tz)
+        .map_err(|e| Error::InvalidSetting(e.to_string()))?;
+    Ok(Some(at))
+}
+
+/// Fermeture automatique des inscriptions d'équipes, d'après la configuration de la pré-saison (SPEC §5). `None` : pas de
+/// pré-saison, ouvertes jusqu'au démarrage de la saison. Ne concerne pas les joueurs qui rejoignent une équipe inscrite.
+pub async fn registration_closes_at(db: &Db, season_id: Uuid) -> Result<Option<Timestamp>> {
+    let mut conn = db.acquire().await?;
+    let season = load_season(&mut conn, season_id).await?;
+    closes_at(&mut conn, &season).await
+}
+
+/// Une équipe peut-elle s'inscrire ? Un lien exceptionnel passe outre la fermeture automatique, jusqu'à la génération des
+/// calendriers ; il est consommé dans la transaction de l'inscription, donc rendu si elle échoue.
+/// Saison déjà verrouillée ([`lock_season_registration`]).
+async fn check_registration(conn: &mut PgConnection, season: &Season, link: Option<&str>, now: Timestamp) -> Result<()> {
+    if season.status != SeasonStatus::Registration {
+        return Err(Error::RegistrationClosed);
+    }
+    let Some(token) = link else {
+        let closed = closes_at(conn, season).await?.is_some_and(|at| at <= now);
+        return if closed { Err(Error::RegistrationClosed) } else { Ok(()) };
+    };
+    // Le verrou de la saison sérialise deux envois simultanés : le second ne trouve plus de lien libre.
+    let claimed = sqlx::query!(
+        "update registration_links set used_at = $3
+         where token = $1 and season_id = $2 and used_at is null and expires_at > $3",
+        token,
+        season.id,
+        ts(now) as _
+    )
+    .execute(&mut *conn)
+    .await?;
+    if claimed.rows_affected() == 0 || season_has_schedule(conn, season.id).await? {
+        return Err(Error::InvalidRegistrationLink);
+    }
+    Ok(())
+}
+
+/// Lien d'inscription exceptionnel. Jamais journalisé.
+#[derive(Clone)]
+pub struct RegistrationLink {
+    pub id: Uuid,
+    pub token: String,
+    pub expires_at: Ts,
+    pub used_at: Option<Ts>,
+}
+
+/// Admin (rôle contrôlé par l'appelant) : lien à usage unique, valable 7 jours, pour inscrire une équipe, nouvelle ou non,
+/// après la fermeture des inscriptions et avant la génération des calendriers. Renvoie le jeton.
+pub async fn create_registration_link(db: &Db, season_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<String> {
+    let mut tx = db.begin().await?;
+    let season = load_season(&mut tx, season_id).await?;
+    if season.status != SeasonStatus::Registration {
+        return Err(Error::SeasonNotEditable(season.status));
+    }
+    if closes_at(&mut tx, &season).await?.is_none_or(|at| now < at) {
+        return Err(Error::RegistrationStillOpen);
+    }
+    if season_has_schedule(&mut tx, season_id).await? {
+        return Err(Error::ScheduleExists);
+    }
+    let token = new_token();
+    sqlx::query!(
+        "insert into registration_links (organization_id, season_id, token, created_by, created_at, expires_at)
+         values ($1, $2, $3, $4, $5, $6)",
+        season.organization_id,
+        season_id,
+        token,
+        by_user_id,
+        ts(now) as _,
+        ts(now + jiff::SignedDuration::from_secs(INVITE_VALIDITY_SECS)) as _
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(token)
+}
+
+/// Liens de la saison, du plus récent au plus ancien, jetons compris : réservé aux admins.
+pub async fn registration_links(db: &Db, season_id: Uuid) -> Result<Vec<RegistrationLink>> {
+    Ok(sqlx::query_as!(
+        RegistrationLink,
+        r#"select id, token, expires_at as "expires_at: _", used_at as "used_at: _" from registration_links
+           where season_id = $1 order by created_at desc, id"#,
+        season_id
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Annule un lien pas encore utilisé (idempotent).
+pub async fn cancel_registration_link(db: &Db, season_id: Uuid, link_id: Uuid) -> Result<()> {
+    sqlx::query!("delete from registration_links where id = $1 and season_id = $2 and used_at is null", link_id, season_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Saison (id, nom) ouverte par ce lien ; `None` s'il n'est pas ou plus utilisable.
+pub async fn registration_link_season(db: &Db, token: &str, now: Timestamp) -> Result<Option<(Uuid, String)>> {
+    let mut conn = db.acquire().await?;
+    let season = sqlx::query!(
+        "select s.id, s.name from registration_links l join seasons s on s.id = l.season_id
+         where l.token = $1 and l.used_at is null and l.expires_at > $2 and s.status = 'registration'",
+        token,
+        ts(now) as _
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(s) = season else { return Ok(None) };
+    Ok((!season_has_schedule(&mut conn, s.id).await?).then_some((s.id, s.name)))
 }
 
 async fn has_in_game_name(conn: &mut PgConnection, user_id: Uuid, now: Timestamp) -> Result<bool> {
@@ -139,20 +261,20 @@ pub struct CreatedTeam {
 }
 
 /// Le capitaine crée l'équipe pendant les inscriptions ; il en devient le premier membre. Si l'organisation impose
-/// l'import, il doit avoir lié son compte Nintendo (`Error::ImportLinkRequired`).
+/// l'import, il doit avoir lié son compte Nintendo (`Error::ImportLinkRequired`). `link` : voir [`create_registration_link`].
 pub async fn create_team_for_season(
     db: &Db,
     season_id: Uuid,
     name: &str,
     captain_user_id: Uuid,
+    link: Option<&str>,
     now: Timestamp,
 ) -> Result<CreatedTeam> {
     let name = clean_name(name)?;
     let mut tx = db.begin().await?;
+    lock_season_registration(&mut tx, season_id).await?;
     let season = load_season(&mut tx, season_id).await?;
-    if season_roster_phase(&mut tx, season_id, now).await? != Some(RosterPhase::Building) {
-        return Err(Error::RegistrationClosed);
-    }
+    check_registration(&mut tx, &season, link, now).await?;
     let taken = sqlx::query_scalar!(
         "select exists (select 1 from teams where organization_id = $1 and lower(name) = lower($2))",
         season.organization_id,
@@ -217,24 +339,25 @@ pub struct Registration {
 
 /// Réinscription par un capitaine de la dernière saison, avec option « reprendre le roster précédent ».
 /// Si l'organisation impose l'import, le roster inscrit doit compter au moins un joueur lié (`Error::ImportLinkRequired`).
+/// `link` : voir [`create_registration_link`].
 pub async fn register_team_for_season(
     db: &Db,
     team_id: Uuid,
     season_id: Uuid,
     by_user_id: Uuid,
     copy_previous_roster: bool,
+    link: Option<&str>,
     now: Timestamp,
 ) -> Result<Registration> {
     let mut tx = db.begin().await?;
+    lock_season_registration(&mut tx, season_id).await?;
     let season = load_season(&mut tx, season_id).await?;
     let team_org =
         sqlx::query_scalar!("select organization_id from teams where id = $1", team_id).fetch_optional(&mut *tx).await?;
     if team_org != Some(season.organization_id) {
         return Err(Error::TeamNotFound);
     }
-    if season_roster_phase(&mut tx, season_id, now).await? != Some(RosterPhase::Building) {
-        return Err(Error::RegistrationClosed);
-    }
+    check_registration(&mut tx, &season, link, now).await?;
     let last_id = last_season_team_id(&mut tx, team_id).await?.ok_or(Error::NotCaptain)?;
     assert_captain(&mut tx, by_user_id, last_id).await?;
     let already = sqlx::query_scalar!(
@@ -435,7 +558,7 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
 
 const INVITE_VALIDITY_SECS: i64 = 7 * 24 * 3600;
 
-async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i64> {
+pub(crate) async fn roster_size(conn: &mut PgConnection, season_team_id: Uuid) -> Result<i64> {
     Ok(sqlx::query_scalar!(
         r#"select count(*) as "n!" from roster_entries where season_team_id = $1 and left_at is null"#,
         season_team_id
@@ -457,6 +580,12 @@ pub(crate) async fn lock_season_teams(conn: &mut PgConnection, ids: &[Uuid]) -> 
     Ok(())
 }
 
+/// 32 octets aléatoires (2 UUID v4, CSPRNG du système) en base64url.
+fn new_token() -> String {
+    let bytes = [*Uuid::new_v4().as_bytes(), *Uuid::new_v4().as_bytes()].concat();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
 /// Capitaine : crée un lien d'invitation valable 7 jours ; les précédents restent valides.
 pub async fn create_invite(db: &Db, season_team_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<(String, Timestamp)> {
     let mut tx = db.begin().await?;
@@ -465,9 +594,7 @@ pub async fn create_invite(db: &Db, season_team_id: Uuid, by_user_id: Uuid, now:
     if !matches!(season_roster_phase(&mut tx, season_id, now).await?, Some(RosterPhase::Building | RosterPhase::Locked)) {
         return Err(Error::RegistrationClosed);
     }
-    // 32 octets aléatoires (2 UUID v4, CSPRNG du système) en base64url.
-    let bytes = [*Uuid::new_v4().as_bytes(), *Uuid::new_v4().as_bytes()].concat();
-    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let token = new_token();
     let expires_at = now + jiff::SignedDuration::from_secs(INVITE_VALIDITY_SECS);
     sqlx::query!(
         "insert into team_invites (organization_id, season_team_id, token, expires_at)

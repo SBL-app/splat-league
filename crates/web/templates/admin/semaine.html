@@ -1,31 +1,39 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/admin.html" as nav %}
 {% block content %}
 {% let sid = overview.season.id %}
-<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › <a href="/admin/saisons">Saisons</a> › <a href="/admin/saisons/{{ sid }}">{{ overview.season.name }}</a> › <a href="/admin/saisons/{{ sid }}/semaines">Semaines</a> › Semaine {{ week.index }}</nav>
-<h1>Semaine {{ week.index }} — {{ overview.season.name }}</h1>
-<p>{{ week.kind }}, {{ week.starts }} → {{ week.ends }}. La configuration s'applique à toutes les divisions de la saison.</p>
-{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
-{% if let Some(i) = info %}<p role="status">{{ i }}</p>{% endif %}
-{% if locked %}<p role="status">Semaine verrouillée : un match a dépassé l'état « planifié », les règles sont figées. Lecture seule.</p>{% endif %}
+{% let title = format!("Semaine {}", self.week.index) %}
+{% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), title.as_str()) %}
+{% call ui::page_header(title.as_str(), overview.season.name.as_str(), crumbs) %}{% endcall %}
+{% if preseason %}{% call nav::season_tabs(sid, "Semaines de pré-saison") %}{% endcall %}{% else %}{% call nav::season_tabs(sid, "Configuration des semaines") %}{% endcall %}{% endif %}
+<p>{{ week.kind }}, {{ week.starts }} → {{ week.ends }}. {% if preseason %}Cartes imposées pour tous les matchs proposés et libres de la semaine : pas de pick/ban en pré-saison.{% else %}La configuration s'applique à toutes les divisions de la saison.{% endif %}</p>
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+{% if let Some(i) = info %}<p class="notice" role="status">{{ i }}</p>{% endif %}
+{% if locked %}<p class="notice" role="status">Semaine verrouillée : un match a dépassé l'état « planifié », les règles sont figées. Lecture seule.</p>{% endif %}
 
 {% if has_previous && !locked %}
-<form method="get" action="/admin/saisons/{{ sid }}/semaines/{{ week.index }}">
-  <button type="submit" name="copier" value="1">Copier la semaine précédente</button>
+<form method="get" action="/admin/saisons/{{ sid }}/{% if preseason %}pre-saison/{% endif %}semaines/{{ week.index }}">
+  {% call ui::button(variant="secondary", name="copier", value="1") %}Copier la semaine précédente{% endcall %}
 </form>
 {% endif %}
 
-<form method="post" action="/admin/saisons/{{ sid }}/semaines/{{ week.index }}" class="semaine-form">
+<form method="post" action="/admin/saisons/{{ sid }}/{% if preseason %}pre-saison/{% endif %}semaines/{{ week.index }}" class="semaine-form">
+  {# Bouton par défaut de la touche Entrée : enregistrer, pas générer. #}
+  {% if !locked %}<button type="submit" hidden>Enregistrer la configuration</button>{% endif %}
+  {% if !preseason %}
   <fieldset{% if locked %} disabled{% endif %}>
     <legend>Format des cartes</legend>
     <label><input type="radio" name="map_mode" value="imposed"{% if !pickban %} checked{% endif %}> Cartes imposées</label>
     <label><input type="radio" name="map_mode" value="pickban"{% if pickban %} checked{% endif %}> Pick/ban</label>
     <p><small>Cartes imposées : une carte par manche. Pick/ban : la carte de la manche 0, les bans par tour et les listes de cartes ci-dessous s'appliquent ; la colonne « Carte » est ignorée.</small></p>
   </fieldset>
+  {% endif %}
 
   <fieldset{% if locked %} disabled{% endif %}>
     <legend>Manches</legend>
     <table>
-      <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte (cartes imposées)</th></tr></thead>
+      <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte{% if !preseason %} (cartes imposées){% endif %}</th></tr></thead>
       <tbody>
         {% for g in games %}
         <tr>
@@ -41,8 +49,10 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if !locked %}<p class="actions"><button class="btn btn-secondary" type="submit" name="op" value="generer">Générer les cartes</button> <small>Tirage au hasard, sans doublon. Les modes ne changent pas.</small></p>{% endif %}
   </fieldset>
 
+  {% if !preseason %}
   <fieldset{% if locked %} disabled{% endif %}>
     <legend>Pick/ban</legend>
     <label>Carte de la manche 0 (Guerre de territoire, ne compte pas au score)
@@ -68,7 +78,8 @@
     </fieldset>
     {% endfor %}
   </fieldset>
+  {% endif %}
 
-  {% if !locked %}<p><button type="submit">Enregistrer la configuration</button></p>{% endif %}
+  {% if !locked %}{% call ui::button() %}Enregistrer la configuration{% endcall %}{% endif %}
 </form>
 {% endblock %}

@@ -48,6 +48,8 @@ struct ClosingPage {
     running: bool,
     status_label: &'static str,
     divisions: Vec<DivisionView>,
+    /// Matchs non terminés, toutes divisions confondues : ils empêchent la clôture.
+    pending: usize,
     error: Option<String>,
 }
 
@@ -63,6 +65,7 @@ async fn report(state: &AppState, season_id: &str) -> Result<ClosingReport, AppE
 }
 
 fn render_page(user: Viewer, r: ClosingReport, error: Option<String>) -> Response {
+    let pending = r.divisions.iter().map(|d| d.pending.len()).sum();
     let divisions = r
         .divisions
         .into_iter()
@@ -107,6 +110,7 @@ fn render_page(user: Viewer, r: ClosingReport, error: Option<String>) -> Respons
         running: s.status == SeasonStatus::Running,
         status_label: s.status.label(),
         divisions,
+        pending,
         error: error.clone(),
     };
     page(if error.is_some() { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK }, &t)
@@ -158,25 +162,14 @@ pub async fn tiebreak_post(
     outcome(&state, viewer_of(&state, user).await?, &id, result).await
 }
 
-#[derive(serde::Deserialize, Default)]
-#[serde(default)]
-pub struct FinishForm {
-    confirm: Option<String>,
-}
-
 pub async fn finish_post(
     State(state): State<AppState>,
     jar: CookieJar,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
-    Form(f): Form<FinishForm>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &parent(&uri, 4), Role::Admin).await?;
     let sid = report(&state, &id).await?.season.id;
-    let result = if f.confirm.is_none() {
-        Err("Cochez la case de confirmation pour clore la saison.".to_string())
-    } else {
-        svc(closing::finish_season(&state.db, sid, jiff::Timestamp::now()).await)?
-    };
+    let result = svc(closing::finish_season(&state.db, sid, jiff::Timestamp::now()).await)?;
     outcome(&state, viewer_of(&state, user).await?, &id, result).await
 }

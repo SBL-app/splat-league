@@ -1,30 +1,39 @@
 {% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% import "components/icon.html" as ic %}
+{% import "components/admin.html" as nav %}
 {% block content %}
-<nav aria-label="Fil d'Ariane"><a href="/admin">Admin</a> › Saisons</nav>
-<h1>Ligues et saisons</h1>
-{% if let Some(e) = error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
-
+{% let crumbs = crate::ui::admin_crumbs("Saisons") %}
+{% call ui::page_header("Ligues et saisons", "", crumbs) %}{% endcall %}
+{% call nav::admin_tabs(user, "Ligues et saisons") %}{% endcall %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+<div class="columns">
+<div>
 <h2>Ligues</h2>
-{% if leagues.is_empty() %}<p>Aucune ligue : créez-en une pour pouvoir créer des saisons.</p>{% endif %}
-<ul>{% for l in leagues %}<li>{{ l.name }}</li>{% endfor %}</ul>
 {% if leagues.is_empty() %}
-<form method="post" action="/admin/saisons/ligues" class="stack">
+<p>Aucune ligue : créez-en une pour pouvoir créer des saisons.</p>
+<form method="post" action="/admin/saisons/ligues" class="card stack">
   <label>Nom de la ligue <input name="name" required></label>
-  <button type="submit">Créer la ligue</button>
+  {% call ui::button() %}Créer la ligue{% endcall %}
 </form>
 {% endif %}
+<div class="plates">{% for l in leagues %}<div class="plate">{{ l.name }}</div>{% endfor %}</div>
 
 <h2>Saisons</h2>
-{% if seasons.is_empty() %}<p>Aucune saison.</p>{% endif %}
-<ul>
-  {% for s in seasons %}
-  <li><a href="/admin/saisons/{{ s.id }}">{{ s.name }}</a> — {{ s.status.label() }}, premier lundi {{ s.first_monday.to_jiff() }}</li>
-  {% endfor %}
-</ul>
+{% if seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison.{% endcall %}{% endif %}
+{% for s in seasons %}
+<a class="card card-link{% if s.status == splat_db::SeasonStatus::Running %} card-accent{% endif %}" href="/admin/saisons/{{ s.id }}">
+  <span><strong>{{ s.name }}</strong>Premier lundi : {{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}</span>
+  {% call data::season_status_badge(s.status) %}{% endcall %}
+  {% call ic::icon("chevron") %}{% endcall %}
+</a>
+{% endfor %}
+</div>
 
 {% if !leagues.is_empty() %}
-<h2>Créer une saison</h2>
-<form method="post" action="/admin/saisons" class="stack">
+<form method="post" action="/admin/saisons" class="card stack">
+  <h2>Créer une saison</h2>
   <label>Ligue
     <select name="league_id">
       {% for l in leagues %}<option value="{{ l.id }}"{% if l.id.to_string() == form.league_id %} selected{% endif %}>{{ l.name }}</option>{% endfor %}
@@ -38,7 +47,9 @@
       <option value="2"{% if form.catchup_weeks == "2" %} selected{% endif %}>2</option>
     </select>
   </label>
-  <button type="submit">Créer la saison</button>
+  <label class="check"><input type="checkbox" name="preseason" value="1"{% if form.preseason.is_some() %} checked{% endif %}> Pré-saison obligatoire de {{ splat_db::preseason::PRESEASON_DEFAULT_WEEKS }} semaines, juste avant le premier lundi (réglable ensuite)</label>
+  {% call ui::button() %}Créer la saison{% endcall %}
 </form>
 {% endif %}
+</div>
 {% endblock %}

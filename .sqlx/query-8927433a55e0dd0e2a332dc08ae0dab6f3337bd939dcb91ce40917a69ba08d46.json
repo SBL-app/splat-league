@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update matches set team_a_id = $2, team_b_id = $3, preseason_intent = $4 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        {
+          "Custom": {
+            "name": "match_intent",
+            "kind": {
+              "Enum": [
+                "confirm_level",
+                "test_limit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8927433a55e0dd0e2a332dc08ae0dab6f3337bd939dcb91ce40917a69ba08d46"
+}

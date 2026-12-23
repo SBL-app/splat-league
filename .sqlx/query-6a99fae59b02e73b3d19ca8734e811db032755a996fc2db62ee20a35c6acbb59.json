@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.id, s.name from registration_links l join seasons s on s.id = l.season_id\n         where l.token = $1 and l.used_at is null and l.expires_at > $2 and s.status = 'registration'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6a99fae59b02e73b3d19ca8734e811db032755a996fc2db62ee20a35c6acbb59"
+}

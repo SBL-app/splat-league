@@ -4,7 +4,9 @@ extern crate self as splat_web;
 
 pub mod admin;
 mod admin_queue;
+mod admin_seeding;
 pub mod auth;
+mod challenges;
 mod closing;
 pub mod config;
 mod legacy;
@@ -14,6 +16,7 @@ mod match_slots;
 mod me;
 pub mod nav;
 mod pages;
+mod preseason_weeks;
 mod public;
 pub mod roles;
 pub mod session;
@@ -102,6 +105,9 @@ pub fn router(state: AppState) -> Router {
         .route("/mon-equipe/inscription/{id}/quitter", post(team::leave_post))
         .route("/mon-equipe/inscription/{id}/mouvements/ajout", post(team::move_join_post))
         .route("/mon-equipe/inscription/{id}/mouvements/depart", post(team::move_leave_post))
+        .route("/mon-equipe/inscription/{id}/defis", post(challenges::create))
+        .route("/mon-equipe/inscription/{id}/defis/{challenge_id}/{action}", post(challenges::decide))
+        .route("/inscriptions/{token}", get(team::link_show))
         .route("/invitations/{token}", get(team::invite_show).post(team::invite_accept))
         .route("/admin", get(admin::index))
         .route("/admin/organisation", get(admin::organisation).post(admin::organisation_post))
@@ -119,12 +125,18 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons", get(admin::saisons).post(admin::season_post))
         .route("/admin/saisons/ligues", post(admin::league_post))
         .route("/admin/saisons/{season_id}", get(admin::season))
-        .route("/admin/saisons/{season_id}/placement", get(admin::placement).post(admin::placement_post))
-        .route("/admin/saisons/{season_id}/placement/eligibilite/{season_team_id}", post(admin::eligibility_post))
-        .route("/admin/saisons/{season_id}/pre-saison", post(admin::preseason_post))
-        .route("/admin/saisons/{season_id}/pre-saison/rondes/{round}", post(admin::preseason_round_post))
+        .route("/admin/saisons/{season_id}/placement", get(admin_seeding::seeding).post(admin_seeding::seeding_post))
+        .route("/admin/saisons/{season_id}/pre-saison", get(preseason_weeks::show).post(admin::preseason_post))
+        .route("/admin/saisons/{season_id}/pre-saison/semaines", post(preseason_weeks::create))
+        .route(
+            "/admin/saisons/{season_id}/pre-saison/semaines/{index}",
+            get(preseason_weeks::maps).post(preseason_weeks::maps_post),
+        )
+        .route("/admin/saisons/{season_id}/pre-saison/semaines/{index}/{action}", post(preseason_weeks::action))
         .route("/admin/saisons/{season_id}/semaines", get(admin::semaines))
         .route("/admin/saisons/{season_id}/semaines/{index}", get(admin::semaine).post(admin::semaine_post))
+        .route("/admin/saisons/{season_id}/liens", post(admin::link_create))
+        .route("/admin/saisons/{season_id}/liens/{link_id}/annuler", post(admin::link_cancel))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
         .route("/admin/saisons/{season_id}/cloture", get(closing::show))
         .route("/admin/saisons/{season_id}/cloture/departage", post(closing::tiebreak_post))
@@ -138,14 +150,12 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/app.css", get(|| async { ([("content-type", "text/css; charset=utf-8")], include_str!("../assets/app.css")) }))
         .route("/admin-season.css", get(|| async { css(include_str!("../assets/admin-season.css")) }))
-        .route("/admin-placement.css", get(|| async { css(include_str!("../assets/admin-placement.css")) }))
+        .route("/admin-seeding.css", get(|| async { css(include_str!("../assets/admin-seeding.css")) }))
         .route(
-            "/admin-placement.js",
-            get(|| async {
-                ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-placement.js"))
-            }),
+            "/admin-seeding.js",
+            get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-seeding.js")) }),
         )
-        .route("/fonts/outfit/{file}", get(font))
+        .route("/fonts/{family}/{file}", get(font))
         .route("/img/{file}", get(image))
         .route("/img/stages/{file}", get(stage_image))
         .route("/favicon.ico", get(|| async { static_file("image/x-icon", include_bytes!("../assets/favicon.ico")) }))
@@ -155,12 +165,32 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Polices Outfit embarquées dans le binaire ; le nom du fichier est dans l'URL, le cache peut être immuable.
-async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
-    let bytes: &'static [u8] = match file.as_str() {
-        "outfit-latin.woff2" => include_bytes!("../assets/fonts/outfit/outfit-latin.woff2"),
-        "outfit-latin-ext.woff2" => include_bytes!("../assets/fonts/outfit/outfit-latin-ext.woff2"),
-        _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
+/// Polices embarquées dans le binaire ; le nom du fichier est dans l'URL, le cache peut être immuable.
+macro_rules! woff2 {
+    ($path:expr, $($known:literal),+ $(,)?) => {
+        match $path {
+            $($known => Some(include_bytes!(concat!("../assets/fonts/", $known)).as_slice()),)+
+            _ => None,
+        }
+    };
+}
+
+async fn font(axum::extract::Path((family, file)): axum::extract::Path<(String, String)>) -> Response {
+    let bytes: Option<&'static [u8]> = woff2!(
+        format!("{family}/{file}").as_str(),
+        "barlow/barlow-400-latin.woff2",
+        "barlow/barlow-400-latin-ext.woff2",
+        "barlow/barlow-500-latin.woff2",
+        "barlow/barlow-500-latin-ext.woff2",
+        "barlow/barlow-600-latin.woff2",
+        "barlow/barlow-600-latin-ext.woff2",
+        "barlow/barlow-700-latin.woff2",
+        "barlow/barlow-700-latin-ext.woff2",
+        "big-shoulders/big-shoulders-display-latin.woff2",
+        "big-shoulders/big-shoulders-display-latin-ext.woff2",
+    );
+    let Some(bytes) = bytes else {
+        return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response();
     };
     ([("content-type", "font/woff2"), ("cache-control", "public, max-age=31536000, immutable")], bytes).into_response()
 }
@@ -168,7 +198,6 @@ async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Respons
 /// Images embarquées dans le binaire (comme les polices : pas de dépendance ni de dossier à déployer).
 async fn image(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let bytes: &'static [u8] = match file.as_str() {
-        "sbl-logo.png" => include_bytes!("../assets/img/sbl-logo.png"),
         "apple-touch-icon-180x180.png" => include_bytes!("../assets/img/apple-touch-icon-180x180.png"),
         _ => return AppError::status(StatusCode::NOT_FOUND, "Page introuvable").into_response(),
     };

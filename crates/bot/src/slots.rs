@@ -79,6 +79,7 @@ fn refusal(e: Error) -> anyhow::Result<Reply> {
         | Error::MatchNotFound
         | Error::MatchNotSchedulable
         | Error::SlotOutOfWeek
+        | Error::SlotAfterPreseason
         | Error::SlotNotFound
         | Error::SlotNotOpen => Ok(Reply::Ephemeral(sentence(&e))),
         e => Err(e.into()),

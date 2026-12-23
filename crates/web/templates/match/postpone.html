@@ -7,12 +7,12 @@
 {% if sec.lines.is_empty() %}
 <p>Aucun report demandé pour ce match.</p>
 {% else %}
-<ul class="match-postpone-list">
+<ul class="list">
   {% for p in sec.lines %}
   <li>
-    {% if p.automatic %}Report automatique{% else %}Demandé par {{ p.team }}{% endif %} — {{ p.status }}
+    <span>{% if p.automatic %}Report automatique{% else %}Demandé par {{ p.team }}{% endif %} — {{ p.status }}</span>
     {% if p.can_respond %}
-    <span class="match-postpone-actions">
+    <span class="actions">
       <form method="post" action="/matchs/{{ sec.match_id }}/reports/{{ p.id }}/accepter">{% call ui::button() %}Accepter{% endcall %}</form>
       <form method="post" action="/matchs/{{ sec.match_id }}/reports/{{ p.id }}/refuser">{% call ui::button(variant="secondary") %}Refuser{% endcall %}</form>
     </span>

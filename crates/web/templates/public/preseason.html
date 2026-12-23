@@ -2,57 +2,10 @@
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
 {% block title %}Pré-saison – {{ season_name }}{% endblock %}
-{% block head %}<meta name="description" content="Classement suisse, rondes et résultats de la pré-saison ({{ season_name }}).">{% endblock %}
+{% block head %}<meta name="description" content="Matchs et résultats de la pré-saison ({{ season_name }}).">{% endblock %}
 {% block content %}
-<div class="page-division">
 {% call ui::page_header("Pré-saison", season_name.as_str(), crumbs) %}{% endcall %}
-{% call data::table("Classement suisse") %}
-  <thead>
-    <tr>
-      <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Victoires</th><th scope="col">Défaites</th><th scope="col">Buchholz</th>
-      <th scope="col">Manches gagnées</th><th scope="col">Manches perdues</th><th scope="col">Différence</th>
-      <th scope="col">Joués</th><th scope="col">Non joués</th><th scope="col">Byes</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for r in rows %}{% let l = r.line %}
-    <tr class="{{ splat_web::ui::podium_row_class(*r.rank) }}">
-      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td>
-      <td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td><td>{{ l.row.buchholz }}</td>
-      <td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
-      <td>{{ l.row.played }}</td><td>{{ r.not_played }}</td><td>{{ l.row.byes }}</td>
-    </tr>
-    {% endfor %}
-    {% if rows.is_empty() %}<tr><td colspan="11">Aucune équipe en pré-saison.</td></tr>{% endif %}
-  </tbody>
-{% endcall %}
-<p class="page-division-period">Classement indicatif : victoires, puis Buchholz (victoires des adversaires rencontrés), puis différence de manches. Un bye compte comme une victoire 4-0 sans match joué ; un match non joué n'est ni une victoire ni une défaite.</p>
-<h2>Rondes et résultats</h2>
-{% if rounds.is_empty() %}{% call ui::empty_state() %}Rondes pas encore publiées.{% endcall %}{% endif %}
-{% for w in rounds %}
-<section class="division-week{% if w.current %} division-week-current{% endif %}">
-  <h3>{{ w.label }}{% if w.current %} <strong>(ronde en cours)</strong>{% endif %}</h3>
-  {% call data::table(label=w.label.as_str()) %}
-    <thead><tr><th scope="col">Équipe A</th><th scope="col">Équipe B</th><th scope="col">Heure</th><th scope="col">Score</th><th scope="col">Statut</th><th scope="col">Match</th></tr></thead>
-    <tbody>
-      {% for r in w.rows %}
-      <tr>
-        <td><a href="/equipes/{{ r.team_a_id }}">{{ r.team_a }}</a></td><td><a href="/equipes/{{ r.team_b_id }}">{{ r.team_b }}</a></td><td>{{ r.when }}</td><td>{{ r.score }}</td>
-        <td>{% call data::match_status_badge(r.match_status) %}{% endcall %}</td>
-        <td><a href="/matchs/{{ r.id }}">Détail</a></td>
-      </tr>
-      {% endfor %}
-      {% if let Some(t) = w.bye %}
-      <tr>
-        <td><a href="/equipes/{{ t.team_id }}">{{ t.name }}</a></td><td>–</td><td>–</td><td>4 – 0</td>
-        <td>{% call data::status_badge("info") %}bye (exemptée){% endcall %}</td><td>–</td>
-      </tr>
-      {% endif %}
-      {% if w.rows.is_empty() && w.bye.is_none() %}<tr><td colspan="6">Ronde pas encore générée.</td></tr>{% endif %}
-    </tbody>
-  {% endcall %}
-  <p class="page-division-period">{{ w.period }}</p>
-</section>
-{% endfor %}
-</div>
+{% if weeks.is_empty() %}{% call ui::empty_state() %}Aucun match pour l'instant.{% endcall %}{% else %}<h2>Matchs et résultats</h2>{% endif %}
+{% let empty_week = "Aucun match publié." %}
+{% include "public/schedule.html" %}
 {% endblock %}

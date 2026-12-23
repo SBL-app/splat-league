@@ -23,10 +23,12 @@ struct MatchRow {
     team_b_id: Uuid,
     status: MatchStatus,
     week_starts_at: Ts,
-    week_ends_at: Ts,
+    /// Fin de la semaine, ou de la pré-saison pour un match libre.
+    deadline: Ts,
+    free: bool,
 }
 
-/// Verrouille le match pour la durée de la transaction et lit sa semaine actuelle.
+/// Verrouille le match pour la durée de la transaction et lit sa semaine actuelle. Un match en brouillon est introuvable.
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow> {
     // Verrou seul d'abord : un `for update of m` sur la jointure ignorerait la ligne si un
     // concurrent change `week_id` (rattrapage), Postgres réévaluant avec l'ancienne semaine.
@@ -37,9 +39,11 @@ async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<MatchRow>
     sqlx::query_as!(
         MatchRow,
         r#"select m.organization_id, m.team_a_id, m.team_b_id, m.status as "status: MatchStatus",
-                  w.starts_at as "week_starts_at: Ts", w.ends_at as "week_ends_at: Ts"
+                  w.starts_at as "week_starts_at: Ts",
+                  case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end as "deadline!: Ts",
+                  m.preseason_origin is not distinct from 'free' as "free!"
            from matches m join weeks w on w.id = m.week_id
-           where m.id = $1"#,
+           where m.id = $1 and match_visible(m)"#,
         match_id
     )
     .fetch_optional(conn)
@@ -66,7 +70,8 @@ async fn load_slot(conn: &mut PgConnection, slot_id: Uuid) -> Result<SlotRow> {
     .ok_or(Error::SlotNotFound)
 }
 
-/// Un capitaine d'une des deux équipes propose un créneau dans la semaine du match, dans le futur.
+/// Un capitaine d'une des deux équipes propose un créneau dans la semaine du match (match libre : jusqu'à la fin de la
+/// pré-saison), dans le futur.
 /// Enfile `slot.proposed` `{match_id, slot_id, origin}`.
 pub async fn propose_slot(
     db: &Db,
@@ -84,8 +89,8 @@ pub async fn propose_slot(
     if m.status != MatchStatus::Unscheduled {
         return Err(Error::MatchNotSchedulable);
     }
-    if starts_at <= now || starts_at < m.week_starts_at.to_jiff() || starts_at > m.week_ends_at.to_jiff() {
-        return Err(Error::SlotOutOfWeek);
+    if starts_at <= now || starts_at < m.week_starts_at.to_jiff() || starts_at > m.deadline.to_jiff() {
+        return Err(if m.free { Error::SlotAfterPreseason } else { Error::SlotOutOfWeek });
     }
     let id = sqlx::query_scalar!(
         "insert into slot_proposals (organization_id, match_id, proposed_by, starts_at)
@@ -217,7 +222,7 @@ pub async fn match_slots(db: &Db, match_id: Uuid) -> Result<Vec<SlotView>> {
                 and re.season_team_id in (m.team_a_id, m.team_b_id)
            left join season_teams st on st.id = re.season_team_id
            left join teams t on t.id = st.team_id
-           where sp.match_id = $1
+           where sp.match_id = $1 and match_visible(m)
            order by sp.created_at desc, sp.id"#,
         match_id
     )
@@ -242,7 +247,7 @@ pub async fn open_slots_for_user(db: &Db, user_id: Uuid) -> Result<Vec<SlotView>
                 and re.season_team_id in (m.team_a_id, m.team_b_id)
            left join season_teams st on st.id = re.season_team_id
            left join teams t on t.id = st.team_id
-           where sp.status = 'open' and re.season_team_id is distinct from me.season_team_id
+           where sp.status = 'open' and match_visible(m) and re.season_team_id is distinct from me.season_team_id
            order by sp.starts_at, sp.id"#,
         user_id
     )

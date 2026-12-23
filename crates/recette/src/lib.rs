@@ -9,14 +9,15 @@
 //! L'outil n'agit jamais à la place d'un compte non fictif.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::{Timestamp, ToSpan};
 use splat_core::Side;
 use splat_core::pickban::{Action, Phase, available_stages};
 use splat_db::admin::{self, OrganizationSettingsPatch};
 use splat_db::bot_events::Origin;
 use splat_db::{
-    Db, MapMode, MatchStatus, PostponementStatus, SeasonStatus, SlotStatus, Ts, WeekKind, moves, pickban, players, postponements,
-    scores, slots, standings, teams,
+    Db, DivisionKind, MapMode, MatchStatus, PostponementStatus, SeasonStatus, SlotStatus, Ts, WeekKind, moves, pickban, players,
+    postponements, preseason_challenges, scores, slots, standings, teams,
 };
 use uuid::Uuid;
 
@@ -64,8 +65,11 @@ pub struct Amorce {
     pub guild_id: String,
     pub admin_role_id: String,
     pub staff_role_id: String,
-    /// `AAAA-MM-JJ` (un lundi) ; défaut : le lundi qui suit `now` à Paris.
+    /// `AAAA-MM-JJ` (un lundi), début de la saison régulière ; défaut : le lundi qui suit `now` à Paris, ou la fin de la
+    /// pré-saison qui commence ce lundi-là.
     pub premier_lundi: Option<String>,
+    /// Durée de la pré-saison, en semaines ; `None` : pas de pré-saison.
+    pub pre_saison: Option<i32>,
 }
 
 /// Équipes fictives : (nom, joueurs). Alpha et Bravo en ont 5, pour qu'un transfert et un départ restent au-dessus du
@@ -87,21 +91,57 @@ async fn creer_fictif(db: &Db, (discord_id, nom, pseudo): &(String, String, Stri
     Ok(user)
 }
 
-fn prochain_lundi(now: Timestamp) -> Result<String> {
+fn prochain_lundi(now: Timestamp) -> Result<Date> {
     let jour = now.in_tz("Europe/Paris")?.date();
-    Ok(jour.nth_weekday(1, jiff::civil::Weekday::Monday)?.to_string())
+    Ok(jour.nth_weekday(1, jiff::civil::Weekday::Monday)?)
 }
 
-/// Organisation, ligue, saison en inscription, 2 divisions, 7 équipes fictives et 3 agents libres. S'arrête avant le
-/// placement : la huitième équipe, le placement, les semaines, le calendrier et le démarrage se font sur le site.
+/// À vérifier avant toute écriture.
+fn verifier_duree(semaines: i32) -> Result<()> {
+    let max = splat_db::preseason::PRESEASON_MAX_ROUNDS;
+    ensure!((1..=max).contains(&semaines), "--pre-saison : durée comprise entre 1 et {max} semaines");
+    Ok(())
+}
+
+/// Saison en inscription. Avec une pré-saison, celle-ci précède immédiatement la saison régulière et aucune division n'est
+/// créée : la validation du second seeding s'en charge.
+async fn creer_saison(
+    db: &Db,
+    league: Uuid,
+    nom: &str,
+    premier_lundi: Option<&str>,
+    pre_saison: Option<i32>,
+    now: Timestamp,
+) -> Result<Uuid> {
+    let lundi: Date = match premier_lundi {
+        Some(l) => l.parse().context("--premier-lundi : date attendue (AAAA-MM-JJ)")?,
+        None => prochain_lundi(now)?.checked_add(pre_saison.unwrap_or(0).weeks())?,
+    };
+    let season = admin::create_season(db, league, nom, &lundi.to_string(), 1, pre_saison).await?.id;
+    admin::set_season_status(db, season, SeasonStatus::Registration).await?;
+    if pre_saison.is_none() {
+        for (rank, name) in [(1, "Division 1"), (2, "Division 2")] {
+            admin::create_division(db, season, name, rank).await?;
+        }
+    }
+    Ok(season)
+}
+
+/// Organisation, ligue, saison en inscription (2 divisions, ou une pré-saison), 7 équipes fictives et 3 agents libres.
+/// S'arrête avant le placement : la huitième équipe, le placement, les semaines, le calendrier et le démarrage se font sur
+/// le site.
 ///
 /// Les services ouvrent chacun leur transaction sur le pool : l'amorçage ne peut pas tenir dans une seule. En cas
 /// d'échec après la création de l'organisation, celle-ci est supprimée avec tout ce qui en dépend ([`annuler`]) :
 /// la base revient vide et `amorcer` peut être relancé. Les comptes fictifs restent (création idempotente).
 pub async fn amorcer(db: &Db, a: &Amorce, now: Timestamp) -> Result<Recette> {
     verifier_base(db).await?;
+    a.pre_saison.map(verifier_duree).transpose()?;
     let n = sqlx::query_scalar!(r#"select count(*) as "n!" from organizations"#).fetch_one(db).await?;
-    ensure!(n == 0, "refus : la base contient déjà une organisation (repartir d'une base vide : docker compose down -v)");
+    ensure!(
+        n == 0,
+        "refus : la base contient déjà une organisation (`nouvelle-saison` en ajoute une sans rien perdre ; `docker compose down -v` efface tout)"
+    );
     ensure!(!a.guild_id.is_empty() && a.guild_id.bytes().all(|b| b.is_ascii_digit()), "--guild-id : identifiant numérique");
     let nom = format!("Ligue de recette {MARQUEUR}");
     let org =
@@ -134,21 +174,13 @@ async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
     };
     admin::update_organization_settings(db, org, patch).await?;
     let league = admin::create_league(db, org, "Ligue de recette").await?;
-    let lundi = match &a.premier_lundi {
-        Some(l) => l.clone(),
-        None => prochain_lundi(now)?,
-    };
-    let season = admin::create_season(db, league.id, "Saison de recette", &lundi, 1).await?;
-    admin::set_season_status(db, season.id, SeasonStatus::Registration).await?;
-    for (rank, name) in [(1, "Division 1"), (2, "Division 2")] {
-        admin::create_division(db, season.id, name, rank).await?;
-    }
+    let season = creer_saison(db, league.id, "Saison de recette", a.premier_lundi.as_deref(), a.pre_saison, now).await?;
     for (i, (nom, joueurs)) in EQUIPES.iter().enumerate() {
         let mut ids = vec![];
         for rang in 1..=*joueurs {
             ids.push(creer_fictif(db, &fictif(nom, (i as u64 + 1) * 10 + rang, rang), now).await?);
         }
-        let created = teams::create_team_for_season(db, season.id, &format!("Fictifs {nom}"), ids[0], now).await?;
+        let created = teams::create_team_for_season(db, season, &format!("Fictifs {nom}"), ids[0], None, now).await?;
         let (token, _) = teams::create_invite(db, created.season_team_id, ids[0], now).await?;
         for user in &ids[1..] {
             teams::accept_invite(db, &token, *user, now).await?;
@@ -158,6 +190,41 @@ async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
         creer_fictif(db, &fictif("Libre", 80 + rang, rang), now).await?;
     }
     Ok(())
+}
+
+/// Sur une base déjà amorcée : nouvelle saison en inscription, avec une pré-saison de `semaines` semaines dès lundi
+/// prochain, où les équipes fictives se réinscrivent avec leur roster actuel. Rien n'est supprimé. Renvoie son nom et
+/// celui des équipes réinscrites. Un échec en cours de route laisse la saison incomplète, à ignorer.
+pub async fn nouvelle_saison(r: &Recette, semaines: i32, now: Timestamp) -> Result<(String, Vec<String>)> {
+    verifier_duree(semaines)?;
+    let ligue = sqlx::query!(
+        r#"select l.id, (select count(*) from seasons s where s.league_id = l.id) as "saisons!"
+           from leagues l where l.organization_id = $1 order by l.created_at limit 1"#,
+        r.org
+    )
+    .fetch_optional(&r.db)
+    .await?
+    .context("aucune ligue")?;
+    // Dernière inscription de chaque équipe, lue avant de créer la saison.
+    let equipes = sqlx::query!(
+        "select distinct on (t.id) t.id, t.name, st.id as season_team_id
+         from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id
+         where t.organization_id = $1 order by t.id, s.first_monday desc, st.created_at desc",
+        r.org
+    )
+    .fetch_all(&r.db)
+    .await?;
+    let nom = format!("Saison de recette {}", ligue.saisons + 1);
+    let season = creer_saison(&r.db, ligue.id, &nom, None, Some(semaines), now).await?;
+    let mut inscrites = vec![];
+    for e in equipes {
+        // Équipe du propriétaire ou sans capitaine : pas à l'outil d'agir.
+        let Ok(capitaine) = capitaine_fictif(r, e.season_team_id).await else { continue };
+        teams::register_team_for_season(&r.db, e.id, season, capitaine, true, None, now).await.with_context(|| e.name.clone())?;
+        inscrites.push(e.name);
+    }
+    inscrites.sort();
+    Ok((nom, inscrites))
 }
 
 // ---------------------------------------------------------------- avancer
@@ -191,22 +258,24 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("pickban_actions", &["at", "created_at"]),
     ("postponements", &["created_at"]),
     ("preseason_byes", &["created_at"]),
+    ("preseason_challenges", &["created_at", "decided_at"]),
+    ("registration_links", &["created_at", "expires_at", "used_at"]),
     ("roster_entries", &["created_at", "joined_at", "left_at"]),
     ("roster_moves", &["created_at", "decided_at"]),
-    ("season_teams", &["created_at", "preseason_forced_at"]),
-    ("seasons", &["created_at"]),
+    ("season_teams", &["created_at", "preseason_forced_at", "preseason_min_warned_at"]),
+    ("seasons", &["created_at", "preseason_seeding_frozen_at"]),
     ("slot_proposals", &["created_at", "starts_at"]),
     ("team_invites", &["created_at", "expires_at"]),
     ("teams", &["created_at"]),
     ("week_games", &["created_at"]),
     ("week_pools", &["created_at"]),
-    ("weeks", &["created_at", "starts_at", "ends_at", "announced_at", "standings_posted_at"]),
+    ("weeks", &["created_at", "starts_at", "ends_at", "announced_at", "standings_posted_at", "drafted_at", "published_at"]),
     // Sans `organization_id` : seulement les joueurs des rosters de l'organisation (pseudo valable à la date du match).
     ("in_game_names", &["created_at", "valid_from"]),
 ];
 
 /// Dates civiles recalées par semaines entières (pas décalées à la seconde) : voir [`avancer`].
-pub const RECALEES: &[(&str, &str)] = &[("seasons", "first_monday")];
+pub const RECALEES: &[(&str, &str)] = &[("seasons", "first_monday"), ("seasons", "preseason_first_monday")];
 
 /// Colonnes de date jamais décalées, avec la raison.
 pub const EXCLUES: &[(&str, &str, &str)] = &[
@@ -219,12 +288,12 @@ pub const EXCLUES: &[(&str, &str, &str)] = &[
     ("users", "pickban_help_shown_at", "aide du pick/ban montrée une fois par compte"),
     ("nintendo_links", "created_at", "aucun effet sur la saison"),
     ("_sqlx_migrations", "installed_on", "migrations"),
-    ("seasons", "preseason_first_monday", "date civile (un lundi), pré-saison hors scénario"),
 ];
 
 const SEMAINE: i64 = 7 * 86_400;
 
-/// Saison dont les semaines de playoffs ne suivraient pas le calendrier décalé.
+/// Saison dont les semaines recalculées depuis un premier lundi (playoffs, durée de la pré-saison modifiée) ne suivraient
+/// pas le calendrier décalé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desalignee {
     pub saison: String,
@@ -233,54 +302,59 @@ pub struct Desalignee {
 }
 
 /// `start_playoffs` (`crates/db/src/playoffs.rs`) place les semaines de playoffs à `first_monday` + (index − 1)
-/// semaines. Pour qu'elles suivent les semaines décalées, `first_monday` est recalé (si `recaler`) sur le lundi dont la
-/// semaine 1 théorique est la plus proche de la semaine 1 réelle, par semaines entières. Reste un écart si le décalage
-/// cumulé n'est pas un multiple de 7 jours : il est renvoyé, saison par saison.
+/// semaines ; `set_preseason_config` replace de même les semaines de pré-saison depuis `preseason_first_monday`. Pour
+/// qu'elles suivent les semaines décalées, ces deux lundis sont recalés ensemble (si `recaler`), par semaines entières,
+/// d'après la semaine 1 des divisions ou, avant leur calendrier, celle de la pré-saison : sa position théorique devient la
+/// plus proche de la réelle. Reste un écart si le décalage cumulé n'est pas un multiple de 7 jours : il est renvoyé,
+/// saison par saison.
 async fn alignement(conn: &mut sqlx::PgConnection, org: Uuid, recaler: bool) -> Result<Vec<Desalignee>> {
     let saisons = sqlx::query!(
-        r#"select s.id, s.name, s.first_monday::text as "lundi!", o.timezone,
-                  (select min(w.starts_at) from weeks w join divisions d on d.id = w.division_id
-                   where d.season_id = s.id and d.kind = 'division' and w.index = 1) as "debut: Ts"
-           from seasons s join organizations o on o.id = s.organization_id where s.organization_id = $1"#,
+        r#"select distinct on (s.id) s.id, s.name, o.timezone, w.starts_at as "debut: Ts",
+                  case d.kind when 'division' then s.first_monday else s.preseason_first_monday end::text as "lundi!"
+           from seasons s join organizations o on o.id = s.organization_id
+           join divisions d on d.season_id = s.id join weeks w on w.division_id = d.id and w.index = 1
+           where s.organization_id = $1 order by s.id, d.kind = 'division' desc, w.starts_at"#,
         org
     )
     .fetch_all(&mut *conn)
     .await?;
-    let theorique = |lundi: &str, tz: &str| -> Result<Timestamp> {
-        let w = splat_core::time::build_season_weeks(lundi, 1, 0, tz).map_err(|e| anyhow!("{e}"))?;
+    let theorique = |lundi: Date, tz: &str| -> Result<Timestamp> {
+        let w = splat_core::time::build_season_weeks(&lundi.to_string(), 1, 0, tz).map_err(|e| anyhow!("{e}"))?;
         Ok(w.first().context("aucune semaine")?.starts_at)
     };
     let mut out = vec![];
     for s in saisons {
-        let Some(debut) = s.debut else { continue };
-        let delta = theorique(&s.lundi, &s.timezone)?.duration_since(debut.to_jiff()).as_secs();
+        let (debut, mut lundi) = (s.debut.to_jiff(), s.lundi.parse::<Date>()?);
+        let delta = theorique(lundi, &s.timezone)?.duration_since(debut).as_secs();
         let semaines = (delta as f64 / SEMAINE as f64).round() as i32;
-        let mut lundi = s.lundi.clone();
         if recaler && semaines != 0 {
-            lundi = sqlx::query_scalar!(
-                r#"update seasons set first_monday = first_monday - 7 * $2::int where id = $1 returning first_monday::text as "l!""#,
+            sqlx::query!(
+                "update seasons set first_monday = first_monday - 7 * $2::int,
+                        preseason_first_monday = preseason_first_monday - 7 * $2::int where id = $1",
                 s.id,
                 semaines
             )
-            .fetch_one(&mut *conn)
+            .execute(&mut *conn)
             .await?;
+            lundi = lundi.checked_sub(semaines.weeks())?;
         }
-        let reste = theorique(&lundi, &s.timezone)?.duration_since(debut.to_jiff()).as_secs();
-        if reste != 0 {
+        let reste = theorique(lundi, &s.timezone)?.duration_since(debut).as_secs();
+        // Une heure d'écart au plus : changement d'heure entre deux lundis, sans conséquence en recette.
+        if reste.abs() > 3600 {
             out.push(Desalignee { saison: s.name, a_avancer: (-reste).rem_euclid(SEMAINE) });
         }
     }
     Ok(out)
 }
 
-/// Saisons dont les playoffs seraient décalées si on les générait maintenant.
+/// Saisons dont les semaines seraient décalées si on les recalculait maintenant : voir [`Desalignee`].
 pub async fn desalignees(r: &Recette) -> Result<Vec<Desalignee>> {
     alignement(&mut *r.db.acquire().await?, r.org, false).await
 }
 
-/// Décale vers le passé toutes les dates de [`DECALEES`] de l'organisation et recale `first_monday` ([`RECALEES`]),
+/// Décale vers le passé toutes les dates de [`DECALEES`] de l'organisation et recale les premiers lundis ([`RECALEES`]),
 /// en une transaction : pour le site et le bot, `secondes` se sont écoulées. Renvoie le nombre de lignes modifiées et
-/// les saisons dont les playoffs ne suivraient pas le calendrier (décalage cumulé non multiple de 7 jours).
+/// les saisons désalignées (décalage cumulé non multiple de 7 jours).
 pub async fn avancer(r: &Recette, secondes: i64) -> Result<(u64, Vec<Desalignee>)> {
     ensure!(secondes > 0, "le décalage doit être positif (on n'avance que vers le futur)");
     let mut tx = r.db.begin().await?;
@@ -302,22 +376,36 @@ pub async fn avancer(r: &Recette, secondes: i64) -> Result<(u64, Vec<Desalignee>
     Ok((lignes, desalignees))
 }
 
-/// Décalage qui fait commencer la semaine `index` (saison en cours, la plus précoce des divisions) une minute avant
-/// `now`. Erreur si elle a déjà commencé.
-pub async fn secondes_jusqu_a_semaine(r: &Recette, index: i32, now: Timestamp) -> Result<i64> {
+/// Décalage qui amène dans la semaine `index` des divisions (saison en cours) ou de la pré-saison. Erreur si aucune n'est à
+/// venir.
+///
+/// Divisions : la semaine a commencé une minute plus tôt. Pré-saison : nombre entier de semaines, donc même jour et même
+/// heure qu'aujourd'hui dans la semaine visée. Les semaines restent ainsi calées sur de vrais lundis, et la durée de la
+/// pré-saison peut changer sans les déplacer.
+pub async fn secondes_jusqu_a_semaine(r: &Recette, kind: DivisionKind, index: i32, now: Timestamp) -> Result<i64> {
     let debut = sqlx::query_scalar!(
         r#"select min(w.starts_at) as "debut: Ts" from weeks w join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
-           where w.organization_id = $1 and d.kind = 'division' and s.status = 'running' and w.index = $2"#,
+           where w.organization_id = $1 and d.kind = $3 and w.index = $2 and w.starts_at > $4
+             and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))"#,
         r.org,
-        index
+        index,
+        kind as DivisionKind,
+        splat_db::ts(now) as Ts
     )
     .fetch_one(&r.db)
     .await?
-    .ok_or_else(|| anyhow!("aucune semaine {index} dans une saison en cours"))?;
-    let secondes = debut.to_jiff().duration_since(now).as_secs() + 60;
-    ensure!(secondes > 60, "la semaine {index} a déjà commencé");
-    Ok(secondes)
+    .ok_or_else(|| match kind {
+        DivisionKind::Division => anyhow!("aucune semaine {index} à venir dans une saison en cours"),
+        DivisionKind::Preseason => {
+            anyhow!("aucune semaine {index} de pré-saison à venir : créez les semaines sur le site, ou elle a déjà commencé")
+        }
+    })?;
+    let secondes = debut.to_jiff().duration_since(now).as_secs();
+    Ok(match kind {
+        DivisionKind::Division => secondes + 60,
+        DivisionKind::Preseason => (secondes / SEMAINE + 1) * SEMAINE,
+    })
 }
 
 // ---------------------------------------------------------------- matchs
@@ -369,14 +457,15 @@ async fn capitaines(r: &Recette, season_team_id: Uuid) -> Result<Vec<(Uuid, Stri
     Ok(rows.into_iter().map(|c| (c.id, c.discord_id)).collect())
 }
 
-/// Premier capitaine fictif de l'équipe : jamais un compte réel.
+/// Premier capitaine d'une équipe fictive : seul passage par lequel l'outil agit pour une équipe. Refuse une équipe dont un
+/// compte réel est capitaine, même si un agent libre l'est aussi.
 async fn capitaine_fictif(r: &Recette, season_team_id: Uuid) -> Result<Uuid> {
-    capitaines(r, season_team_id)
-        .await?
-        .into_iter()
-        .find(|(_, d)| est_fictif(d))
-        .map(|(u, _)| u)
-        .ok_or_else(|| anyhow!("aucun capitaine fictif dans cette équipe : cette action revient au propriétaire"))
+    let capitaines = capitaines(r, season_team_id).await?;
+    ensure!(
+        capitaines.iter().all(|(_, d)| est_fictif(d)),
+        "refus : un compte réel est capitaine de cette équipe, cette action revient au propriétaire"
+    );
+    capitaines.first().map(|(u, _)| *u).context("aucun capitaine dans cette équipe")
 }
 
 async fn a_un_capitaine_reel(r: &Recette, season_team_id: Uuid) -> Result<bool> {
@@ -423,17 +512,18 @@ fn numerotees(vainqueurs: &[Side]) -> Vec<(i32, Side)> {
     vainqueurs.iter().enumerate().map(|(i, s)| (i as i32 + 1, *s)).collect()
 }
 
-/// Matchs des saisons en cours, une ligne par match.
+/// Matchs des saisons en cours et matchs visibles de pré-saison (publiés ou libres), une ligne par match.
 pub async fn lister_matchs(r: &Recette) -> Result<Vec<String>> {
     let rows = sqlx::query!(
-        r#"select m.id, d.rank, w.index, w.kind as "kind: WeekKind", w.map_mode as "map_mode: MapMode",
+        r#"select m.id, s.name as saison, d.rank, w.index, m.preseason_origin is not distinct from 'free' as "libre!", w.kind as "kind: WeekKind", w.map_mode as "map_mode: MapMode",
                   m.status as "status: MatchStatus", m.scheduled_at as "scheduled_at: Ts", ta.name as a, tb.name as b
            from matches m join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
            join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
-           where m.organization_id = $1 and d.kind = 'division' and s.status = 'running'
-           order by d.rank, w.index, ta.name"#,
+           where m.organization_id = $1 and match_visible(m)
+             and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))
+           order by s.first_monday, d.rank, w.index, ta.name, m.created_at"#,
         r.org
     )
     .fetch_all(&r.db)
@@ -442,10 +532,12 @@ pub async fn lister_matchs(r: &Recette) -> Result<Vec<String>> {
         .into_iter()
         .map(|m| {
             let heure = m.scheduled_at.map(|t| t.to_jiff().to_string()).unwrap_or_default();
-            format!(
-                "D{} S{} {:?}/{:?}  {} vs {}  [{:?}] {heure}  {}",
-                m.rank, m.index, m.kind, m.map_mode, m.a, m.b, m.status, m.id
-            )
+            let phase = match (m.kind, m.libre) {
+                (WeekKind::Preseason, true) => "Pré-saison (libre)".into(),
+                (WeekKind::Preseason, false) => "Pré-saison (proposé)".into(),
+                (kind, _) => format!("D{} {kind:?}/{:?}", m.rank, m.map_mode),
+            };
+            format!("{} {phase} S{}  {} vs {}  [{:?}] {heure}  {}", m.saison, m.index, m.a, m.b, m.status, m.id)
         })
         .collect())
 }
@@ -539,6 +631,56 @@ pub async fn quitter_equipe(r: &Recette, pseudo: &str, now: Timestamp) -> Result
     let equipe = mine.iter().find(|t| t.season_status == SeasonStatus::Running).context("aucune équipe en saison en cours")?;
     moves::request_leave(&r.db, equipe.season_team_id, user, user, now).await?;
     Ok(())
+}
+
+/// Équipe de la pré-saison en cours ou à venir la plus récente, par son nom.
+async fn equipe_pre_saison(r: &Recette, nom: &str) -> Result<Uuid> {
+    sqlx::query_scalar!(
+        "select st.id from season_teams st join teams t on t.id = st.team_id join seasons s on s.id = st.season_id
+         where st.organization_id = $1 and lower(t.name) = lower($2) and s.preseason_rounds is not null
+           and s.status in ('registration', 'running')
+         order by s.first_monday desc limit 1",
+        r.org,
+        nom.trim()
+    )
+    .fetch_optional(&r.db)
+    .await?
+    .ok_or_else(|| anyhow!("aucune équipe « {nom} » dans une saison avec pré-saison"))
+}
+
+/// L'équipe fictive défie une équipe pour un match libre de pré-saison. L'équipe du propriétaire peut être défiée : le bot
+/// envoie alors un vrai message privé à ses capitaines.
+pub async fn defier(r: &Recette, equipe: &str, adversaire: &str, now: Timestamp) -> Result<()> {
+    let (a, b) = (equipe_pre_saison(r, equipe).await?, equipe_pre_saison(r, adversaire).await?);
+    preseason_challenges::create_challenge(&r.db, a, b, capitaine_fictif(r, a).await?, now).await?;
+    Ok(())
+}
+
+/// L'équipe fictive répond au défi reçu ; `adversaire` si elle en a plusieurs. Renvoie le match libre créé si elle accepte.
+pub async fn repondre_defi(
+    r: &Recette,
+    equipe: &str,
+    adversaire: Option<&str>,
+    accepter: bool,
+    now: Timestamp,
+) -> Result<Option<Uuid>> {
+    let st = equipe_pre_saison(r, equipe).await?;
+    let user = capitaine_fictif(r, st).await?;
+    let mut recus = preseason_challenges::team_challenges(&r.db, st, now).await?.context("aucune pré-saison en cours")?.pending;
+    recus.retain(|c| !c.sent && adversaire.is_none_or(|a| a.trim().to_lowercase() == c.opponent.to_lowercase()));
+    let defi = match recus.as_slice() {
+        [d] => d.id,
+        [] => bail!("aucun défi reçu en attente"),
+        plusieurs => {
+            let noms: Vec<&str> = plusieurs.iter().map(|d| d.opponent.as_str()).collect();
+            bail!("plusieurs défis reçus, précisez --adversaire : {}", noms.join(", "))
+        }
+    };
+    if !accepter {
+        preseason_challenges::decline_challenge(&r.db, defi, user, now).await?;
+        return Ok(None);
+    }
+    Ok(Some(preseason_challenges::accept_challenge(&r.db, defi, user, now).await?))
 }
 
 /// Le joueur fictif accepte un lien d'invitation (URL `/invitations/<jeton>` ou jeton seul).

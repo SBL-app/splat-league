@@ -4,8 +4,12 @@
 {% block title %}{{ team_a }} contre {{ team_b }} – {{ m.division.name }}{% endblock %}
 {% block head %}<meta name="description" content="{{ team_a }} contre {{ team_b }} ({{ m.division.name }}, {{ m.season.name }}) : {{ status }}.">{% endblock %}
 {% block content %}
-<div class="page-match">
 {% call ui::page_header(title, subtitle, crumbs) %}{% endcall %}
+<div class="match-row match-hero">
+  <a class="plate" href="/equipes/{{ m.team_a.team_id }}">{{ team_a }}</a>
+  <span class="match-score-plate">{% if let Some((a, b)) = score %}{{ a }} – {{ b }}{% else %}–{% endif %}</span>
+  <a class="plate" href="/equipes/{{ m.team_b.team_id }}">{{ team_b }}</a>
+</div>
 <dl class="match-facts">
   <div><dt>Statut</dt><dd>{{ status }}</dd></div>
   <div><dt>Heure</dt><dd>{{ when }}</dd></div>
@@ -13,11 +17,13 @@
   <div><dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd></div>
 </dl>
 {% if let Some(u) = user %}{% if u.staff && m.status != splat_db::MatchStatus::Unscheduled %}
-<p><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}/parties">Parties importées</a></p>
+<p class="actions"><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}/parties">Parties importées</a></p>
 {% endif %}{% endif %}
 {% include "match/score.html" %}
+<div class="columns">
 {% include "match/slots.html" %}
 {% include "match/postpone.html" %}
+</div>
 {% if !games.is_empty() %}
 {% call data::table("Manches") %}
   <thead><tr><th scope="col">Manche</th><th scope="col">Mode</th><th scope="col">Carte</th><th scope="col">Vainqueur</th></tr></thead>
@@ -37,13 +43,12 @@
 {% endcall %}
 {% endif %}
 <h2>Rosters</h2>
-<div class="match-rosters">
+<div class="columns">
 {% for r in rosters %}
 {% call ui::card() %}
-  <h3><a href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
-  <ul>{% for (uid, name, captain) in r.players %}<li><a href="/joueurs/{{ uid }}">{{ name }}</a>{% if *captain %} (capitaine){% endif %}</li>{% endfor %}</ul>
+  <h3><a class="name-link" href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
+  <ul class="players">{% for (uid, name, captain) in r.players %}<li{% if *captain %} class="is-captain"{% endif %}><a href="/joueurs/{{ uid }}"><span>{{ name }}</span>{% if *captain %}<small>Capitaine</small>{% endif %}</a></li>{% endfor %}</ul>
 {% endcall %}
 {% endfor %}
-</div>
 </div>
 {% endblock %}

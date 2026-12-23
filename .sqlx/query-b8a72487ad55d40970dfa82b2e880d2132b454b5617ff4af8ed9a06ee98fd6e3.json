@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.id from matches m join weeks w on w.id = m.week_id\n         where m.kind = 'preseason' and match_visible(m) and m.status in ('unscheduled', 'scheduled', 'in_progress')\n           and case when m.preseason_origin = 'free' then (select max(x.ends_at) from weeks x where x.division_id = m.division_id) else w.ends_at end < $1\n         order by w.ends_at, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b8a72487ad55d40970dfa82b2e880d2132b454b5617ff4af8ed9a06ee98fd6e3"
+}

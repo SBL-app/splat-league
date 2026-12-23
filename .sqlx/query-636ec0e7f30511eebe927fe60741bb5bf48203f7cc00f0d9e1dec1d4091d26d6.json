@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select organization_id, status as \"status: SeasonStatus\", first_monday as \"first_monday: SqlDate\",\n                  preseason_rounds, preseason_first_monday::text as \"preseason_first_monday\"\n           from seasons where id = $1 for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status: SeasonStatus",
+        "type_info": {
+          "Custom": {
+            "name": "season_status",
+            "kind": {
+              "Enum": [
+                "draft",
+                "registration",
+                "running",
+                "finished"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "first_monday: SqlDate",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "first_monday"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "preseason_rounds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "preseason_first_monday",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "636ec0e7f30511eebe927fe60741bb5bf48203f7cc00f0d9e1dec1d4091d26d6"
+}

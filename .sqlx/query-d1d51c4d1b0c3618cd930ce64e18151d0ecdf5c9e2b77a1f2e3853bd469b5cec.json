@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id from matches m where match_visible(m) and status in ('scheduled', 'in_progress', 'awaiting_validation')\n         and scheduled_at <= $1 and scheduled_at > $2 order by scheduled_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d1d51c4d1b0c3618cd930ce64e18151d0ecdf5c9e2b77a1f2e3853bd469b5cec"
+}

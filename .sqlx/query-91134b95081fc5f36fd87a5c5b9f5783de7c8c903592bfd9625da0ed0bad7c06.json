@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select preseason_rounds, preseason_first_monday::text as \"first_monday\", preseason_min_matches\n           from seasons where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "preseason_rounds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_rounds"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "first_monday",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "preseason_min_matches",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "preseason_min_matches"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      true
+    ]
+  },
+  "hash": "91134b95081fc5f36fd87a5c5b9f5783de7c8c903592bfd9625da0ed0bad7c06"
+}

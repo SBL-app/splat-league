@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from matches where week_id = $1 and preseason_origin is distinct from 'free'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "153cfa251064f04a1bac12cad4cf0023ddcda2fd0bfea768004c260103a7711e"
+}

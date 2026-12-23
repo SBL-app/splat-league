@@ -1,25 +1,44 @@
-//! Pré-saison (#27) : ronde suivante générée le lundi 00:00 (US 8), matchs « non joués » à l'échéance (US 11).
-//! Idempotentes par l'état en base : une ronde générée n'est plus due, un match « non joué » n'est plus repris.
+//! Pré-saison (SPEC §16) : brouillon de la semaine généré le lundi 00:00, matchs « non joués » à l'échéance (US 11).
+//! Idempotentes par l'état en base : une semaine avec un brouillon, même vide, n'est plus due ; un match « non joué »
+//! n'est plus repris. Le staff est prévenu par `preseason.draft_ready`, enfilé avec le brouillon.
 
-use splat_db::Error;
-use splat_db::preseason::{GenerateOpts, due_preseason_rounds, generate_preseason_round};
+use splat_db::preseason::{create_preseason, due_week_drafts, generate_due_draft, preseasons_to_create};
+use splat_db::preseason_placement::warn_unreachable_minimum;
 
 use super::JobCtx;
 
-pub async fn round(ctx: JobCtx) -> anyhow::Result<()> {
+pub async fn draft(ctx: JobCtx) -> anyhow::Result<()> {
     let mut failed = 0;
-    for (season, index) in due_preseason_rounds(&ctx.db, ctx.now).await? {
-        match generate_preseason_round(&ctx.db, season, index, GenerateOpts::default()).await {
-            Ok(r) => tracing::info!("pré-saison {season} : ronde {index} générée ({} match(s))", r.matches),
-            // Une génération concurrente (staff) est passée entre la lecture et l'écriture.
-            Err(Error::PreseasonRoundExists) => {}
+    for season in preseasons_to_create(&ctx.db, ctx.now).await? {
+        if let Err(e) = create_preseason(&ctx.db, season).await {
+            tracing::warn!("pré-saison {season} : création en échec : {e}");
+            failed += 1;
+        }
+    }
+    for (season, index) in due_week_drafts(&ctx.db, ctx.now).await? {
+        match generate_due_draft(&ctx.db, season, index, ctx.now).await {
+            Ok(Some(d)) if d.matches == 0 => {
+                tracing::warn!("pré-saison {season} : pas de brouillon en semaine {index} : {}", d.warnings.join(" ; "));
+            }
+            Ok(Some(d)) => tracing::info!("pré-saison {season} : brouillon de la semaine {index} ({} match(s))", d.matches),
+            // L'admin est passé entre la lecture et l'écriture, ou cette cause d'échec est déjà signalée au staff.
+            Ok(None) => {}
             Err(e) => {
-                tracing::warn!("pré-saison {season} : ronde {index} en échec : {e}");
+                tracing::warn!("pré-saison {season} : brouillon de la semaine {index} en échec : {e}");
                 failed += 1;
             }
         }
     }
-    anyhow::ensure!(failed == 0, "{failed} ronde(s) en échec");
+    anyhow::ensure!(failed == 0, "{failed} brouillon(s) en échec");
+    Ok(())
+}
+
+/// Après l'échéance et le brouillon : un match « non joué » ne compte plus parmi les matchs restants.
+pub async fn minimum(ctx: JobCtx) -> anyhow::Result<()> {
+    let warned = warn_unreachable_minimum(&ctx.db, ctx.now).await?;
+    if warned > 0 {
+        tracing::info!("pré-saison : {warned} équipe(s) ne peuvent plus atteindre le minimum de matchs");
+    }
     Ok(())
 }
 

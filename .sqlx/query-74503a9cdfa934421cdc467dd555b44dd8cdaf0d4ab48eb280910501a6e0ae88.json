@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct on (s.id) s.id, s.name, o.timezone, w.starts_at as \"debut: Ts\",\n                  case d.kind when 'division' then s.first_monday else s.preseason_first_monday end::text as \"lundi!\"\n           from seasons s join organizations o on o.id = s.organization_id\n           join divisions d on d.season_id = s.id join weeks w on w.division_id = d.id and w.index = 1\n           where s.organization_id = $1 order by s.id, d.kind = 'division' desc, w.starts_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "debut: Ts",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lundi!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "74503a9cdfa934421cdc467dd555b44dd8cdaf0d4ab48eb280910501a6e0ae88"
+}

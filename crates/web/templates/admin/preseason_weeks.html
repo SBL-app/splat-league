@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% import "components/admin.html" as nav %}
+{% block head %}<link rel="stylesheet" href="/admin-season.css">{% endblock %}
+{% block content %}
+{% let sid = overview.season.id %}
+{% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Pré-saison") %}
+{% call ui::page_header("Semaines de pré-saison", overview.season.name.as_str(), crumbs) %}{% endcall %}
+{% call nav::season_tabs(sid, "Semaines de pré-saison") %}{% endcall %}
+{% if let Some(m) = done %}<p class="notice" role="status">{{ m }}</p>{% endif %}
+{% if let Some((0, e)) = error %}{% call ui::form_error(message=e) %}{% endcall %}{% endif %}
+{% if !enabled %}
+{% call ui::empty_state() %}La pré-saison n'est pas activée. <a href="/admin/saisons/{{ sid }}#pre-saison">Activer la pré-saison</a>{% endcall %}
+{% else %}
+<p>Un brouillon et ses intentions restent réservés au staff. Rien n'est visible des joueurs, ni annoncé sur Discord, avant la publication.
+  <a href="/admin/saisons/{{ sid }}#pre-saison">Modifier la durée</a> · <a href="/admin/saisons/{{ sid }}/placement">Seeding et placement</a></p>
+{% if weeks.is_empty() %}
+<form method="post" action="/admin/saisons/{{ sid }}/pre-saison/semaines">
+  <p>Les semaines sont créées par le bot le premier lundi. Créez-les dès maintenant pour préparer leurs cartes.</p>
+  {% call ui::button() %}Créer les semaines{% endcall %}
+</form>
+{% endif %}
+{% for c in weeks %}
+{% let w = c.w %}
+{% let (label, variant) = c.badge() %}
+{% let base = format!("/admin/saisons/{}/pre-saison/semaines/{}", sid, w.index) %}
+<section class="card preseason-week" id="semaine-{{ w.index }}" aria-labelledby="titre-{{ w.index }}">
+  <h2 id="titre-{{ w.index }}">Semaine {{ w.index }} {% call data::status_badge(variant) %}{{ label }}{% endcall %}</h2>
+  <p class="preseason-reason">{{ c.starts }} → {{ c.ends }}{% if w.free_matches > 0 %} — {{ w.free_matches }} match(s) libre(s){% endif %}</p>
+  {% if let Some((n, e)) = error %}{% if *n == w.index %}{% call ui::form_error(message=e) %}{% endcall %}{% endif %}{% endif %}
+
+  <p>Cartes imposées : {% if w.maps_ready %}<strong>définies</strong>{% else %}<strong>à définir</strong>{% endif %} —
+    <a href="{{ base }}">{% if w.maps_ready %}Voir ou modifier{% else %}Définir{% endif %} les cartes de la semaine {{ w.index }}</a></p>
+
+  {% if !w.warnings.is_empty() %}
+  <div class="notice">
+    <strong>À vérifier</strong>
+    <ul>{% for m in w.warnings %}<li>{{ m }}{% if m.starts_with(preseason::UNSEEDED_WARNING) %} — <a href="/admin/saisons/{{ sid }}/placement?vue=avant">ajouter à la pré-saison</a>{% endif %}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if !w.matches.is_empty() %}
+  <ul class="list">
+    {% for m in w.matches %}
+    <li><span><strong>{{ m.team_a }}</strong> – <strong>{{ m.team_b }}</strong></span>
+      <span>{{ c.intent(m) }}</span>
+      {% if c.published() %}<span class="preseason-reason">{{ c.status(m) }}</span>{% endif %}</li>
+    {% endfor %}
+    {% if let Some((_, team)) = w.rest %}<li><span><strong>{{ team }}</strong></span> <span>Au repos</span></li>{% endif %}
+  </ul>
+  {% else if c.draft() %}<p>Aucun match proposé.</p>
+  {% endif %}
+
+  {% let teams = w.swappable() %}
+  {% if !teams.is_empty() %}
+  <form method="post" action="{{ base }}/echanger" class="inline-form preseason-swap">
+    {% for (name, text) in [("team_a", "Échanger"), ("team_b", "avec")] %}
+    <label>{{ text }}
+      <select name="{{ name }}" required>
+        <option value="">Équipe…</option>
+        {% for (id, team) in teams.iter() %}<option value="{{ id }}">{{ team }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    {% call ui::button(variant="secondary") %}Échanger{% endcall %}
+  </form>
+  {% if c.published() %}<p class="field-hint">Matchs à planifier seulement. Les matchs touchés sont remplacés : leurs créneaux proposés sont perdus, les joueurs sont retirés des anciens fils Discord et de nouveaux fils s'ouvrent.</p>{% endif %}
+  {% endif %}
+
+  {% if !c.published() && !w.over %}
+  <div class="preseason-actions">
+    {% if !w.matches.is_empty() %}
+    <div class="preseason-publish">
+      {% let label = format!("Publier la semaine {}", w.index) %}
+      {% if w.maps_ready %}
+      {% let dialog = format!("publier-{}", w.index) %}
+      {% let url = format!("{}/publier", base) %}
+      {% call ui::confirm(id=dialog, label=label, action=url) %}
+      <p><strong>Ce qui va se passer</strong></p>
+      <ul>
+        <li>{% if w.matches.len() == 1 %}Le match proposé devient visible{% else %}Les {{ w.matches.len() }} matchs proposés deviennent visibles{% endif %} des joueurs. Le bot ouvre leurs fils Discord et les annonce dans la minute.</li>
+        {% if let Some((_, team)) = w.rest %}<li>{{ team }} est annoncée au repos.</li>{% endif %}
+        {% if first_publication %}<li><strong>Le seeding de départ est figé.</strong></li>{% endif %}
+      </ul>
+      <p><strong>Encore possible ensuite</strong></p>
+      <ul>
+        <li>Échanger des équipes tant que leurs matchs ne sont pas planifiés.</li>
+        <li>Modifier les cartes tant qu'aucun match n'a commencé.</li>
+        {% if first_publication %}<li>Ajouter une équipe tardive au seeding.</li>{% endif %}
+      </ul>
+      <p><strong>Plus possible</strong></p>
+      <ul>
+        <li>Revenir au brouillon ou le refaire.</li>
+        {% if first_publication %}<li>Changer la place des équipes déjà dans le seeding de départ.</li>{% endif %}
+      </ul>
+      {% endcall %}
+      {% else %}
+      {% call ui::button(type="button", disabled=true) %}{{ label }}{% endcall %}
+      <p class="field-hint">Définissez d'abord les cartes de la semaine.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    <form method="post" action="{{ base }}/generer">
+      {% call ui::button(variant="secondary") %}{% if w.matches.is_empty() %}Générer le brouillon{% else %}Refaire le brouillon{% endif %}{% endcall %}
+    </form>
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

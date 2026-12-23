@@ -1,28 +1,33 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
+{% import "components/icon.html" as ic %}
+{% import "components/season.html" as season %}
 {% block content %}
-<div class="page-admin">
-{% call ui::page_header("Administration") %}{% endcall %}
-{% call ui::card() %}
-<p>Connecté en tant que {% if let Some(name) = user %}{{ name.name }}{% endif %}</p>
-{% if is_admin %}
-<ul>
-  <li><a href="/admin/organisation">Réglages de l'organisation</a></li>
-  <li><a href="/admin/saisons">Ligues et saisons</a></li>
-</ul>
+{% if let Some(u) = user %}
+{% let to_process = u.to_process.unwrap_or_default() %}
+{% let subtitle = format!("Connecté en tant que {}", u.name) %}
+{% call ui::page_header("Administration", subtitle.as_str()) %}{% endcall %}
+<nav class="cards" aria-label="Administration">
+  <a class="card card-link" href="/admin/a-traiter">{% call ic::icon("inbox", class="icon-accent") %}{% endcall %}
+    <span><strong>À traiter</strong>Litiges, décisions, mouvements et reports</span><b class="count{% if to_process > 0 %} icon-accent{% endif %}">{{ to_process }}</b></a>
+  {% if is_admin %}
+  <a class="card card-link" href="/admin/saisons">{% call ic::icon("trophy", class="icon-accent") %}{% endcall %}
+    <span><strong>Ligues et saisons</strong>Créer et régler une saison</span>{% call ic::icon("chevron") %}{% endcall %}</a>
+  <a class="card card-link" href="/admin/organisation">{% call ic::icon("sliders", class="icon-accent") %}{% endcall %}
+    <span><strong>Réglages de l'organisation</strong>Nom, fuseau, rôles Discord</span>{% call ic::icon("chevron") %}{% endcall %}</a>
+  {% endif %}
+</nav>
 {% endif %}
-<h2>Saisons en cours</h2>
-{% if seasons.is_empty() %}<p>Aucune saison en inscription ou en cours.</p>{% endif %}
-<ul>
-  {% for s in seasons %}
-  <li>
-    {% if is_admin %}<a href="/admin/saisons/{{ s.id }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}
-    ({{ s.status.label() }})
-    <ul>{% for d in s.divisions %}<li><a href="/divisions/{{ d.id }}">{{ d.name }}</a></li>{% endfor %}</ul>
-  </li>
-  {% endfor %}
-</ul>
-{% endcall %}
-</div>
+{% if seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison en inscription ou en cours.{% endcall %}{% endif %}
+{% for s in seasons %}
+<section>
+  <div class="section-head">
+    <h2>{{ s.name }}</h2>
+    {% call data::season_status_badge(s.status) %}{% endcall %}
+    {% if is_admin %}<a class="btn btn-primary" href="/admin/saisons/{{ s.id }}">Gérer la saison</a>{% endif %}
+  </div>
+  {% for d in s.divisions %}{% call season::division_row(d) %}{% endcall %}{% endfor %}
+</section>
+{% endfor %}
 {% endblock %}

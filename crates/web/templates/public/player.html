@@ -4,20 +4,20 @@
 {% block title %}{% if let Some(n) = p.in_game_name %}{{ n }}{% else %}{{ p.discord_username }}{% endif %}{% endblock %}
 {% block head %}<meta name="description" content="Profil de {{ p.discord_username }} : pseudos en jeu et équipes.">{% endblock %}
 {% block content %}
-<div class="page-player">
-{% call ui::page_header(p.discord_username.as_str(), "", crumbs) %}{% endcall %}
-<p>Pseudo en jeu : {% if let Some(n) = p.in_game_name %}<strong>{{ n }}</strong>{% else %}non déclaré{% endif %}</p>
-<h2>Équipes</h2>
-{% if p.seasons.is_empty() %}{% call ui::empty_state() %}Aucune équipe pour le moment.{% endcall %}{% else %}
+{% let declared = p.in_game_name.as_deref().unwrap_or("non déclaré") %}
+{% let subtitle = format!("Pseudo en jeu : {}", declared) %}
+{% call ui::page_header(p.discord_username.as_str(), subtitle.as_str(), crumbs) %}{% endcall %}
+{% if p.seasons.is_empty() %}<h2>Équipes</h2>
+{% call ui::empty_state() %}Aucune équipe pour le moment.{% endcall %}{% else %}
 {% call data::table("Saisons jouées") %}
   <thead><tr><th scope="col">Saison</th><th scope="col">Équipe</th><th scope="col">Division</th><th scope="col">Bilan</th></tr></thead>
   <tbody>
     {% for s in p.seasons %}
     <tr>
-      <td><a href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></td>
+      <td><a class="name" href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></td>
       <td><a href="/equipes/{{ s.team.team_id }}">{{ s.team.name }}</a></td>
       <td>{% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}–{% endif %}</td>
-      <td>{% if let Some(r) = s.standing %}rang {{ r.rank }}, {{ r.wins }} V – {{ r.losses }} D{% else %}–{% endif %}</td>
+      <td>{% if let Some(r) = s.standing %}<strong>Rang {{ r.rank }}</strong>, {{ r.wins }} V – {{ r.losses }} D{% else %}–{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
@@ -25,7 +25,6 @@
 {% endif %}
 {% if !history.is_empty() %}
 <h2>Pseudos en jeu</h2>
-<ul>{% for (name, since) in history %}<li>{{ name }} (depuis {{ since }})</li>{% endfor %}</ul>
+<div class="card"><ul class="list">{% for (name, since) in history %}<li><strong>{{ name }}</strong> depuis {{ since }}</li>{% endfor %}</ul></div>
 {% endif %}
-</div>
 {% endblock %}

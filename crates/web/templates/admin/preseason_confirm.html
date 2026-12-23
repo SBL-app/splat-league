@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block content %}
+{% let sid = overview.season.id %}
+{% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Durée de la pré-saison") %}
+{% call ui::page_header("Supprimer un brouillon ?", overview.season.name.as_str(), crumbs) %}{% endcall %}
+<p class="notice" role="alert">Ramener la pré-saison à {{ config.rounds }} semaine(s) supprime le brouillon non publié de la semaine {{ weeks }}, échanges compris. Rien n'a encore été modifié.</p>
+<form method="post" action="/admin/saisons/{{ sid }}/pre-saison" class="actions">
+  <input type="hidden" name="enabled" value="1">
+  <input type="hidden" name="rounds" value="{{ config.rounds }}">
+  <input type="hidden" name="first_monday" value="{{ config.first_monday }}">
+  <input type="hidden" name="min_matches" value="{% if let Some(m) = config.min_matches %}{{ m }}{% endif %}">
+  <input type="hidden" name="drop_drafts" value="1">
+  {% call ui::button(variant="danger") %}Supprimer le brouillon et modifier la durée{% endcall %}
+  <a class="btn btn-secondary" href="/admin/saisons/{{ sid }}#pre-saison">Annuler</a>
+</form>
+{% endblock %}

@@ -8,8 +8,8 @@
 | Version | Contenu |
 |---|---|
 | **v1** | Organisations, ligues, saisons, divisions, équipes, rosters, mouvements de joueurs, calendrier round-robin, planification, reports, pick/ban, saisie manuelle des scores, classement, site public, bot Discord, back-office staff. |
-| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels, pré-saison en rondes suisses et proposition de placement en divisions (§16). |
-| Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo, recherche globale (v1), application installable (PWA) et notifications push du navigateur, calendrier aller-retour. |
+| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels, pré-saison avec seeding du staff, matchs proposés et libres, et aide au placement en divisions (§16). |
+| Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo en saison régulière, recherche globale (v1), application installable (PWA) et notifications push du navigateur, calendrier aller-retour. |
 
 ## 2. Modèle du domaine
 
@@ -48,6 +48,8 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 
 - Les équipes s'inscrivent pendant une période d'inscription ; l'admin les **place manuellement** dans les divisions. Nombre de divisions et d'équipes par division libre.
 - Team durable : réinscription à chaque saison, option « reprendre le roster précédent » ; le roster d'une saison n'a aucune contrainte vis-à-vis de la précédente. Historique des saisons visible sur pages équipe et joueur.
+- **Fermeture automatique des inscriptions** (saison avec pré-saison, §16) : avec N semaines et un minimum de M matchs, elles ferment au début de la semaine N − max(M, 1) + 1 (lundi 00:00, fuseau de l'organisation). Une équipe inscrite pendant une semaine joue à partir de la suivante. Exemple : 4 semaines, 2 matchs → dernière inscription en semaine 2. La date est affichée aux capitaines et aux admins, et suit la durée et le minimum. Elle vaut pour une nouvelle équipe et pour une réinscription, pas pour les joueurs qui rejoignent une équipe inscrite. Le statut de la saison ne change pas. Sans pré-saison : inscriptions ouvertes jusqu'au démarrage de la saison.
+- **Inscription exceptionnelle** : après la fermeture, un admin crée un lien **à usage unique**, valable 7 jours, annulable, et sans effet une fois un calendrier de division généré. Mêmes exigences qu'une inscription habituelle.
 - Création d'équipe : un capitaine crée l'équipe sur le site, invite par lien ; le joueur se connecte via Discord, renseigne son pseudo en jeu, rejoint.
 
 ### Roster
@@ -98,6 +100,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
   - **imposées** : l'organisation fixe la carte de chaque manche ;
   - **pick/ban** : voir ci-dessous.
 - Liste de cartes par mode et par semaine configurable, avec option « toutes les cartes du jeu ».
+- **Génération facultative** des cartes imposées d'une semaine, pré-saison comprise : sept cartes au hasard parmi toutes celles du jeu, jamais deux fois la même. Les modes ne changent pas ; rien n'est enregistré avant la validation de l'admin.
 - Cartes et modes de Splatoon 3 : **liste statique dans le code**.
 
 ### Pick/ban
@@ -133,7 +136,7 @@ Salons visibles par tout le serveur ; seuls les fils de match sont privés.
 Commandes slash : inscription, voir son équipe, classement, changement de pseudo en jeu.
 Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
-**Tâches planifiées** : exécutées **dans le processus du bot** — annonce de début de semaine et fils de match, classement du lundi, validation automatique des scores (24 h), échéance de fin de semaine, relance du jeudi et rappel 1 h avant, rondes et échéance de la pré-saison. Chaque tâche est rejouable : un bot redémarré rattrape ce qu'il a manqué.
+**Tâches planifiées** : exécutées **dans le processus du bot** — annonce de début de semaine et fils de match, classement du lundi, validation automatique des scores (24 h), échéance de fin de semaine, relance du jeudi et rappel 1 h avant, brouillons et échéance de la pré-saison. Chaque tâche est rejouable : un bot redémarré rattrape ce qu'il a manqué.
 
 ## 12. Site web
 
@@ -146,15 +149,16 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ### Interface
 
-- **Identité** : nom affiché « Splatoon Baguette League » (« SBL » sur petit écran), logo SBL de l'ancien site, inchangé. Pied de page : « site non officiel, non affilié à Nintendo ».
-- **Direction visuelle** : identité de l'ancien site (fond très sombre, dégradé violet → cyan, police Outfit, podium or / argent / bronze) avec la sobriété de sendou.ink (tableaux denses, effets limités).
+- **Identité** : nom affiché « Splatoon Baguette League » (« SBL » sur petit écran), logo « SBL » en Big Shoulders Display, Citron vert. Pied de page : « site non officiel, non affilié à Nintendo ».
+- **Direction visuelle** : charte de la ligue (`docs/charte-graphique.md`) : violets et Citron vert, plaques inclinées, bandes diagonales dans les en-têtes, ni arrondi ni ombre. Elle remplace l'identité de l'ancien site.
 - **Thèmes** : clair et sombre, bascule dans la barre du haut ; sans choix, le thème suit la préférence du système. Le choix est mémorisé dans un cookie.
 - **Navigation** : barre en haut ; menu repliable sur mobile. Un lien n'apparaît que si sa page existe.
-- **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Police Outfit hébergée par le site, aucun service tiers de polices.
+- **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Polices Big Shoulders Display et Barlow hébergées par le site, aucun service tiers de polices.
 - **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
-- **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut colorés, fil d'Ariane (Saisons › Saison › Division), podium dans les classements.
+- **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut, fil d'Ariane (Saisons › Saison › Division).
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
+- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
 
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 
@@ -192,57 +196,84 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 
 ## 16. v2 — Pré-saison et placement
 
-Vocabulaire : `GLOSSARY.md`. Décision : `docs/adr/0002-preseason-rondes-suisses.md`.
+Vocabulaire : `GLOSSARY.md`. Décision : `docs/adr/0004-preseason-seeding-elo.md` (remplace l'ADR 0002, rondes suisses). Maquette : `docs/maquettes/seeding-preseason.html`.
 
-### Format
+### Principe
 
-- Pré-saison **optionnelle**, activée par saison, au début de la saison, **sans divisions** : toutes les équipes inscrites jouent dans un même classement, en **rondes suisses**.
-- Nombre de rondes fixé par l'admin ; ⌈log₂ N⌉ (minimum 1) est suggéré, N = nombre d'équipes.
-- **Une ronde par semaine**, avec la même planification et le même format de match (Bo7, pick/ban, §7 et §9) qu'un match normal. La ronde suivante est générée le lundi 00:00, même si des matchs de la précédente sont en retard ; le staff peut régénérer une ronde tant qu'aucun de ses matchs n'est planifié.
-- **Ni report ni rattrapage** (§8 ne s'applique pas) : un match non joué à la deadline passe au statut **« non joué »**, sans forfait ni sanction.
-- Matchs et résultats de pré-saison **publics** ; la phase « pré-saison » est disponible dans le filtre des statistiques.
+Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cette estimation, le staff fixe les divisions.
 
-### Appariement
+1. **Premier seeding** : l'admin ordonne toutes les équipes et coupe la liste en divisions provisoires.
+2. **Matchs** : proposés par l'outil entre équipes de niveau proche, et libres entre équipes volontaires. L'**Elo** évolue avec les résultats.
+3. **Second seeding** : l'admin part du classement Elo actuel, le compare au classement prévu, l'ajuste, puis valide les divisions.
 
-- **Ronde 1** : équipes ordonnées par division puis par classement final de la saison précédente ; les nouvelles équipes (sans historique) sont placées en fin de liste, dans un ordre aléatoire. Appariement haut contre bas.
-- **Rondes suivantes** : équipes au même bilan (nombre de victoires), **sans revanche** ; un groupe impair renvoie sa dernière équipe vers le groupe inférieur.
-- **Un bye au plus par équipe** quand N est impair ; il compte comme une **victoire 4-0**, mais pas comme un match joué.
+- Pré-saison **activée par défaut** à la création d'une saison, désactivable, avant la saison régulière. Quand il y en a une, elle est **obligatoire**. **4 semaines** par défaut, durée modifiable par saison (y compris en cours, sans déborder sur la saison régulière). Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; retirer une semaine qui a un brouillon demande une confirmation.
+- Les divisions provisoires servent de repère : elles ne séparent pas les équipes et n'engagent pas le placement final.
 
-### Classement suisse
+### Seeding
 
-| Critère | Règle |
-|---|---|
-| 1. Victoires | Bye compris ; match non joué : ni victoire ni défaite. |
-| 2. Buchholz | Somme des victoires des adversaires appariés, matchs joués **et** non joués compris ; un bye n'apporte aucun adversaire. |
-| 3. Différence de manches | Un bye compte 4-0. |
-| 4. Confrontation directe | Entre équipes encore à égalité. |
+- Un seul écran, une seule liste ordonnée de toutes les équipes. On y déplace les **équipes** et les **limites entre divisions** ; chaque division affiche son effectif. Le nombre de divisions et leurs tailles sont libres, et peuvent différer entre les deux seedings.
+- Préremplissage du premier seeding : division puis rang de la saison précédente. Les nouvelles équipes sont listées à part, à placer à la main.
+- Le premier seeding est **figé** à la publication de la première semaine de matchs. Une équipe inscrite ensuite y est ajoutée à la place choisie par l'admin et joue dès la semaine suivante. Cette place reste modifiable jusqu'à la publication du **premier match** de l'équipe (match libre compris, brouillon exclu), puis se fige. Les équipes du seeding initial ne bougent plus.
+- L'écran s'ouvre sur le seeding de départ, équipes à ajouter en tête (une seule ligne, quel que soit leur nombre), jusqu'à la publication de la **dernière semaine** (celle dont le numéro est la durée configurée), ou jusqu'à sa fin si elle n'est pas publiée ; ensuite, sur la répartition en divisions. La place d'une équipe tardive se corrige dans son détail.
+- Écriture réservée au rôle **admin** (inchangé).
 
-Égalité non tranchée : **rang partagé**, sans alerte staff ni match de départage (la pré-saison est indicative). Pas de points 3/0.
+### Matchs proposés
 
-### Roster
+- **Un match par équipe et par semaine**. L'outil apparie des équipes proches au classement Elo **actuel** : même division provisoire ou division voisine, jamais au-delà, en visant environ moitié-moitié. Près d'une limite, l'adversaire voisin est privilégié.
+- Chaque match porte une **intention**, visible du staff seulement : « confirmer le niveau » (même zone) ou « tester la limite » (zones différentes, écart élargi compris).
+- **Pas de revanche** parmi les matchs proposés ; une rencontre libre déjà jouée compte comme une rencontre.
+- Si aucun appariement ne respecte ces règles, l'écart de division est élargi, et le staff en est averti.
+- Nombre impair : une équipe est au **repos**, choisie sans tenir compte du classement parmi celles qui se sont le moins reposées. Aucune équipe n'a un second repos tant que toutes n'en ont pas eu un, quitte à élargir l'écart de division. Seule exception : si aucun appariement n'est possible autrement, un second repos est anticipé et le staff en est averti. Un repos ne rapporte rien.
+- La semaine est d'abord un **brouillon** : généré le lundi 00:00, le staff est prévenu, l'admin échange des adversaires s'il le souhaite, puis **publie**. Rien n'est visible des joueurs avant. La publication exige les cartes de la semaine ; elle ouvre les fils Discord et annonce les matchs.
+- Après publication, l'admin peut encore échanger des adversaires tant que les matchs concernés ne sont **pas planifiés**. Ces matchs sont remplacés : leurs créneaux proposés sont perdus, l'annonce est corrigée, les joueurs des deux équipes sont retirés des anciens fils, de nouveaux fils s'ouvrent. Une personne invitée à la main par le staff reste dans l'ancien fil : le bot ne peut pas lister les membres d'un fil.
 
-- Mouvements **libres et sans quota** pendant la pré-saison (§5), avec un minimum de **4 joueurs** (déjà implémenté : `RosterPhase::Locked` dans `crates/core/src/roster.rs`). Une équipe à moins de 4 joueurs n'entre pas en pré-saison.
+### Matchs libres
 
-### Pré-saison obligatoire et éligibilité
+- Un capitaine défie n'importe quelle équipe de la pré-saison ; un capitaine adverse accepte. **Aucune limite** de nombre, de niveau ni de revanche, aucune validation du staff. Après un refus, la même équipe attend **24 h** avant de redéfier la même adversaire (l'inverse reste possible) ; un défi relancé dans les 24 h après une annulation ne renvoie pas de message privé si l'adversaire en a déjà reçu un.
+- Même déroulé qu'un match proposé : créneau, fil Discord, score validé par l'adversaire. Il compte autant pour l'Elo et pour le minimum de matchs.
+- Échéance : fin de la pré-saison.
 
-- Option **pré-saison obligatoire** pour accéder à la saison régulière, avec un **minimum de matchs joués** (⌈rondes / 2⌉ par défaut). Les byes et les matchs non joués ne comptent pas.
-- **Forçage d'éligibilité** par l'admin, équipe par équipe : contourne le minimum de matchs, **pas** le minimum de 4 joueurs.
-- Motif d'inéligibilité affiché tel quel dans l'écran de placement (ex. « 1 match joué sur 3 requis »).
+### Règles de match
 
-### Proposition de placement
+- **Bo7**, **cartes imposées** par l'organisation pour chaque semaine. **Pas de pick/ban** en pré-saison. Un match libre utilise les cartes de la semaine où il est accepté.
+- **Ni report ni rattrapage** (§8 ne s'applique pas). Un match non joué à l'échéance passe au statut « non joué » : ni forfait, ni sanction, aucun effet sur l'Elo ; il est signalé au staff.
 
-- L'admin fixe le nombre de divisions et la taille de chacune. La proposition remplit D1, puis D2…, dans l'ordre du classement suisse.
-- Deux colonnes hors divisions : **« à placer »** (éligibles sans match joué) et **« non éligible »** (avec la raison).
-- L'admin ajuste (glisser-déposer) puis **valide** : **jamais de placement automatique sans validation**. La validation crée les inscriptions en division de la saison régulière ; elle n'oppose aucune règle d'éligibilité ni de taille de division à l'admin, sa seule limite dure est le roster minimum.
-- Sélectionner une équipe affiche son rang suisse, son bilan V-D, son Buchholz, sa différence de manches, la division et le classement final de sa saison précédente, son roster actuel et ses matchs de pré-saison (ronde, adversaire avec son rang suisse et sa division précédente, score, statut joué / non joué / bye, détail des manches).
+### Elo
+
+- Point de départ : la place dans le premier seeding.
+- **Recalculé sur l'ensemble des matchs** après chaque score validé ou corrigé, sans dépendre de leur ordre : battre une équipe qui perd ensuite partout perd de sa valeur.
+- **Le score compte, manche par manche** : un 4-0 pèse plus qu'un 4-3. Une défaite serrée contre une équipe nettement plus forte peut faire monter.
+- À **deux divisions provisoires d'écart ou plus**, un match où la favorite fait au moins aussi bien que prévu ne change pas l'Elo ; il reste compté comme match joué. Une victoire moins nette que prévu fait baisser la favorite.
+- L'Elo ne quitte pas la pré-saison : il ne sert ni au classement de la saison régulière, ni d'une saison à l'autre.
+
+### Second seeding
+
+- La **répartition en divisions** s'ouvre à la publication de la dernière semaine, ou à la fin de cette semaine si elle n'a jamais été publiée, même s'il reste des matchs à jouer (leur nombre est affiché). Avant, le classement et les comparaisons sont en lecture seule et le serveur refuse l'écriture. Allonger la durée ensuite la referme, sans effacer ce qui est enregistré. Une équipe hors seeding peut alors être placée directement dans une division. Elle peut aussi encore être ajoutée au premier seeding : ses matchs libres ne comptent dans l'Elo qu'à cette condition. Sans pré-saison, le placement est toujours ouvert.
+- La répartition enregistrée reste modifiable jusqu'à la génération des calendriers ; elle ne démarre pas la saison.
+- L'écran part du **classement actuel** (Elo), avec un bouton pour repartir du **classement prévu**.
+- Pour chaque équipe : place et division prévues, place actuelle, écart. En la sélectionnant : tous ses matchs, avec les **résultats inattendus** d'abord (victoire contre une équipe prévue au-dessus, défaite contre une équipe prévue en dessous), leur score, la semaine et l'origine (proposé ou libre).
+- **Jamais de placement sans validation.** La validation crée les divisions manquantes et y inscrit les équipes. Seule limite dure : le roster minimum.
+
+### Roster et éligibilité
+
+- Mouvements **libres et sans quota** pendant la pré-saison (§5), avec un minimum de **4 joueurs**. Une équipe à moins de 4 joueurs n'entre pas en pré-saison.
+- Accès à la saison régulière : un minimum de matchs joués, réglable (⌈semaines / 2⌉ par défaut). Les repos et les matchs non joués ne comptent pas.
+- **Forçage d'éligibilité** par l'admin, équipe par équipe : contourne le minimum de matchs, pas le minimum de 4 joueurs. Le motif d'inéligibilité est affiché tel quel dans l'écran de seeding.
+- **Minimum hors d'atteinte** : quand les matchs qui restent à jouer (proposés, ou libres déjà acceptés) ne suffisent plus (repos, match non joué), le staff et les capitaines sont prévenus, une seule fois par équipe. L'équipe peut jouer un match libre ; sinon le staff décide par le forçage. Calculé seulement sur les semaines publiées, et le message aux capitaines ne dit rien du seeding ni de l'Elo.
+- **Joueur lié à SplatNet**, si l'organisation l'exige (§13) : vérifié à l'inscription, il sert dès la pré-saison. Le déliage du dernier joueur lié alerte aussi pendant les inscriptions.
+
+### Visibilité
+
+- **Public** : matchs publiés, équipe au repos d'une semaine publiée, résultats, statistiques (filtre « pré-saison »).
+- **Staff et admin seulement** : seeding, divisions provisoires, Elo, brouillons, intentions. **Aucun classement de pré-saison n'est public**, pour éviter qu'on cherche à le biaiser. L'ordre des deux équipes d'un match proposé (A et B) ne dépend donc pas de leur classement, le choix de l'équipe au repos non plus.
 
 ### Données
 
-- **Conteneur de pré-saison** : une ligne de `divisions` avec `kind = 'preseason'` et `rank = 0` (au plus une par saison), non classée et non affichée comme une division ; elle porte les semaines et les matchs de la pré-saison, ce qui réutilise la planification, le pick/ban et l'import.
-- **Byes** : table dédiée `preseason_byes` (un bye n'a pas d'adversaire, ce n'est pas une ligne de `matches`).
-- **Dates** : `seasons.first_monday` reste le premier lundi de la **saison régulière** ; la pré-saison a sa propre colonne `preseason_first_monday`, antérieure.
-- Configuration de saison : pré-saison activée, nombre de rondes, pré-saison obligatoire, minimum de matchs ; forçage d'éligibilité par équipe.
+- **Conteneur de pré-saison** : une ligne de `divisions` avec `kind = 'preseason'` et `rank = 0` (au plus une par saison), qui porte les semaines et les matchs.
+- `seasons.first_monday` reste le premier lundi de la **saison régulière** ; la pré-saison a sa colonne `preseason_first_monday`, antérieure.
+- Migrations en ajout seulement.
 
 ### Hors scope
 
-Placement entièrement automatique, montée/descente entre saisons, report et rattrapage en pré-saison.
+Placement automatique sans validation, montée/descente entre saisons, Elo en saison régulière.
+
