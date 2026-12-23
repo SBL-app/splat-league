@@ -19,6 +19,7 @@ use splat_db::preseason::{
     PreseasonConfig, create_preseason, generate_week_draft, publish_week, set_preseason_config, swap_teams,
 };
 use splat_db::preseason_challenges::{accept_challenge, cancel_challenge, create_challenge};
+use splat_db::preseason_placement::warn_unreachable_minimum;
 use splat_db::seeding::save_first_seeding;
 use splat_db::slots::propose_slot;
 use uuid::Uuid;
@@ -478,7 +479,7 @@ async fn nouvelle_duree_annoncee_dans_le_fil_des_matchs_libres(db: sqlx::PgPool)
     accept_challenge(&w.s.db, w.challenge().await, w.caps[1], at(NOW)).await.unwrap();
     handle_accepted(&w.env, &w.fake, &w.event("challenge.accepted").await).await.unwrap();
     let season: Uuid = sqlx::query_scalar("select id from seasons").fetch_one(&w.s.db).await.unwrap();
-    let config = PreseasonConfig { rounds: 4, first_monday: "2027-01-04".into(), required: false, min_matches: None };
+    let config = PreseasonConfig { rounds: 4, first_monday: "2027-01-04".into(), min_matches: None };
     set_preseason_config(&w.s.db, season, Some(&config), false, at(NOW)).await.unwrap();
     let posts = w.fake.0.lock().unwrap().posts.len();
     w.events().await;
@@ -487,6 +488,37 @@ async fn nouvelle_duree_annoncee_dans_le_fil_des_matchs_libres(db: sqlx::PgPool)
     assert_eq!(log.posts.len(), posts + 1);
     let (thread, text, _) = log.posts.last().unwrap();
     assert!(thread == "901" && text.contains("au plus tard le dimanche 31 janvier"), "{text}");
+}
+
+/// Le staff, puis le capitaine en privé, sans un mot du seeding ni de l'Elo.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn minimum_hors_d_atteinte_annonce_au_staff_et_au_capitaine(db: sqlx::PgPool) {
+    let w = world(db).await;
+    sqlx::query("update organizations set staff_channel_id = '900', staff_role_id = '800'").execute(&w.s.db).await.unwrap();
+    // Semaines 1 et 2 passées sans match : il n'en reste qu'une pour un minimum de 2.
+    assert_eq!(warn_unreachable_minimum(&w.s.db, at("2027-01-18T12:00:00Z")).await.unwrap(), 2);
+    w.events().await;
+    w.events().await;
+    {
+        let log = w.fake.0.lock().unwrap();
+        assert_eq!((log.posts.len(), log.dms.len()), (2, 2), "une fois par équipe");
+        let (channel, staff, _) = log.posts.iter().find(|p| p.1.contains("Pieuvres")).unwrap();
+        assert!(channel == "900" && staff.contains("minimum de 2 match(s)") && staff.contains("éligibilité"), "{staff}");
+        let (_, text) = log.dms.iter().find(|d| d.0 == "100").unwrap();
+        assert!(text.contains(&format!("/mon-equipe/inscription/{}#matchs-libres", w.teams[0])), "{text}");
+        for secret in ["seeding", "elo", "brouillon", "division", "éligibilité"] {
+            assert!(!text.to_lowercase().contains(secret), "{secret} : {text}");
+        }
+    }
+    // Signalée une fois la pré-saison finie : plus de match libre à proposer.
+    sqlx::query("update season_teams set preseason_min_warned_at = null").execute(&w.s.db).await.unwrap();
+    warn_unreachable_minimum(&w.s.db, at("2027-01-25T12:00:00Z")).await.unwrap();
+    w.events().await;
+    let log = w.fake.0.lock().unwrap();
+    assert!(
+        log.dms.len() == 4
+            && log.dms[2..].iter().all(|d| d.1.contains("terminée") && !d.1.contains("match libre") && !d.1.contains("comptés"))
+    );
 }
 
 /// 18 matchs aux noms longs, panne au deuxième message : la reprise ne répète ni le premier ni aucun match.

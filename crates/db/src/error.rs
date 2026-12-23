@@ -69,6 +69,10 @@ pub enum Error {
 
     #[error("inscriptions closes")]
     RegistrationClosed,
+    #[error("les inscriptions sont encore ouvertes : un lien exceptionnel ne sert qu'après leur fermeture")]
+    RegistrationStillOpen,
+    #[error("lien d'inscription invalide, expiré, annulé ou déjà utilisé")]
+    InvalidRegistrationLink,
     #[error("nom d'équipe déjà pris : {0}")]
     TeamNameTaken(String),
     #[error("le nom d'équipe doit faire 2 à 32 caractères")]

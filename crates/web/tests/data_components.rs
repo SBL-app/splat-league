@@ -37,7 +37,7 @@ fn badges_de_statut_pour_toutes_les_valeurs() {
     use SeasonStatus::*;
     for (s, label, tone) in [
         (Draft, "en préparation", "neutral"),
-        (Registration, "inscriptions ouvertes", "info"),
+        (Registration, "inscriptions", "info"),
         (Running, "en cours", "success"),
         (Finished, "terminée", "neutral"),
     ] {

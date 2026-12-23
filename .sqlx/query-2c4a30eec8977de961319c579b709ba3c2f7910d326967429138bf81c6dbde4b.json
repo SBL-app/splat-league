@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status)\n           values ($1, $2, $3, $4, $5, 'draft')\n           returning id, organization_id, league_id, name, status as \"status: _\", first_monday as \"first_monday: _\",\n                     catchup_weeks, created_at as \"created_at: _\"",
+  "query": "insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,\n                                preseason_rounds, preseason_first_monday, preseason_required)\n           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)\n           returning id, organization_id, league_id, name, status as \"status: _\", first_monday as \"first_monday: _\",\n                     catchup_weeks, created_at as \"created_at: _\"",
   "describe": {
     "columns": [
       {
@@ -110,6 +110,7 @@
         "Uuid",
         "Text",
         "Date",
+        "Int4",
         "Int4"
       ]
     },
@@ -124,5 +125,5 @@
       false
     ]
   },
-  "hash": "25cd0febcf2a48f56618d4f5e5212b05a2d92e668fa3169243314919133df995"
+  "hash": "2c4a30eec8977de961319c579b709ba3c2f7910d326967429138bf81c6dbde4b"
 }

@@ -1,6 +1,9 @@
 //! Éligibilité à la saison régulière après la pré-saison.
 
+use jiff::Timestamp;
+
 use crate::roster::{ROSTER_MIN, meets_roster_minimum};
+use crate::time::{TimeError, build_season_weeks};
 
 #[derive(Debug, Clone, Copy)]
 pub struct EligibilityInput {
@@ -9,7 +12,7 @@ pub struct EligibilityInput {
     pub roster_size: i64,
     /// Matchs de pré-saison réellement joués, repos et matchs non joués exclus par l'appelant.
     pub played_matches: i64,
-    /// 0 = pré-saison non obligatoire : aucun minimum.
+    /// 0 = aucun minimum.
     pub min_matches: i64,
     /// Forçage d'éligibilité par l'admin : ne contourne que `NotEnoughMatches`.
     pub forced: bool,
@@ -40,9 +43,18 @@ pub enum EligibilityError {
     Negative,
 }
 
-/// Minimum de matchs joués par défaut quand la pré-saison est obligatoire : ⌈semaines / 2⌉.
+/// Minimum de matchs joués par défaut : ⌈semaines / 2⌉.
 pub fn default_min_preseason_matches(weeks: usize) -> usize {
     weeks.div_ceil(2)
+}
+
+/// Fermeture des inscriptions : lundi 00:00 (fuseau `tz`) de la semaine N − max(M, 1) + 1. Une équipe inscrite pendant une
+/// semaine joue à partir de la suivante : il lui en reste alors assez pour atteindre le minimum M.
+pub fn registration_closes_at(first_monday: &str, weeks: i32, min_matches: i64, tz: &str) -> Result<Timestamp, TimeError> {
+    let bounds = build_season_weeks(first_monday, weeks, 0, tz)?;
+    // `min_matches` ≤ `weeks` (CHECK en base).
+    let index = bounds.len().saturating_sub(min_matches.max(1) as usize);
+    Ok(bounds[index].starts_at)
 }
 
 /// Ordre d'évaluation : `NotRegistered` → `RosterBelowMin` → `NotEnoughMatches`.
@@ -117,6 +129,23 @@ mod tests {
     #[test]
     fn minimum_par_defaut() {
         assert_eq!([3, 4, 5].map(default_min_preseason_matches), [2, 2, 3]);
+    }
+
+    #[test]
+    fn fermeture_des_inscriptions() {
+        let closes = |weeks, min| registration_closes_at("2027-01-04", weeks, min, "Europe/Paris").unwrap().to_string();
+        // Lundis 00:00 à Paris : semaine 1 = 4 janvier, 2 = 11, 3 = 18, 4 = 25.
+        assert_eq!(closes(3, 2), "2027-01-10T23:00:00Z");
+        assert_eq!(closes(4, 2), "2027-01-17T23:00:00Z");
+        assert_eq!(closes(4, 3), "2027-01-10T23:00:00Z");
+        assert_eq!(closes(4, 0), "2027-01-24T23:00:00Z", "M = 0 : comme 1");
+        assert_eq!(closes(4, 1), closes(4, 0));
+        assert_eq!(closes(4, 4), "2027-01-03T23:00:00Z", "M = N : avant la semaine 1");
+        // Heure d'été le 28 mars, heure d'hiver le 31 octobre : toujours minuit à Paris.
+        let summer = registration_closes_at("2027-03-15", 4, 2, "Europe/Paris").unwrap();
+        assert_eq!(summer.to_string(), "2027-03-28T22:00:00Z");
+        let winter = registration_closes_at("2027-10-18", 4, 2, "Europe/Paris").unwrap();
+        assert_eq!(winter.to_string(), "2027-10-31T23:00:00Z");
     }
 
     #[test]

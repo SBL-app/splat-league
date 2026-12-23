@@ -151,7 +151,7 @@ async fn read(res: Response<Body>) -> (StatusCode, String) {
 }
 
 /// Dates lointaines : une semaine finie n'accepte plus de brouillon, le test ne doit pas dépendre du jour.
-const CONFIG: &str = "enabled=1&rounds=2&first_monday=2098-12-01&required=1&min_matches=";
+const CONFIG: &str = "enabled=1&rounds=2&first_monday=2098-12-01&min_matches=";
 
 /// Cartes imposées d'une semaine, telles que le formulaire les envoie.
 fn maps() -> String {
@@ -286,11 +286,10 @@ async fn configuration_et_semaines(db: PgPool) {
     assert!(c.get(&config, &c.admin).await.1.contains("Semaine 3"));
     // Semaine 3 en brouillon : retirée seulement après confirmation.
     assert_eq!(c.post(&format!("{weeks}/3/generer"), &c.admin, "").await.0, StatusCode::SEE_OTHER);
-    let shorter = "enabled=1&rounds=2&first_monday=2098-12-01&required=1&min_matches=1";
+    let shorter = "enabled=1&rounds=2&first_monday=2098-12-01&min_matches=1";
     let (st, html) = c.post(&config, &c.admin, shorter).await;
     assert!(st == StatusCode::CONFLICT && html.contains("brouillon non publié de la semaine 3"), "{html}");
-    for field in [r#"name="rounds" value="2""#, r#"name="required" value="1""#, r#"name="min_matches" value="1""#, "drop_drafts"]
-    {
+    for field in [r#"name="rounds" value="2""#, r#"name="min_matches" value="1""#, "drop_drafts"] {
         assert!(html.contains(field), "{field}");
     }
     assert!(c.get(&config, &c.admin).await.1.contains("Semaine 3"), "rien ne change avant");

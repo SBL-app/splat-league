@@ -375,7 +375,7 @@ async fn premier_seeding(db: PgPool) {
 
     let save = async |order: &[Uuid], sizes: &[usize]| save_first_seeding(&s.db, season, order, sizes, None).await;
     assert!(matches!(save(&now, &[4]).await, Err(Error::PreseasonNotEnabled)));
-    let config = PreseasonConfig { rounds: 2, first_monday: "2027-01-04".into(), required: false, min_matches: None };
+    let config = PreseasonConfig { rounds: 2, first_monday: "2027-01-04".into(), min_matches: None };
     set_preseason_config(&s.db, season, Some(&config), false, at(S1)).await.unwrap();
     for (order, sizes) in [(&now[..], &[3][..]), (&now[..], &[4, 0]), (&[now[0], now[0]], &[2]), (&[], &[])] {
         assert!(matches!(save(order, sizes).await, Err(Error::InvalidSetting(_))), "{sizes:?}");
@@ -513,7 +513,7 @@ async fn match_libre_garde_quand_le_brouillon_est_refait_echange_ou_publie(db: P
 async fn match_libre_garde_quand_la_configuration_change(db: PgPool) {
     let (s, season, _, free) = week_with_free_match(db).await;
     // Premier lundi figé, désactivation refusée ; la durée, elle, change (voir plus bas).
-    let config = PreseasonConfig { rounds: 2, first_monday: "2027-01-11".into(), required: false, min_matches: None };
+    let config = PreseasonConfig { rounds: 2, first_monday: "2027-01-11".into(), min_matches: None };
     for c in [Some(&config), None] {
         assert!(matches!(set_preseason_config(&s.db, season, c, false, at(S1)).await, Err(Error::InvalidSetting(_))));
     }
@@ -672,7 +672,7 @@ async fn duree_modifiable_en_cours(db: PgPool) {
         .await
         .unwrap();
     let resize = async |rounds, now| {
-        let c = PreseasonConfig { rounds, first_monday: "2027-01-04".into(), required: false, min_matches: None };
+        let c = PreseasonConfig { rounds, first_monday: "2027-01-04".into(), min_matches: None };
         set_preseason_config(&s.db, season, Some(&c), false, at(now)).await.map_err(|e| e.to_string())
     };
     let deadline = async || splat_db::public::match_page(&s.db, free).await.unwrap().unwrap().deadline.to_jiff();
@@ -706,7 +706,7 @@ async fn duree_modifiable_en_cours(db: PgPool) {
     assert!(resize(2, S1).await.unwrap_err().contains("le brouillon de la semaine 3 serait supprimé"));
     assert_eq!((s.count(weeks).await, s.count("select count(*) from slot_proposals where status = 'open'").await), (4, 2));
     sqlx::query("update matches set nudge_sent_at = now() where id = $1").bind(free).execute(&s.db).await.unwrap();
-    let c = PreseasonConfig { rounds: 2, first_monday: "2027-01-04".into(), required: false, min_matches: None };
+    let c = PreseasonConfig { rounds: 2, first_monday: "2027-01-04".into(), min_matches: None };
     set_preseason_config(&s.db, season, Some(&c), true, at(S1)).await.unwrap();
     assert_eq!(s.count("select count(*) from matches where nudge_sent_at is not null").await, 1, "réduction : relance gardée");
     assert_eq!((s.count(weeks).await, deadline().await), (2, at("2027-01-17T22:59:59.999Z")));
@@ -727,7 +727,7 @@ async fn duree_modifiable_en_cours(db: PgPool) {
 #[sqlx::test]
 async fn premier_lundi_deplace_avant_tout_match(db: PgPool) {
     let (s, season, _) = seeded(db, &[4], 2).await;
-    let c = PreseasonConfig { rounds: 3, first_monday: "2027-01-11".into(), required: false, min_matches: None };
+    let c = PreseasonConfig { rounds: 3, first_monday: "2027-01-11".into(), min_matches: None };
     set_preseason_config(&s.db, season, Some(&c), false, at(S1)).await.unwrap();
     let w = preseason_weeks(&s.db, season, at(S1)).await.unwrap();
     assert_eq!(w.iter().map(|w| w.maps_ready).collect::<Vec<_>>(), [true, true, false]);

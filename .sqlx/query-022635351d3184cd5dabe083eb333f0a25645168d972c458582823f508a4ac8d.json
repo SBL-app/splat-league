@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id\n         where re.user_id = $1 and re.left_at is null and s.status = 'running'",
+  "query": "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id\n         where re.user_id = $1 and re.left_at is null and s.status in ('registration', 'running')",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "8cb64062da3386089ae8c65c506533ce4231164ce6a019498d42357fe355f15d"
+  "hash": "022635351d3184cd5dabe083eb333f0a25645168d972c458582823f508a4ac8d"
 }

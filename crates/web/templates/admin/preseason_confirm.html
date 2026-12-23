@@ -9,7 +9,6 @@
   <input type="hidden" name="enabled" value="1">
   <input type="hidden" name="rounds" value="{{ config.rounds }}">
   <input type="hidden" name="first_monday" value="{{ config.first_monday }}">
-  {% if config.required %}<input type="hidden" name="required" value="1">{% endif %}
   <input type="hidden" name="min_matches" value="{% if let Some(m) = config.min_matches %}{{ m }}{% endif %}">
   <input type="hidden" name="drop_drafts" value="1">
   {% call ui::button(variant="danger") %}Supprimer le brouillon et modifier la durée{% endcall %}

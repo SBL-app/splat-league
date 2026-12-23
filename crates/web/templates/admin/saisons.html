@@ -38,6 +38,7 @@
       <option value="2"{% if form.catchup_weeks == "2" %} selected{% endif %}>2</option>
     </select>
   </label>
+  <label><input type="checkbox" name="preseason" value="1"{% if form.preseason.is_some() %} checked{% endif %}> Pré-saison obligatoire de {{ splat_db::preseason::PRESEASON_DEFAULT_WEEKS }} semaines, juste avant le premier lundi (réglable ensuite)</label>
   <button type="submit">Créer la saison</button>
 </form>
 {% endif %}

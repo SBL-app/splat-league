@@ -27,14 +27,14 @@ pub async fn link_nintendo(db: &Db, key: &[u8], user_id: Uuid, session_token: &s
     Ok(())
 }
 
-/// Déliage : suppression immédiate du jeton. Renvoie les équipes de saisons en cours du joueur qui n'ont plus aucun
-/// joueur lié (alerte capitaine + staff par [`enqueue_teams_without_link`] si l'import est obligatoire, sans blocage).
+/// Déliage : suppression immédiate du jeton. Renvoie les équipes du joueur, saisons en inscription (pré-saison comprise) ou en
+/// cours, qui n'ont plus aucun joueur lié (alerte capitaine + staff par [`enqueue_teams_without_link`] si l'import est obligatoire, sans blocage).
 /// Un second déliage (rien à supprimer) n'alerte pas de nouveau.
 pub async fn unlink_nintendo(db: &Db, user_id: Uuid) -> Result<Vec<Uuid>> {
     let mut tx = db.begin().await?;
     let mine = sqlx::query_scalar!(
         "select re.season_team_id from roster_entries re join seasons s on s.id = re.season_id
-         where re.user_id = $1 and re.left_at is null and s.status = 'running'",
+         where re.user_id = $1 and re.left_at is null and s.status in ('registration', 'running')",
         user_id
     )
     .fetch_all(&mut *tx)

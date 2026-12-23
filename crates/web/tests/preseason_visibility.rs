@@ -140,6 +140,9 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
     create_challenge(&s.db, teams[1], teams[0], captains[1], now).await.unwrap();
     let (invite, _) = splat_db::teams::create_invite(&s.db, teams[0], captains[0], now).await.unwrap();
     let staff = s.user("staff").await;
+    // Créé la semaine prochaine, inscriptions fermées.
+    let later = now + jiff::SignedDuration::from_hours(8 * 24);
+    let link = splat_db::teams::create_registration_link(&s.db, season, staff, later).await.unwrap();
     let team: Uuid =
         sqlx::query_scalar("select team_id from season_teams where id = $1").bind(teams[0]).fetch_one(&s.db).await.unwrap();
 
@@ -157,6 +160,7 @@ async fn donnees_reservees_absentes_de_toutes_les_pages(db: sqlx::PgPool) {
         ("/mon-equipe/reinscription/{team_id}", format!("/mon-equipe/reinscription/{team}"), Reinscription),
         ("/mon-equipe/inscription/{id}", format!("/mon-equipe/inscription/{}", teams[0]), Membre),
         ("/invitations/{token}", format!("/invitations/{invite}"), Connecte),
+        ("/inscriptions/{token}", format!("/inscriptions/{link}"), Connecte),
         ("/admin", "/admin".into(), Staff),
         ("/admin/a-traiter", "/admin/a-traiter".into(), Staff),
         ("/admin/organisation", "/admin/organisation".into(), Admin),

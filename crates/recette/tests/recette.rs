@@ -188,7 +188,7 @@ async fn preparer(db: &PgPool, d1: [&str; 4]) -> Saison {
     let season: Uuid = sqlx::query_scalar("select id from seasons").fetch_one(db).await.unwrap();
     let me = standings::upsert_discord_user(db, "123456789012345678", "proprio").await.unwrap();
     players::declare_in_game_name(db, me, "Proprio#1234", t0).await.unwrap();
-    let mine = teams::create_team_for_season(db, season, "Équipe du proprio", me, t0).await.unwrap().season_team_id;
+    let mine = teams::create_team_for_season(db, season, "Équipe du proprio", me, None, t0).await.unwrap().season_team_id;
     let (token, _) = teams::create_invite(db, mine, me, t0).await.unwrap();
     for p in ["Libre1#0081", "Libre2#0082", "Libre3#0083"] {
         r::rejoindre(&rec, &format!("http://localhost:3000/invitations/{token}"), p, t0).await.unwrap();
@@ -410,7 +410,7 @@ async fn pre_saison_complete() {
         assert_eq!(compte(db, "select (first_monday - preseason_first_monday)::bigint from seasons").await, 21);
         let me = standings::upsert_discord_user(db, "123456789012345678", "proprio").await.unwrap();
         players::declare_in_game_name(db, me, "Proprio#1234", t0).await.unwrap();
-        let mine = teams::create_team_for_season(db, season, "Mon équipe", me, t0).await.unwrap().season_team_id;
+        let mine = teams::create_team_for_season(db, season, "Mon équipe", me, None, t0).await.unwrap().season_team_id;
         let (token, _) = teams::create_invite(db, mine, me, t0).await.unwrap();
         for p in ["Libre1#0081", "Libre2#0082", "Libre3#0083"] {
             r::rejoindre(&rec, &token, p, t0).await.unwrap();

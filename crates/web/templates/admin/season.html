@@ -22,21 +22,46 @@
 <section class="preseason-admin" aria-labelledby="pre-saison">
   <h2 id="pre-saison">Pré-saison</h2>
   <form method="post" action="/admin/saisons/{{ sid }}/pre-saison" class="stack">
-    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison</label>
+    <label class="preseason-check"><input type="checkbox" name="enabled" value="1"{% if ps.config.is_some() %} checked{% endif %}> Activer la pré-saison (obligatoire pour toutes les équipes)</label>
     {% call ui::field(label="Durée (semaines)", for_id="ps-rounds", hint="4 par défaut, modifiable en cours de pré-saison. Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; l'échéance des matchs libres suit la nouvelle fin.") %}
     <input id="ps-rounds" name="rounds" type="number" min="1" max="16" value="{{ ps.weeks }}" aria-describedby="ps-rounds-hint">
     {% endcall %}
     {% call ui::field(label="Premier lundi de la pré-saison", for_id="ps-first") %}
     <input id="ps-first" name="first_monday" type="date" value="{% if let Some(c) = ps.config %}{{ c.first_monday }}{% endif %}">
     {% endcall %}
-    <label class="preseason-check"><input type="checkbox" name="required" value="1"{% if let Some(c) = ps.config %}{% if c.required %} checked{% endif %}{% endif %}> Pré-saison obligatoire</label>
-    {% call ui::field(label="Minimum de matchs joués (pré-saison obligatoire)", for_id="ps-min", hint=format!("Vide : {} (⌈semaines / 2⌉).", ps.default_min)) %}
+    {% call ui::field(label="Minimum de matchs joués", for_id="ps-min", hint=format!("Vide : {} (⌈semaines / 2⌉).", ps.default_min)) %}
     <input id="ps-min" name="min_matches" type="number" min="0" value="{% if let Some(c) = ps.config %}{% if let Some(m) = c.min_matches %}{{ m }}{% endif %}{% endif %}" aria-describedby="ps-min-hint">
     {% endcall %}
     {% call ui::button() %}Enregistrer la pré-saison{% endcall %}
   </form>
   {% if ps.config.is_some() %}
   <p><a href="/admin/saisons/{{ sid }}/pre-saison">Semaines de pré-saison : brouillons, cartes et publication</a>. Le <a href="/admin/saisons/{{ sid }}/placement?vue=avant">premier seeding</a> doit être enregistré avant le premier brouillon.</p>
+  {% endif %}
+  {% if let Some(c) = ps.closes %}
+  <h3 id="inscriptions">Inscriptions des équipes</h3>
+  <p>{% if ps.closed %}Fermées depuis le {{ c }}.{% else %}Fermeture automatique le {{ c }}.{% endif %} Cette date suit la durée et le minimum de matchs. Les joueurs peuvent toujours rejoindre une équipe inscrite.</p>
+  {% if ps.can_link %}
+  <form method="post" action="/admin/saisons/{{ sid }}/liens">
+    {% call ui::button(variant="secondary") %}Créer un lien d'inscription exceptionnel{% endcall %}
+    <p class="field-hint">Une seule équipe par lien, valable 7 jours au plus et jusqu'à la génération des calendriers.</p>
+  </form>
+  {% endif %}
+  {% endif %}
+  {% if !ps.links.is_empty() %}
+  <ul class="preseason-matches">
+    {% for l in ps.links %}
+    <li>
+      {% if let Some(u) = l.used %}Lien utilisé le {{ u }}
+      {% else %}
+      {% if l.expired %}Lien expiré le {{ l.expires }}
+      {% else if ps.closed && !ps.can_link %}Lien sans effet : les inscriptions exceptionnelles sont closes
+      {% else %}<input type="text" readonly value="{{ l.url }}" aria-label="Lien d'inscription exceptionnel"> valable jusqu'au {{ l.expires }}
+      {% endif %}
+      <form method="post" action="/admin/saisons/{{ sid }}/liens/{{ l.id }}/annuler">{% call ui::button(variant="danger") %}{% if l.expired %}Supprimer{% else %}Annuler ce lien{% endif %}{% endcall %}</form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </section>
 

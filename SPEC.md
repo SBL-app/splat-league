@@ -48,6 +48,8 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 
 - Les équipes s'inscrivent pendant une période d'inscription ; l'admin les **place manuellement** dans les divisions. Nombre de divisions et d'équipes par division libre.
 - Team durable : réinscription à chaque saison, option « reprendre le roster précédent » ; le roster d'une saison n'a aucune contrainte vis-à-vis de la précédente. Historique des saisons visible sur pages équipe et joueur.
+- **Fermeture automatique des inscriptions** (saison avec pré-saison, §16) : avec N semaines et un minimum de M matchs, elles ferment au début de la semaine N − max(M, 1) + 1 (lundi 00:00, fuseau de l'organisation). Une équipe inscrite pendant une semaine joue à partir de la suivante. Exemple : 4 semaines, 2 matchs → dernière inscription en semaine 2. La date est affichée aux capitaines et aux admins, et suit la durée et le minimum. Elle vaut pour une nouvelle équipe et pour une réinscription, pas pour les joueurs qui rejoignent une équipe inscrite. Le statut de la saison ne change pas. Sans pré-saison : inscriptions ouvertes jusqu'au démarrage de la saison.
+- **Inscription exceptionnelle** : après la fermeture, un admin crée un lien **à usage unique**, valable 7 jours, annulable, et sans effet une fois un calendrier de division généré. Mêmes exigences qu'une inscription habituelle.
 - Création d'équipe : un capitaine crée l'équipe sur le site, invite par lien ; le joueur se connecte via Discord, renseigne son pseudo en jeu, rejoint.
 
 ### Roster
@@ -202,7 +204,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 2. **Matchs** : proposés par l'outil entre équipes de niveau proche, et libres entre équipes volontaires. L'**Elo** évolue avec les résultats.
 3. **Second seeding** : l'admin part du classement Elo actuel, le compare au classement prévu, l'ajuste, puis valide les divisions.
 
-- Pré-saison **optionnelle**, activée par saison, avant la saison régulière. **4 semaines** par défaut, durée modifiable par saison (y compris en cours, sans déborder sur la saison régulière). Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; retirer une semaine qui a un brouillon demande une confirmation.
+- Pré-saison **activée par défaut** à la création d'une saison, désactivable, avant la saison régulière. Quand il y en a une, elle est **obligatoire**. **4 semaines** par défaut, durée modifiable par saison (y compris en cours, sans déborder sur la saison régulière). Une semaine publiée, commencée ou qui porte un match libre ne peut plus être retirée ; retirer une semaine qui a un brouillon demande une confirmation.
 - Les divisions provisoires servent de repère : elles ne séparent pas les équipes et n'engagent pas le placement final.
 
 ### Seeding
@@ -253,8 +255,10 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 ### Roster et éligibilité
 
 - Mouvements **libres et sans quota** pendant la pré-saison (§5), avec un minimum de **4 joueurs**. Une équipe à moins de 4 joueurs n'entre pas en pré-saison.
-- Option **pré-saison obligatoire** pour accéder à la saison régulière, avec un minimum de matchs joués (⌈semaines / 2⌉ par défaut). Les repos et les matchs non joués ne comptent pas.
+- Accès à la saison régulière : un minimum de matchs joués, réglable (⌈semaines / 2⌉ par défaut). Les repos et les matchs non joués ne comptent pas.
 - **Forçage d'éligibilité** par l'admin, équipe par équipe : contourne le minimum de matchs, pas le minimum de 4 joueurs. Le motif d'inéligibilité est affiché tel quel dans l'écran de seeding.
+- **Minimum hors d'atteinte** : quand les matchs qui restent à jouer (proposés, ou libres déjà acceptés) ne suffisent plus (repos, match non joué), le staff et les capitaines sont prévenus, une seule fois par équipe. L'équipe peut jouer un match libre ; sinon le staff décide par le forçage. Calculé seulement sur les semaines publiées, et le message aux capitaines ne dit rien du seeding ni de l'Elo.
+- **Joueur lié à SplatNet**, si l'organisation l'exige (§13) : vérifié à l'inscription, il sert dès la pré-saison. Le déliage du dernier joueur lié alerte aussi pendant les inscriptions.
 
 ### Visibilité
 

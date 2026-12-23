@@ -32,6 +32,7 @@ pub const KINDS: &[&str] = &[
     "challenge.accepted",
     "preseason.draft_ready",
     "preseason.deadline_changed",
+    "preseason.minimum_unreachable",
     "match.replaced",
 ];
 
