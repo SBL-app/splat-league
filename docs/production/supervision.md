@@ -12,18 +12,20 @@ externes) et `data` (sondes internes, réception des heartbeats du bot et de la 
 Aucune valeur réelle ici : domaines, jetons de push et identifiants sont saisis dans l'interface
 d'Uptime Kuma ou dans le `.env` du serveur (`docs/production/variables.md`).
 
-## Sondes cibles après la bascule
+## Sondes
+
+En place depuis le 23 décembre 2026 (#247).
 
 Réglages communs, sauf mention contraire : intervalle 60 s, **3 tentatives** avant alerte, notification
 de résolution activée. Une panne est ainsi signalée en 3 min environ.
 
 | Sonde | Type | Cible | Intervalle | Tentatives |
 |---|---|---|---|---|
-| Site | HTTP(s) — mot-clé | `https://<SITE_DOMAIN>/`, mot-clé présent sur l'accueil (nom de l'organisation) ; passe par Caddy : vérifie aussi le certificat, alerte d'expiration à 14 jours | 60 s | 3 |
+| Site | HTTP(s) — mot-clé | `https://<SITE_DOMAIN>/`, mot-clé présent sur l'accueil (nom court de la ligue) ; passe par Caddy : vérifie aussi le certificat, alerte d'expiration à 14 jours | 60 s | 3 |
 | Santé applicative | HTTP(s) — requête JSON `$.status` = `ok` | `http://web:3000/healthz`, depuis le réseau interne | 60 s | 3 |
 | PostgreSQL | PostgreSQL | `postgres:5432` sur le réseau `data` (chaîne de connexion saisie dans Uptime Kuma) | 120 s | 2 |
-| Bot | Push | heartbeat du bot (`UPTIME_KUMA_PUSH_URL`) ; période de grâce 120 s | 60 s | 1 |
-| Sauvegarde | Push | `BACKUP_UPTIME_KUMA_PUSH_URL` (`docs/production/sauvegarde.md`) | 93 600 s (26 h) | 1 |
+| Bot | Push | heartbeat du bot (`UPTIME_KUMA_PUSH_URL`), émis toutes les 60 s : alerte sans signal pendant 120 s | 120 s | 0 |
+| Sauvegarde | Push | `BACKUP_UPTIME_KUMA_PUSH_URL` (`docs/production/sauvegarde.md`) | 93 600 s (26 h) | **0** |
 
 Pourquoi chacune :
 
@@ -61,8 +63,19 @@ rend le conteneur `unhealthy`, ce qui est voulu.
 - Un échec du push est journalisé (sans l'URL) et n'arrête jamais le bot ; Uptime Kuma passe la sonde en
   `down` faute de signal.
 
-`BACKUP_UPTIME_KUMA_PUSH_URL` peut suivre le même chemin (`http://uptime-kuma:3001/api/push/<jeton>`) :
-`backup` est aussi sur `data`.
+### Signal de la sauvegarde
+
+`BACKUP_UPTIME_KUMA_PUSH_URL` suit le même chemin : `http://uptime-kuma:3001/api/push/<jeton>`, sans paramètre
+(`backup` est aussi sur `data`). Un échec de la sauvegarde passe la sonde en `down` tout de suite ; l'absence de signal,
+après 26 h, à condition de laisser **0 tentative** : chaque tentative ajoute 26 h d'attente. Pour la relier après avoir créé la sonde : renseigner la variable dans le `.env`, puis
+
+```sh
+docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env up -d --no-deps backup
+docker exec league-backup-1 /usr/local/bin/backup.sh   # sauvegarde immédiate : la sonde passe au vert
+```
+
+`ALERT_DISCORD_WEBHOOK` reste vide : l'alerte passe par Uptime Kuma. Le renseigner n'ajoute qu'un second avertissement en
+cas d'échec, utile seulement si Uptime Kuma est lui-même en panne.
 
 ## Pas de sonde « Docker Container »
 
@@ -108,14 +121,15 @@ retour en arrière. Ensuite :
 
 | Ancienne sonde | Devient |
 |---|---|
-| Front (HTTP + mot-clé) | **en pause** ; remplacée par « Site » |
-| API `/api/health` | **en pause** ; remplacée par « Santé applicative » |
+| Front (HTTP + mot-clé) | repointée : « Site » |
+| API `/api/health` | repointée sur `/healthz` : « Santé applicative » |
 | PostgreSQL | repointée sur `postgres:5432` (réseau `data`) |
 | Bot (push) | conservée : même sonde, son URL reportée dans `UPTIME_KUMA_PUSH_URL` du nouveau bot |
 | Certificat TLS | couvert par « Site » (Caddy) |
-| Conteneurs Docker | **en pause** ; non remplacée (voir « Pas de sonde « Docker Container » ») |
+| Conteneurs Docker | **supprimées** ; non remplacées (voir « Pas de sonde « Docker Container » ») |
 
-Mise en pause, pas suppression : l'historique reste consultable.
+Les sondes repointées gardent leur historique, leur notification et leur place sur la page publique. Les sondes de
+conteneurs n'avaient plus d'objet : supprimées à la demande du propriétaire.
 
 ## Vérification après la bascule
 
@@ -130,3 +144,8 @@ docker compose -f docker-compose.prod.yml start web
 
 Et, une fois : `/healthz` interrogé depuis le serveur (version et commit attendus), heartbeat du bot vert
 dans Uptime Kuma, sonde de sauvegarde verte le lendemain matin.
+
+Le bouton « Tester » de la notification vérifie seulement l'arrivée des messages dans le salon, sans couper le site.
+
+Fait le 23 décembre 2026 : cinq sondes vertes, sauvegarde lancée à la main et reçue, message de test arrivé sur Discord.
+Pas encore fait : la panne provoquée ci-dessus.
