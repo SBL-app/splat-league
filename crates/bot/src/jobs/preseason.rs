@@ -1,6 +1,7 @@
 //! Pré-saison (SPEC §16) : brouillon de la semaine généré le lundi 00:00, matchs « non joués » à l'échéance (US 11).
 //! Idempotentes par l'état en base : une semaine avec un brouillon, même vide, n'est plus due ; un match « non joué »
-//! n'est plus repris. Le staff est prévenu par `preseason.draft_ready`, enfilé avec le brouillon.
+//! n'est plus repris. Le staff est prévenu par `preseason.draft_ready`, enfilé avec le brouillon, et par
+//! `preseason.matches_not_played`, une fois toutes les échéances du tour appliquées.
 
 use splat_db::preseason::{create_preseason, due_week_drafts, generate_due_draft, preseasons_to_create};
 use splat_db::preseason_placement::warn_unreachable_minimum;
@@ -50,6 +51,11 @@ pub async fn deadline(ctx: JobCtx) -> anyhow::Result<()> {
             failed += 1;
         }
     }
+    // Un échec est réessayé au tour suivant : le message attend, pour partir en une fois avec la liste complète.
     anyhow::ensure!(failed == 0, "{failed} match(s) en échec");
+    let reported = splat_db::postponements::report_not_played(&ctx.db).await?;
+    if reported > 0 {
+        tracing::info!("pré-saison : {reported} match(s) non joué(s) signalé(s) au staff");
+    }
     Ok(())
 }

@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select ta.name as team_a, tb.name as team_b, w.index as week_index,\n                  m.preseason_origin is not distinct from 'free' as \"free!\"\n           from matches m\n           join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.id = any($1) and m.status = 'not_played'\n           order by 4, w.index, ta.name, tb.name, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_a",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_b",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "week_index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "index"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "free!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "563202dc42499ee5c199022e37cd9b53fb28ec1902c72ee623f97a4a6cd9c159"
+}

@@ -5,7 +5,7 @@
 {% block title %}Parties importées – {{ match_label }} – À traiter{% endblock %}
 {% block content %}
 {% call ui::page_header("Parties importées", match_label, crumbs) %}{% endcall %}
-<p>Coche les parties qui forment le match : elles deviennent les manches, dans l'ordre chronologique (la manche 0 seulement si son mode correspond). Le match est validé dès qu'une équipe atteint 4 victoires, ou passe en litige si un joueur non inscrit est détecté.</p>
+<p>Cochez les parties qui forment le match : elles deviennent les manches, dans l'ordre chronologique (la manche 0 seulement si son mode correspond). Le match est validé dès qu'une équipe atteint 4 victoires, ou passe en litige si un joueur non inscrit est détecté.</p>
 {% call ui::form_error(error.as_str()) %}{% endcall %}
 {% if battles.is_empty() %}
 {% call ui::empty_state() %}Aucune partie importée pour ce match.{% endcall %}

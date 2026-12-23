@@ -502,7 +502,7 @@ async fn act(
         Action::Keep => (None, None),
         Action::Forfeit => match form.get("loser").and_then(|l| Side::parse(l)) {
             Some(loser) => (None, Some(Ok(Outcome::Forfeit(loser)))),
-            None => (None, Some(Err("Choisis l'équipe perdante.".to_string()))),
+            None => (None, Some(Err("Choisissez l'équipe perdante.".to_string()))),
         },
         Action::Score => match parse_games(&form) {
             Ok((rows, games)) => (Some(rows), Some(Ok(Outcome::Games(games)))),
@@ -636,7 +636,7 @@ pub async fn battles_post(
     let (id, head) = load(&state, &raw).await?;
     let ids: Vec<String> = form.into_iter().filter(|(k, _)| k == "battle").map(|(_, v)| v).collect();
     let error = if ids.is_empty() {
-        "Choisis au moins une partie.".to_string()
+        "Choisissez au moins une partie.".to_string()
     } else {
         match splat_db::import::select_battles_by_staff(&state.db, id, user.id, &ids).await {
             Ok(splat_db::import::ImportOutcome::Decided(_)) => {
