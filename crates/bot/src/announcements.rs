@@ -284,16 +284,41 @@ pub async fn handle_draft_ready(env: &Env<impl Messenger>, ev: &BotEventRow) -> 
     } else {
         format!("Pré-saison, semaine {week} : brouillon de {matches} match(s) à relire puis publier.")
     };
-    for (i, w) in warnings.iter().filter_map(|v| v.as_str()).enumerate() {
-        let line = format!("\n- {}", neutralize(w));
-        // Limite Discord : 2 000 caractères, lien et mentions compris.
+    push_list(&mut text, warnings.iter().map(|w| neutralize(w.as_str().unwrap_or_default())), "avertissement(s)");
+    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}/pre-saison")).await
+}
+
+/// `preseason.matches_not_played` `{season_id, match_ids}` : matchs de pré-saison non joués à l'échéance, en un seul message.
+/// Rien si le staff les a tous traités depuis.
+pub async fn handle_not_played(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
+    let season = payload_id(ev, "season_id")?;
+    let ids = ev.payload.get("match_ids").and_then(|v| v.as_array()).context("payload sans match_ids")?;
+    let ids = ids.iter().map(|v| v.as_str().unwrap_or_default().parse()).collect::<Result<Vec<Uuid>, _>>()?;
+    let matches = notices::not_played_notices(&env.db, &ids).await?;
+    if matches.is_empty() {
+        return Ok(());
+    }
+    let mut text = format!("Pré-saison : {} match(s) non joué(s) à l'échéance, sans forfait ni sanction.", matches.len());
+    let lines = matches.iter().map(|m| {
+        let when = if m.free { "match libre".into() } else { format!("semaine {}", m.week_index) };
+        format!("**{}** – **{}** ({when})", neutralize(&m.team_a), neutralize(&m.team_b))
+    });
+    push_list(&mut text, lines, "match(s)");
+    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}/pre-saison")).await
+}
+
+/// Ajoute une ligne par élément, coupée par « et N autre(s) … » avant la limite Discord (2 000 caractères, lien et
+/// mentions compris).
+fn push_list(text: &mut String, items: impl ExactSizeIterator<Item = String>, what: &str) {
+    let total = items.len();
+    for (i, item) in items.enumerate() {
+        let line = format!("\n- {item}");
         if text.chars().count() + line.chars().count() > 1500 {
-            text += &format!("\n- et {} autre(s) avertissement(s)", warnings.len() - i);
+            *text += &format!("\n- et {} autre(s) {what}", total - i);
             break;
         }
-        text += &line;
+        *text += &line;
     }
-    notify_staff_at(env, ev.organization_id, None, &text, &format!("/admin/saisons/{season}/pre-saison")).await
 }
 
 macro_rules! register_all {
@@ -323,5 +348,6 @@ pub fn register<M: Messenger + 'static>(registry: &mut Registry, env: Arc<Env<M>
         "match.import_divergent" => handle_import_divergent,
         "team.no_nintendo_link" => handle_team_no_link,
         "preseason.draft_ready" => handle_draft_ready,
+        "preseason.matches_not_played" => handle_not_played,
     );
 }

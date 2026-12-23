@@ -131,7 +131,9 @@ Tâches de `crates/bot/src/jobs/preseason.rs`, sans message Discord direct :
 
 - `preseason-deadline` : un match de pré-saison non terminé dont la semaine est échue (match libre : la pré-saison
   entière) passe « non joué » (`not_played`),
-  sans report, forfait ni événement, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions).
+  sans report ni forfait, quel que soit le statut de la saison (la pré-saison se joue pendant les inscriptions). Une fois
+  toutes les échéances du tour appliquées, `preseason.matches_not_played` signale au staff les matchs pas encore signalés.
+  Les événements déjà enfilés servent de mémoire : jamais deux fois le même match, même après un redémarrage.
 - `preseason-draft` : le lundi 00:00, crée le conteneur si besoin et génère le brouillon de la semaine en cours. Le staff
   est prévenu par `preseason.draft_ready` ; rien n'est visible des joueurs avant la publication sur le site.
 - `preseason-minimum` : signale les équipes dont les matchs joués et les matchs encore possibles (proposés publiés, libres
@@ -149,6 +151,7 @@ avertissement, ni seeding dans les messages. Les matchs libres n'y figurent pas 
 |---|---|---|
 | `match.replaced` `{week_id, thread_id, announcement_ids, team_a_id, team_b_id}` | `swap_teams` sur une semaine publiée, pour chaque match remplacé qui avait un fil ou une annonce | Avis dans l'ancien fil, retrait des joueurs des deux équipes, partis compris (sauf les référents), puis correction des messages d'annonce concernés. Le fil reste, pour le staff |
 | `preseason.minimum_unreachable` `{season_id, season_team_id, played, min, over}` | tâche `preseason-minimum`, une fois par équipe | Salon staff (lien vers le seeding), puis capitaines en message privé, sans rien du seeding ni de l'Elo. `over` : pré-saison finie, plus de match libre possible |
+| `preseason.matches_not_played` `{season_id, match_ids}` | tâche `preseason-deadline`, une fois par échéance où il manque des matchs (les matchs libres avec la dernière semaine) | Salon staff : un seul message avec la liste, lien vers la pré-saison |
 | `preseason.deadline_changed` `{match_id}` | `set_preseason_config` (durée modifiée), pour chaque match libre à jouer qui a un fil | Nouvelle échéance dans le fil du match |
 
 Échange après publication : les matchs touchés sont supprimés et recréés, donc les boutons de l'ancien fil répondent « match

@@ -426,6 +426,37 @@ async fn brouillon_de_pre_saison_annonce_au_staff_seulement(db: PgPool) {
     assert!(c.contains("automatiquement une fois le problème corrigé") && c.contains("- score invalide"), "{c}");
 }
 
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn matchs_non_joues_de_pre_saison_en_un_message_au_staff(db: PgPool) {
+    let w = world(db, "@everyone", "not_played").await;
+    sqlx::query("update weeks set kind = 'preseason'").execute(&w.db).await.unwrap();
+    sqlx::query("update matches set kind = 'preseason'").execute(&w.db).await.unwrap();
+    let free: Uuid = sqlx::query_scalar(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, status, preseason_origin)
+         select organization_id, division_id, week_id, week_id, team_b_id, team_a_id, kind, status, 'free' from matches returning id",
+    )
+    .fetch_one(&w.db)
+    .await
+    .unwrap();
+    let season = Uuid::new_v4();
+    let payload = json!({ "season_id": season, "match_ids": [free, w.m] });
+    enqueue(&w, "preseason.matches_not_played", payload.clone()).await;
+    let sent = drain(&w.db).await.sent();
+    assert_eq!(sent.len(), 1);
+    let (channel, c) = (&sent[0].0, &sent[0].1.content);
+    assert_eq!(channel, "900", "salon staff");
+    assert!(c.starts_with("<@&800> Pré-saison : 2 match(s) non joué(s) à l'échéance"), "{c}");
+    let (proposed, libre) = (c.find("(semaine 3)").unwrap(), c.find("(match libre)").unwrap());
+    assert!(proposed < libre && !c.contains("@everyone"), "{c}");
+    assert!(c.ends_with(&format!("https://ligue.test/admin/saisons/{season}/pre-saison")), "{c}");
+
+    // Traités par le staff entre-temps : plus rien à dire.
+    sqlx::query("update matches set status = 'validated'").execute(&w.db).await.unwrap();
+    enqueue(&w, "preseason.matches_not_played", payload).await;
+    assert!(drain(&w.db).await.sent().is_empty());
+    assert_eq!(pending(&w.db).await, 0, "traité sans échec");
+}
+
 async fn enqueue(w: &World, kind: &str, payload: serde_json::Value) {
     enqueue_bot_event(&mut w.db.acquire().await.unwrap(), w.org, kind, &payload).await.unwrap();
 }

@@ -324,7 +324,7 @@ pub async fn apply_deadline(db: &Db, match_id: Uuid, now: Timestamp) -> Result<O
             announced["outcome"] = "staff_decision".into();
             announced["reason"] = reason.into();
         }
-        // Pré-saison : « non joué », sans report, forfait, sanction ni événement.
+        // Pré-saison : « non joué », sans report, forfait ni sanction. Le staff est prévenu par [`report_not_played`].
         DeadlineOutcome::NotPlayed => {
             sqlx::query!("update matches set status = 'not_played' where id = $1", match_id).execute(&mut *tx).await?;
         }
@@ -362,6 +362,35 @@ pub async fn preseason_matches_past_deadline(db: &Db, now: Timestamp) -> Result<
     )
     .fetch_all(db)
     .await?)
+}
+
+/// Signale au staff les matchs de pré-saison « non joués » pas encore signalés : un événement `preseason.matches_not_played`
+/// `{season_id, match_ids}` par saison, aucun s'il n'y a rien de nouveau. À appeler une fois toutes les échéances
+/// appliquées, sinon la liste serait incomplète. Les événements enfilés servent de mémoire : un redémarrage ne répète rien.
+/// Renvoie le nombre de matchs signalés.
+pub async fn report_not_played(db: &Db) -> Result<usize> {
+    const KIND: &str = "preseason.matches_not_played";
+    let mut tx = db.begin().await?;
+    // Deux bots en même temps (déploiement) : le second attend ici, puis voit l'événement du premier.
+    sqlx::query!("select id from divisions where kind = 'preseason' order by id for no key update").fetch_all(&mut *tx).await?;
+    let seasons = sqlx::query!(
+        r#"select m.organization_id, d.season_id, array_agg(m.id) as "match_ids!"
+           from matches m join divisions d on d.id = m.division_id
+           where m.kind = 'preseason' and m.status = 'not_played' and match_visible(m)
+             and not exists (select 1 from bot_events e where e.kind = $1 and e.payload->'match_ids' ? m.id::text)
+           group by m.organization_id, d.season_id order by d.season_id"#,
+        KIND
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut reported = 0;
+    for s in seasons {
+        reported += s.match_ids.len();
+        let payload = serde_json::json!({ "season_id": s.season_id, "match_ids": s.match_ids });
+        enqueue_bot_event(&mut tx, s.organization_id, KIND, &payload).await?;
+    }
+    tx.commit().await?;
+    Ok(reported)
 }
 
 #[derive(Debug, Clone)]
