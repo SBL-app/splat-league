@@ -157,6 +157,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut colorés, fil d'Ariane (Saisons › Saison › Division), podium dans les classements.
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
+- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, clore une saison). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
 
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 

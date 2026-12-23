@@ -67,6 +67,21 @@
 </div>
 {% endmacro %}
 
+{# Confirm — bouton qui ouvre une fenêtre de confirmation, sans JavaScript (attribut `popover`). Réservé aux actions
+   irréversibles : le contenu de l'appel dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus.
+   label : l'action, sur les deux boutons (« Publier la semaine 1 ») ; action : URL du POST. #}
+{% macro confirm(id, label, action, variant="primary") %}
+<button class="btn btn-{{ variant }}" type="button" popovertarget="{{ id }}">{{ label }}</button>
+<dialog class="confirm" id="{{ id }}" popover aria-labelledby="{{ id }}-titre">
+  <h2 id="{{ id }}-titre">{{ label }} ?</h2>
+  {{ caller() }}
+  <form method="post" action="{{ action }}" class="confirm-actions">
+    <button class="btn btn-secondary" type="button" popovertarget="{{ id }}" popovertargetaction="hide" autofocus>Annuler</button>
+    <button class="btn btn-{{ variant }}" type="submit">{{ label }}</button>
+  </form>
+</dialog>
+{% endmacro %}
+
 {# FormError — erreur métier d'un formulaire ; rien si message vide. #}
 {% macro form_error(message="") %}
 {% if !message.is_empty() %}<div class="form-error" role="alert">{{ message }}</div>{% endif %}

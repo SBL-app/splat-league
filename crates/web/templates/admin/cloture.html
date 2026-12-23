@@ -69,9 +69,26 @@
 {% endfor %}
 
 {% if running %}
-<form method="post" action="/admin/saisons/{{ season_id }}/cloture/clore" class="cloture-form">
-  <label><input type="checkbox" name="confirm" value="1" required> Je confirme la clôture : la saison passe en « terminée », les égalités restantes deviennent des rangs partagés.</label>
-  {% call ui::button(variant="danger") %}Clore la saison{% endcall %}
-</form>
+{% if pending > 0 %}
+{% call ui::button(variant="danger", type="button", disabled=true) %}Clore la saison{% endcall %}
+<p class="field-hint">{{ pending }} match(s) à terminer d'abord, toutes divisions confondues.</p>
+{% else %}
+{% let sid = season_id %}
+{% let url = format!("/admin/saisons/{}/cloture/clore", sid) %}
+{% call ui::confirm(id="clore", label="Clore la saison", action=url, variant="danger") %}
+<p><strong>Ce qui va se passer</strong></p>
+<ul>
+  <li>La saison passe en « terminée », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %}.</li>
+  {% for d in divisions %}{% for t in d.ties %}<li>{{ d.name }} : {{ t.names }} partagent le rang {{ t.rank }}.</li>{% endfor %}{% endfor %}
+</ul>
+<p><strong>Encore possible ensuite</strong></p>
+<ul><li>Consulter les classements et les matchs sur les pages publiques.</li></ul>
+<p><strong>Plus possible</strong></p>
+<ul>
+  <li>Rouvrir la saison.</li>
+  <li>Créer des matchs de départage.</li>
+</ul>
+{% endcall %}
+{% endif %}
 {% endif %}
 {% endblock %}

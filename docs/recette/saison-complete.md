@@ -387,7 +387,7 @@ scores qui ne créent pas d'égalité.
 3. **Constater** : semaine « Barrage » annoncée en D2 avec ses fils.
 4. **[Outil]** `recette matchs`, puis `recette jouer` sur les trois départages : Delta bat Echo, Delta bat Foxtrot,
    Echo bat Foxtrot.
-5. **[Site]** Clôture : plus d'égalité, Delta 1er, Echo 2e, Foxtrot 3e. **Clore la saison**. **Constater** : statut
+5. **[Site]** Clôture : plus d'égalité, Delta 1er, Echo 2e, Foxtrot 3e. **Clore la saison**, puis confirmez dans la fenêtre. **Constater** : statut
    « Terminée ».
 
 Si vous testez les playoffs (8.13), faites-le avant de clore la saison.
@@ -493,7 +493,8 @@ Sections 2 à 7 faites, choisissez selon votre base :
 
 ### 9.6 Publication, fils et annonces
 
-1. **[Site]** Cochez la confirmation et « Publier la semaine 1 ».
+1. **[Site]** « Publier la semaine 1 ». **Constater** : une fenêtre annonce les quatre matchs et le seeding figé, puis ce
+   qui reste possible ; « Annuler » ne publie rien. Confirmez.
 2. **Constater** (≤ 1 min) dans Discord : catégorie « <saison> — Pré-saison » et ses trois salons ; annonce « Pré-saison,
    semaine 1 » dans `#matchs-de-la-semaine` ; un fil privé `<A> vs <B> — pré-saison S1` par match, avec les cartes et
    **sans** bouton de report. Avec huit équipes, personne n'est au repos ; avec un nombre impair, l'annonce et la page

@@ -68,15 +68,38 @@
   {% if !c.published() && !w.over %}
   <div class="preseason-actions">
     {% if !w.matches.is_empty() %}
-    <form method="post" action="{{ base }}/publier">
-      <label class="preseason-check"><input type="checkbox" name="confirm" value="1" required> Je confirme : les joueurs verront ces matchs et le bot les annoncera</label>
-      {% call ui::button() %}Publier la semaine {{ w.index }}{% endcall %}
-      {% if !w.maps_ready %}<p class="field-hint">Définissez d'abord les cartes de la semaine.</p>{% endif %}
-    </form>
+    <div class="preseason-publish">
+      {% let label = format!("Publier la semaine {}", w.index) %}
+      {% if w.maps_ready %}
+      {% let dialog = format!("publier-{}", w.index) %}
+      {% let url = format!("{}/publier", base) %}
+      {% call ui::confirm(id=dialog, label=label, action=url) %}
+      <p><strong>Ce qui va se passer</strong></p>
+      <ul>
+        <li>{% if w.matches.len() == 1 %}Le match proposé devient visible{% else %}Les {{ w.matches.len() }} matchs proposés deviennent visibles{% endif %} des joueurs. Le bot ouvre leurs fils Discord et les annonce dans la minute.</li>
+        {% if let Some((_, team)) = w.rest %}<li>{{ team }} est annoncée au repos.</li>{% endif %}
+        {% if first_publication %}<li><strong>Le seeding de départ est figé.</strong></li>{% endif %}
+      </ul>
+      <p><strong>Encore possible ensuite</strong></p>
+      <ul>
+        <li>Échanger des équipes tant que leurs matchs ne sont pas planifiés.</li>
+        <li>Modifier les cartes tant qu'aucun match n'a commencé.</li>
+        {% if first_publication %}<li>Ajouter une équipe tardive au seeding.</li>{% endif %}
+      </ul>
+      <p><strong>Plus possible</strong></p>
+      <ul>
+        <li>Revenir au brouillon ou le refaire.</li>
+        {% if first_publication %}<li>Changer la place des équipes déjà dans le seeding de départ.</li>{% endif %}
+      </ul>
+      {% endcall %}
+      {% else %}
+      {% call ui::button(type="button", disabled=true) %}{{ label }}{% endcall %}
+      <p class="field-hint">Définissez d'abord les cartes de la semaine.</p>
+      {% endif %}
+    </div>
     {% endif %}
     <form method="post" action="{{ base }}/generer">
       {% call ui::button(variant="secondary") %}{% if w.matches.is_empty() %}Générer le brouillon{% else %}Refaire le brouillon{% endif %}{% endcall %}
-      {% if !w.matches.is_empty() %}<p class="field-hint">Refaire le brouillon annule les échanges.</p>{% endif %}
     </form>
   </div>
   {% endif %}
