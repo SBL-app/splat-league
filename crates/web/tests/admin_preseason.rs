@@ -476,6 +476,16 @@ async fn seeding_avant_puis_apres(db: PgPool) {
         .execute(&c.db)
         .await
         .unwrap();
+    // Cinq équipes : à égalité de repos, celle de la semaine 2 dépend des identifiants, aléatoires. Un repos déjà pris par
+    // la tardive garantit qu'elle joue.
+    sqlx::query(
+        "insert into preseason_byes (organization_id, week_id, season_team_id)
+         select organization_id, id, $1 from weeks where kind = 'preseason' and index = 1",
+    )
+    .bind(late)
+    .execute(&c.db)
+    .await
+    .unwrap();
     for (path, form) in [("/2", &*maps()), ("/2/generer", ""), ("/2/publier", "confirm=1")] {
         assert_eq!(c.post(&format!("{weeks}{path}"), &c.admin, form).await.0, StatusCode::SEE_OTHER, "{path}");
     }
