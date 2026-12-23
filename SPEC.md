@@ -213,7 +213,7 @@ Le staff estime le niveau des équipes, la pré-saison confirme ou contredit cet
 - Un seul écran, une seule liste ordonnée de toutes les équipes. On y déplace les **équipes** et les **limites entre divisions** ; chaque division affiche son effectif. Le nombre de divisions et leurs tailles sont libres, et peuvent différer entre les deux seedings.
 - Préremplissage du premier seeding : division puis rang de la saison précédente. Les nouvelles équipes sont listées à part, à placer à la main.
 - Le premier seeding est **figé** à la publication de la première semaine de matchs. Une équipe inscrite ensuite y est ajoutée à la place choisie par l'admin et joue dès la semaine suivante. Cette place reste modifiable jusqu'à la publication du **premier match** de l'équipe (match libre compris, brouillon exclu), puis se fige. Les équipes du seeding initial ne bougent plus.
-- L'écran s'ouvre sur le seeding de départ, équipes à ajouter en tête, jusqu'à la publication de la **dernière semaine** (celle dont le numéro est la durée configurée), ou jusqu'à sa fin si elle n'est pas publiée ; ensuite, sur la répartition en divisions.
+- L'écran s'ouvre sur le seeding de départ, équipes à ajouter en tête (une seule ligne, quel que soit leur nombre), jusqu'à la publication de la **dernière semaine** (celle dont le numéro est la durée configurée), ou jusqu'à sa fin si elle n'est pas publiée ; ensuite, sur la répartition en divisions. La place d'une équipe tardive se corrige dans son détail.
 - Écriture réservée au rôle **admin** (inchangé).
 
 ### Matchs proposés

@@ -36,11 +36,13 @@
 .seeding-moves button { width: 44px; height: 44px; padding: 0; }
 /* Une équipe à placer entre par le bas de la liste : rien en dessous. */
 .seeding-rest ~ .seeding-row .seeding-moves button + button { visibility: hidden; }
-.seeding-late { margin-block: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-top: 4px solid var(--color-accent); }
-.seeding-late h2 { margin: 0; }
-.seeding-late form + form { margin-top: var(--space-3); border-top: 1px solid var(--color-line); }
-.seeding-late small { display: block; color: var(--color-text-muted); }
-.seeding-late small.seeding-warn { color: var(--color-text); }
+/* Équipes à ajouter : une seule ligne, quel que soit leur nombre. */
+.seeding-late { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); margin-block: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-top: 4px solid var(--color-accent); }
+.seeding-late h2 { flex-basis: 100%; margin: 0; font-size: 1.625rem; }
+.seeding-late label { flex: 1 1 12rem; min-width: 0; font-weight: 600; }
+.seeding-late select, .seeding-move select { display: block; width: 100%; margin-top: var(--space-2); }
+.seeding-move { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-3); }
+.seeding-move label { width: 100%; }
 
 .seeding-division { display: flex; align-items: center; gap: var(--space-2); min-height: 52px; margin-top: var(--space-3); padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-accent); }
 .seeding-division:first-child { margin-top: 0; }
