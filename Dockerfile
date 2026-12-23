@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Une cible par livrable : --target migrate|web|bot. Le worker n'a pas encore de binaire (client SplatNet à venir).
+# Une cible par livrable : --target migrate|web|bot|worker.
 
 # ---- build : binaires livrés (pas splat-recette, outil de recette), requêtes sqlx vérifiées hors-ligne (.sqlx) ----
 FROM docker.io/library/rust:1-slim-bookworm AS build
@@ -8,9 +8,9 @@ WORKDIR /src
 COPY . .
 RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=cargo-target,target=/src/target \
-    cargo build --release --locked -p splat-db -p splat-web -p splat-bot -p splat-legacy-import --bins \
+    cargo build --release --locked -p splat-db -p splat-web -p splat-bot -p splat-worker -p splat-legacy-import --bins \
     && mkdir /out \
-    && cp target/release/migrate target/release/splat-web target/release/splat-bot target/release/register-commands target/release/etl /out/
+    && cp target/release/migrate target/release/splat-web target/release/splat-bot target/release/splat-worker target/release/register-commands target/release/etl /out/
 
 # ---- runtime : Debian minimale, utilisateur non root ----
 FROM docker.io/library/debian:bookworm-slim AS runtime
@@ -44,3 +44,8 @@ CMD ["splat-web"]
 FROM runtime AS bot
 COPY --from=build /out/splat-bot /out/register-commands /usr/local/bin/
 CMD ["splat-bot"]
+
+# ---- worker : import SplatNet 3 ----
+FROM runtime AS worker
+COPY --from=build /out/splat-worker /usr/local/bin/
+CMD ["splat-worker"]

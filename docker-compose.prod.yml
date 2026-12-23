@@ -1,6 +1,7 @@
 # Pile de production (SPEC.md §14, #35). Le serveur ne construit rien : images publiées par la CI (#38).
 # Lancement : docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env up -d
 # Profils : « live » (caddy, uptime-kuma, bot) seulement à la bascule, via COMPOSE_PROFILES=live dans .env ;
+# « import » (worker SplatNet 3) seulement une fois le client nxapi enregistré (#193) ;
 # « tools » (migrate) jamais par `up`, uniquement `docker compose run --rm migrate` (docs/production/migrations.md).
 # Variables : noms dans docs/production/variables.md, modèle dans .env.prod.example.
 
@@ -87,6 +88,27 @@ services:
       UPTIME_KUMA_PUSH_URL: ${UPTIME_KUMA_PUSH_URL:-}
       UPTIME_KUMA_PUSH_INTERVAL: ${UPTIME_KUMA_PUSH_INTERVAL:-}
     # egress : sortie vers Discord, aucun port publié.
+    networks:
+      - data
+      - egress
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    image: ${IMAGE_PREFIX}-worker:${APP_COMMIT}
+    profiles: [import]
+    restart: unless-stopped
+    <<: *hardening
+    environment:
+      DATABASE_URL: *database_url
+      SITE_URL: https://${SITE_DOMAIN}
+      # Vides tant que l'import n'est pas activé : le worker refuse alors de démarrer.
+      NINTENDO_TOKEN_KEY: ${NINTENDO_TOKEN_KEY:-}
+      NXAPI_CLIENT_ID: ${NXAPI_CLIENT_ID:-}
+      NXAPI_CLIENT_SECRET: ${NXAPI_CLIENT_SECRET:-}
+      NXAPI_CLIENT_VERSION: ${NXAPI_CLIENT_VERSION:-}
+    # egress : sortie vers Nintendo et nxapi, aucun port publié.
     networks:
       - data
       - egress

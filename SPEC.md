@@ -184,7 +184,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
 - **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
 - **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
-- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#8). Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
+- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi n'est pas enregistré et l'import vérifié sur un vrai match (#193) : service derrière le profil Compose `import`. Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
 
 ## 15. Exploitation
 

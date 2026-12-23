@@ -1,24 +1,40 @@
-//! Cycle d'import SplatNet 3. Seule l'implémentation réelle du client (nxapi-znca-api, jeton `f`)
-//! parle au réseau ; elle n'existe pas encore (worker non déployé), les tests utilisent un client factice.
+//! Cycle d'import SplatNet 3. Seule l'implémentation réelle du client ([`splatnet::NxapiClient`]) parle au réseau ;
+//! les tests du cycle utilisent un client factice.
+
+pub mod splatnet;
 
 use jiff::{SignedDuration, Timestamp};
 use splat_db::Db;
 use splat_db::crypto::decrypt_token;
 use splat_db::import::{FetchedBattle, ImportOutcome, apply_import, load_import_context, matches_in_import_window};
+use splat_db::nintendo::unlink_nintendo;
 use uuid::Uuid;
 
 /// Période du worker : un cycle toutes les 5 minutes.
 pub const CYCLE: SignedDuration = SignedDuration::from_mins(5);
 
 pub trait SplatNetClient {
-    /// Dernières parties privées (50 max côté SplatNet) du joueur lié, normalisées + JSON brut.
-    fn fetch_private_battles(&self, session_token: &str) -> impl Future<Output = Result<Vec<FetchedBattle>, String>>;
+    /// Parties privées du joueur lié jouées depuis `since` (parmi les 50 dernières côté SplatNet), normalisées + JSON brut.
+    fn fetch_private_battles(
+        &self,
+        session_token: &str,
+        since: Timestamp,
+    ) -> impl Future<Output = Result<Vec<FetchedBattle>, FetchError>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// `session_token` expiré ou révoqué par le joueur (`invalid_grant`).
+    Revoked,
+    Other(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CycleOutcome {
     Import(ImportOutcome),
     NoLinkedPlayer,
+    /// Jeton du joueur expiré ou révoqué : liaison supprimée.
+    LinkRevoked(Uuid),
     Error(String),
 }
 
@@ -52,7 +68,15 @@ async fn import_one(
     let cycle = now.as_millisecond().div_euclid(CYCLE.as_millis() as i64);
     let source = &ctx.sources[cycle.rem_euclid(ctx.sources.len() as i64) as usize];
     let token = decrypt_token(key, &source.sealed_token).map_err(|e| e.to_string())?;
-    let fetched = client.fetch_private_battles(&token).await?;
+    let fetched = match client.fetch_private_battles(&token, ctx.scheduled_at).await {
+        Ok(fetched) => fetched,
+        Err(FetchError::Revoked) => {
+            // Exigé par nxapi ; alerte l'équipe si elle n'a plus de joueur lié et que l'import est obligatoire.
+            unlink_nintendo(db, source.user_id).await.map_err(|e| e.to_string())?;
+            return Ok(CycleOutcome::LinkRevoked(source.user_id));
+        }
+        Err(FetchError::Other(e)) => return Err(e),
+    };
     let outcome = apply_import(db, &ctx, source.user_id, &fetched).await.map_err(|e| e.to_string())?;
     Ok(CycleOutcome::Import(outcome))
 }
