@@ -207,5 +207,74 @@ async fn match_non_joue_a_l_echeance_passe_non_joue_sans_sanction(db: sqlx::PgPo
     }
     assert_eq!(s.count("select count(*) from matches where forfeit_loser is not null").await, 0);
     assert_eq!(s.count("select count(*) from postponements").await, 0);
-    assert_eq!(s.count("select count(*) from bot_events where kind <> 'preseason.draft_ready'").await, 0);
+    let events: Vec<_> = s.events().await.into_iter().filter(|e| e.0 != "preseason.draft_ready").collect();
+    assert_eq!(events.len(), 1, "un seul message pour les deux matchs, malgré le second passage : {events:?}");
+    assert_eq!((events[0].0.as_str(), reported(&events[0].1)), ("preseason.matches_not_played", ids(&r1)));
+    assert_eq!(events[0].1["season_id"], season.to_string());
+}
+
+fn ids(matches: &[(Uuid, String)]) -> Vec<Uuid> {
+    matches.iter().map(|m| m.0).collect()
+}
+
+/// Matchs signalés par un événement, triés comme `round_matches`.
+fn reported(payload: &serde_json::Value) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = serde_json::from_value(payload["match_ids"].clone()).unwrap();
+    ids.sort();
+    ids
+}
+
+/// Semaine 1 toute jouée, semaine 2 en partie, brouillon de la 3 jamais publié, un match libre de la semaine 1 : rien en
+/// semaine 1, un message en semaine 2, le match libre seul à la fin de la pré-saison.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn matchs_non_joues_signales_une_fois_par_echeance(db: sqlx::PgPool) {
+    let (s, season) = setup(db).await;
+    seed(&s, season).await;
+    let container = create_preseason(&s.db, season).await.unwrap().division_id;
+    s.preseason_maps().await;
+    let signals = async || -> Vec<Vec<Uuid>> {
+        let events = s.events().await.into_iter().filter(|e| e.0 == "preseason.matches_not_played");
+        events.map(|e| reported(&e.1)).collect()
+    };
+    let validate = async |id: Uuid| {
+        for n in 1..=4 {
+            s.game(id, n, "SZ", "scorch-gorge", "A").await;
+        }
+        sqlx::query("update matches set status = 'validated' where id = $1").bind(id).execute(&s.db).await.unwrap();
+    };
+
+    tick(&s, SEMAINE_1).await;
+    publish_week(&s.db, season, 1, at(SEMAINE_1)).await.unwrap();
+    let w1 = round_matches(&s, 1).await;
+    for (id, _) in &w1 {
+        validate(*id).await;
+    }
+    let free: Uuid = sqlx::query_scalar(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind, preseason_origin)
+         select organization_id, division_id, week_id, week_id, team_b_id, team_a_id, 'preseason', 'free' from matches
+         where id = $1 and division_id = $2 returning id",
+    )
+    .bind(w1[0].0)
+    .bind(container)
+    .fetch_one(&s.db)
+    .await
+    .unwrap();
+
+    tick(&s, RONDE_2).await;
+    assert!(signals().await.is_empty(), "semaine 1 toute jouée, match libre encore jouable");
+    publish_week(&s.db, season, 2, at(RONDE_2)).await.unwrap();
+    let w2 = round_matches(&s, 2).await;
+    validate(w2[0].0).await;
+
+    for now in ["2027-01-17T23:00:00Z", "2027-01-17T23:01:00Z"] {
+        tick(&s, now).await;
+        assert_eq!(signals().await, [vec![w2[1].0]], "{now}");
+    }
+    let w3 = round_matches(&s, 3).await;
+    assert_eq!(w3.len(), 2, "brouillon de la semaine 3");
+    for now in ["2027-01-24T23:00:00Z", "2027-01-24T23:01:00Z"] {
+        tick(&s, now).await;
+        assert_eq!(signals().await, [vec![w2[1].0], vec![free]], "{now} : brouillon jamais signalé");
+    }
+    assert_eq!(round_matches(&s, 3).await, w3);
 }

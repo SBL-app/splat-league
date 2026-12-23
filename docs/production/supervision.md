@@ -1,5 +1,7 @@
 # Supervision
 
+Disponibilité des services : Uptime Kuma, ci-dessous. Charge du serveur : Beszel, section « Ressources du VPS ».
+
 Objectif : savoir sans lire les journaux si le site répond, quelle version tourne, si la base est
 joignable et à jour de ses migrations, si le bot est connecté à Discord et si la sauvegarde de la
 nuit a réussi, et être alerté sinon.
@@ -101,6 +103,73 @@ Couverture sans elle :
 
 Seule perte : la détection d'un redémarrage en boucle entre deux sondes (`restart: unless-stopped`).
 Elle se voit à la main avec `docker compose ps` (colonne `STATUS`) ou dans les journaux.
+
+## Ressources du VPS
+
+Objectif : voir l'utilisation du serveur dans le temps, pour **anticiper une augmentation de capacité** (#255).
+
+Outil : **Beszel**, deux services du projet Compose `league` (profil `live`). Uptime Kuma n'est pas remplacé.
+
+- `beszel` : interface, historique et alertes. Publié sur `127.0.0.1:8090` seulement, jamais par Caddy.
+- `beszel-agent` : lit les métriques de l'hôte. Sans réseau, sans privilège et **sans socket Docker** (voir « Pas de
+  sonde « Docker Container » ») ; le hub le joint par un socket Unix partagé. Conséquence : ni détail par conteneur,
+  ni trafic réseau du serveur.
+
+Métriques : processeur, charge moyenne, mémoire, swap, espace et débit du disque. Le disque mesuré est celui qui porte
+les données de Docker : la partition racine, sauf partitionnement particulier.
+
+Coût mesuré en local le 23 décembre 2026 (version 0.21.2, un seul système) : environ 37 Mo de mémoire pour le hub et
+16 Mo pour l'agent. À relever sur le VPS avec `docker stats --no-stream`.
+
+### Accès
+
+Par tunnel SSH, puis `http://localhost:8090` :
+
+```sh
+ssh -L 8090:127.0.0.1:8090 <utilisateur>@<serveur>
+```
+
+### Mise en service (une fois, par un humain)
+
+Tant que `BESZEL_AGENT_KEY` est vide, `beszel-agent` redémarre en boucle (`no key provided`) : sans effet sur le reste.
+
+1. Ouvrir l'interface et créer le compte administrateur, **juste après le déploiement** : le premier visiteur le crée.
+2. « Add System » : nom `VPS`, hôte `/beszel_socket/beszel.sock`. Copier la clé publique affichée, puis enregistrer.
+3. Renseigner `BESZEL_AGENT_KEY` dans le `.env`, **entre guillemets** (la clé contient une espace), puis :
+
+   ```sh
+   docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env up -d --no-deps beszel-agent
+   ```
+
+   Le système passe au vert en une minute environ.
+4. Comparer les valeurs affichées à `top`, `free -m` et `df -h /` sur le serveur.
+5. Notifications : ajouter le webhook du salon Discord technique au format `discord://<jeton>@<identifiant>`, à partir
+   de `https://discord.com/api/webhooks/<identifiant>/<jeton>`, puis envoyer le message de test.
+6. Alertes du système, seuils de départ à ajuster après quelques semaines :
+
+   | Ressource | Seuil | Durée |
+   |---|---|---|
+   | Processeur | 80 % | 15 min |
+   | Mémoire | 85 % | 15 min |
+   | Disque | 80 % | 15 min |
+
+7. Abaisser un seuil sous la valeur actuelle, vérifier l'arrivée de l'alerte sur Discord, puis le rétablir.
+
+### Décider d'augmenter le VPS
+
+Beszel ne garde que **30 jours** d'historique (durée fixée dans son code, non réglable). Au-delà, noter chaque mois une
+ligne dans le tableau : moyenne et pic sur 30 jours, espace disque utilisé.
+
+| Mois | Processeur (moy. / pic) | Mémoire (moy. / pic) | Disque utilisé |
+|---|---|---|---|
+| | | | |
+
+Augmenter la capacité si l'un de ces cas se présente :
+
+- processeur ou mémoire au-dessus du seuil d'alerte de façon répétée, hors déploiement et sauvegarde ;
+- swap utilisé en permanence, avec une mémoire proche du seuil ;
+- disque plein à moins de **trois mois** au rythme du dernier mois : `espace libre / croissance mensuelle < 3`.
+  Chercher d'abord ce qui grossit (images Docker, dumps, journaux).
 
 ## Page de statut publique
 

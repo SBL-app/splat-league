@@ -141,6 +141,28 @@ async fn callback_state_invalide_400(db: PgPool) {
     assert_eq!(send(&app, "/auth/discord/callback?code=c&state=x", "").await.status(), StatusCode::BAD_REQUEST);
 }
 
+/// Refus de Discord (400) et Discord injoignable (502) : deux pannes différentes, deux réponses.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn echange_du_code_refuse_ou_discord_injoignable(db: PgPool) {
+    let refus = Router::new().route(
+        "/oauth2/token",
+        post(|| async { (StatusCode::UNAUTHORIZED, axum::Json(serde_json::json!({ "error": "invalid_client" }))) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, refus).await.unwrap() });
+    // Port 1 : connexion refusée.
+    for (api, attendu) in
+        [(format!("http://{addr}"), StatusCode::BAD_REQUEST), ("http://127.0.0.1:1".into(), StatusCode::BAD_GATEWAY)]
+    {
+        let mut state = AppState::new(db.clone(), config());
+        state.discord_api = api;
+        let res = login(&router(state), "").await;
+        assert_eq!(res.status(), attendu);
+        assert!(!set_cookies(&res).join("\n").contains("__session="));
+    }
+}
+
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn connexion_session_minimale_sans_jeton(db: PgPool) {
     let app = app(&db, true, Some(vec!["R_STAFF"])).await;

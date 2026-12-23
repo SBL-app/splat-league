@@ -1,6 +1,6 @@
 # Pile de production (SPEC.md §14, #35). Le serveur ne construit rien : images publiées par la CI (#38).
 # Lancement : docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env up -d
-# Profils : « live » (caddy, uptime-kuma, bot) seulement à la bascule, via COMPOSE_PROFILES=live dans .env ;
+# Profils : « live » (caddy, uptime-kuma, bot, beszel, beszel-agent) seulement à la bascule, via COMPOSE_PROFILES=live dans .env ;
 # « import » (worker SplatNet 3) seulement une fois le client nxapi enregistré (#193) ;
 # « tools » (migrate) jamais par `up`, uniquement `docker compose run --rm migrate` (docs/production/migrations.md).
 # Variables : noms dans docs/production/variables.md, modèle dans .env.prod.example.
@@ -185,6 +185,46 @@ services:
       - edge
       - data
 
+  # Ressources du VPS (#255, docs/production/supervision.md) : interface, historique et alertes.
+  beszel:
+    image: docker.io/henrygd/beszel:0.21.2@sha256:b0be90bd4aee2993fde763032a5098ce4386fba43cfe5031ec017b8d9e8c97a2
+    profiles: [live]
+    restart: unless-stopped
+    <<: *hardening
+    # Boucle locale seulement : accès par tunnel SSH.
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - beszel_data:/beszel_data
+      - beszel_socket:/beszel_socket
+    # egress : alertes Discord. Ni edge ni data : Caddy et la base ne le concernent pas.
+    networks:
+      - egress
+    healthcheck:
+      test: ["CMD", "/beszel", "health", "--url", "http://127.0.0.1:8090"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Lit les métriques de l'hôte dans /proc. Aucun réseau : le hub le joint par le socket Unix partagé.
+  beszel-agent:
+    image: docker.io/henrygd/beszel-agent:0.21.2@sha256:343254226ae57a5cc6f8c23c755b1464730aba2abc7043116a2e222711ec6e1a
+    profiles: [live]
+    restart: unless-stopped
+    <<: *hardening
+    cap_drop:
+      - ALL
+    network_mode: none
+    environment:
+      LISTEN: /beszel_socket/beszel.sock
+      # Clé publique du hub, affichée par son interface. Vide : l'agent s'arrête et redémarre en boucle.
+      KEY: ${BESZEL_AGENT_KEY:-}
+      # Vide = pas de suivi des conteneurs : pas de socket Docker (#40).
+      DOCKER_HOST: ""
+    volumes:
+      - beszel_socket:/beszel_socket
+
 networks:
   edge:
   # Sans accès Internet ni port publié : postgres n'est que sur ce réseau.
@@ -199,6 +239,9 @@ volumes:
   caddy_config:
   # Reprise des données de l'ancienne instance par copie à la bascule (#40, #41).
   uptime_kuma_data:
+  # Historique, comptes et clé du hub (#255).
+  beszel_data:
+  beszel_socket:
   # Dossier de l'hôte, qui doit exister : le montage échoue s'il manque plutôt que d'écrire ailleurs.
   backups:
     driver: local

@@ -61,7 +61,7 @@ par le workflow ; Compose lit les deux : `--env-file .env --env-file deploy.env`
    seraient publics) ;
 6. `docker image prune -f` (images non étiquetées seulement).
 
-Avant la bascule, `COMPOSE_PROFILES` du `.env` serveur est vide : ni `caddy`, ni `uptime-kuma`, ni `bot`. Rien à
+Avant la bascule, `COMPOSE_PROFILES` du `.env` serveur est vide : ni `caddy`, ni `uptime-kuma`, ni `bot`, ni Beszel. Rien à
 changer dans le workflow le jour de la bascule.
 
 Test sans Docker ni SSH : `scripts/test-remote-deploy.sh` (job `ci`), qui vérifie notamment qu'un `migrate` en échec
