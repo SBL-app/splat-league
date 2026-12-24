@@ -739,3 +739,52 @@ async fn cli_import_sans_rien_divulguer(pool: PgPool) {
     assert!(String::from_utf8_lossy(&o.stdout).contains("\"controles\""));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Joueurs sans compte Discord (`etl players`) : rattachés aux saisons de leur ancienne équipe, fusions suivies.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn joueurs_de_l_ancienne_plateforme(pool: PgPool) {
+    use splat_legacy_import::players::{PlayerCounts, import_players, read_players};
+    let s = legacy(&pool).await;
+    run(&pool, &s, &decisions(&s, &actions())).await.unwrap();
+    let mut old = legacy_conn(&pool).await;
+    // 1 et 2 : fiches fusionnées d'une même équipe, une saison chacune ; 3 : deux saisons ; 7 : équipe exclue.
+    sqlx::raw_sql(
+        "DELETE FROM player;
+         INSERT INTO player (id, name, team_id) VALUES (101, ' Ana ', 1), (102, 'Bob', 2), (103, 'Cy', 3), (104, 'Dee', 7),
+             (105, 'Eli', NULL), (106, '  ', 1);
+         UPDATE team SET captain_id = 101 WHERE id = 1;",
+    )
+    .execute(&mut old)
+    .await
+    .unwrap();
+    let players = read_players(&mut old).await.unwrap();
+    let lines = async || {
+        sqlx::query("select r.name, s.name as season, r.is_captain from legacy_roster r join season_teams st on st.id = r.season_team_id join seasons s on s.id = st.season_id order by 1, 2")
+            .fetch_all(&pool).await.unwrap().iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<String, _>(1), r.get::<bool, _>(2))).collect::<Vec<_>>()
+    };
+
+    let expected = PlayerCounts {
+        joueurs_lus: 6,
+        joueurs_repris: 3,
+        joueurs_sur_plusieurs_saisons: 1,
+        joueurs_sans_pseudo: 1,
+        joueurs_sans_equipe_ou_saison: 2,
+        lignes_ecrites: 4,
+    };
+    assert_eq!(import_players(&pool, &players, "g-test", false).await.unwrap(), expected);
+    assert!(lines().await.is_empty(), "à blanc : rien n'est écrit");
+    assert_eq!(import_players(&pool, &players, "g-test", true).await.unwrap(), expected);
+    let line = |n: &str, s: &str, c| (n.to_string(), s.to_string(), c);
+    assert_eq!(
+        lines().await,
+        [
+            line("Ana", "Saison A", true),
+            line("Bob", "Saison B", false),
+            line("Cy", "Saison A", false),
+            line("Cy", "Saison B", false)
+        ]
+    );
+    assert_eq!(import_players(&pool, &players, "g-test", true).await.unwrap_err().to_string(), "PLAYERS_ALREADY_IMPORTED");
+    assert_eq!(import_players(&pool, &players, "autre", true).await.unwrap_err().to_string(), "ORGANIZATION_NOT_FOUND");
+}

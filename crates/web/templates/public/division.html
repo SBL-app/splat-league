@@ -25,4 +25,5 @@
 {% if weeks.is_empty() %}{% call ui::empty_state() %}Calendrier pas encore publié.{% endcall %}{% endif %}
 {% let empty_week = "Aucun match." %}
 {% include "public/schedule.html" %}
+{% if !rosters.is_empty() %}{% include "public/rosters.html" %}{% endif %}
 {% endblock %}

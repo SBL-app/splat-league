@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into legacy_roster (organization_id, season_team_id, legacy_player_id, name, is_captain)\n             select $1, st.id, $2, $3, $4 from season_teams st\n             join legacy_ids t on t.organization_id = $1 and t.entity = 'team' and t.new_id = st.team_id\n             join legacy_ids s on s.organization_id = $1 and s.entity = 'season' and s.new_id = st.season_id\n             where t.legacy_id = $5 and s.legacy_id = any($6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Text",
+        "Bool",
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1308c76fc3365460149204e70c61441b580c11ae6baee99d046c3e4b4681c3bd"
+}

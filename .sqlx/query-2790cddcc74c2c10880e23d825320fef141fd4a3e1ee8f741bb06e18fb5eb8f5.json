@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select x.season_team_id as \"season_team_id!\", x.user_id, x.name as \"name!\", x.is_captain as \"is_captain!\" from (\n               select re.season_team_id, u.id as user_id, re.is_captain, re.joined_at,\n                      coalesce((select n.name from in_game_names n where n.user_id = u.id\n                                order by n.valid_from desc, n.created_at desc limit 1), u.discord_username) as name\n               from roster_entries re join users u on u.id = re.user_id where re.left_at is null\n               union all\n               select lr.season_team_id, c.user_id, lr.is_captain, null, lr.name from legacy_roster lr\n               left join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id and c.status = 'approved'\n           ) x where x.season_team_id = any($1)\n           order by x.joined_at nulls last, x.is_captain desc, lower(x.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "is_captain!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2790cddcc74c2c10880e23d825320fef141fd4a3e1ee8f741bb06e18fb5eb8f5"
+}

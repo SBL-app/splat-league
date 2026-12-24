@@ -11,6 +11,10 @@
 //! ancienne production / recalcul / nouvelle base (#53), lus dans les deux bases. Écrit `classements.md` et
 //! `classements.json` ; sortie standard : uniquement des comptes et les chemins écrits. Codes de sortie : 0 tous les
 //! écarts expliqués, 1 au moins un `NON_EXPLIQUE` ou un classement N incalculable, 2 erreur.
+//!
+//! `etl players --guild-id <id> --mode <dry-run|write>` : après `import`, reprend les joueurs sans compte Discord de
+//! l'ancienne base (`legacy_roster`). `dry-run` annule tout. Sortie standard : uniquement des comptes. Codes de sortie :
+//! 0 fait, 2 erreur (rien n'est écrit), notamment `PLAYERS_ALREADY_IMPORTED`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -19,12 +23,13 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, anyhow, bail};
 use splat_legacy_import::import::{Failure, Mapping, Params, import};
 use splat_legacy_import::legacy::LegacySnapshot;
-use splat_legacy_import::{check, decisions, legacy::read, output, report};
+use splat_legacy_import::{check, decisions, legacy::read, output, players, report};
 use sqlx::Connection;
 
 const USAGE: &str = "usage : etl dry-run --out <dossier> [--decisions <fichier>]\n        \
                      etl import --decisions <fichier> --out <dossier> --guild-id <id> --organization-name <nom> --league-name <nom>\n        \
-                     etl report --decisions <fichier> --correspondance <fichier> --out <dossier>";
+                     etl report --decisions <fichier> --correspondance <fichier> --out <dossier>\n        \
+                     etl players --guild-id <id> --mode <dry-run|write>";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -37,10 +42,14 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn read_legacy() -> Result<LegacySnapshot> {
+async fn connect_legacy() -> Result<sqlx::PgConnection> {
     let url = std::env::var("LEGACY_DATABASE_URL").map_err(|_| anyhow!("variable LEGACY_DATABASE_URL absente"))?;
     // Jamais le détail de l'erreur : il pourrait refléter l'URL.
-    let mut conn = sqlx::PgConnection::connect(&url).await.map_err(|_| anyhow!("connexion à LEGACY_DATABASE_URL impossible"))?;
+    sqlx::PgConnection::connect(&url).await.map_err(|_| anyhow!("connexion à LEGACY_DATABASE_URL impossible"))
+}
+
+async fn read_legacy() -> Result<LegacySnapshot> {
+    let mut conn = connect_legacy().await?;
     read::read_snapshot(&mut conn).await.context("lecture de la copie")
 }
 
@@ -59,12 +68,21 @@ async fn run() -> Result<u8> {
         Some("dry-run") => &["--out", "--decisions"],
         Some("import") => &["--out", "--decisions", "--guild-id", "--organization-name", "--league-name"],
         Some("report") => &["--out", "--decisions", "--correspondance"],
+        Some("players") => &["--guild-id", "--mode"],
         _ => bail!(USAGE),
     };
     if flags.keys().any(|f| !allowed.contains(&f.as_str())) {
         bail!(USAGE);
     }
     let mut take = |f: &str| flags.remove(f).ok_or_else(|| anyhow!(USAGE));
+    if command.as_deref() == Some("players") {
+        let write = match take("--mode")?.as_str() {
+            "write" => true,
+            "dry-run" => false,
+            _ => bail!(USAGE),
+        };
+        return run_players(&take("--guild-id")?, write).await;
+    }
     let out = output::ensure_outside_repo(&PathBuf::from(take("--out")?))?;
     if command.as_deref() == Some("import") {
         let decisions_path = PathBuf::from(take("--decisions")?);
@@ -126,6 +144,14 @@ async fn run_report(out: PathBuf, decisions_path: &PathBuf, correspondance: &Pat
     println!("{}", serde_json::to_string_pretty(&summary)?);
     output::write_files(&out, files)?.iter().for_each(|f| println!("écrit : {}", f.display()));
     Ok(u8::from(rep.blocking()))
+}
+
+async fn run_players(guild_id: &str, write: bool) -> Result<u8> {
+    let legacy = players::read_players(&mut connect_legacy().await?).await.context("lecture de la copie")?;
+    let counts = players::import_players(&connect_target().await?, &legacy, guild_id, write).await?;
+    println!("{}", serde_json::to_string_pretty(&counts)?);
+    println!("{}", if write { "écrit" } else { "à blanc : rien n'est écrit" });
+    Ok(0)
 }
 
 async fn run_import(out: PathBuf, decisions_path: &PathBuf, params: &Params) -> Result<u8> {

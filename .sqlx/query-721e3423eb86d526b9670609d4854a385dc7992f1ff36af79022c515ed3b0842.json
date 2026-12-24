@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select lr.legacy_player_id, c.user_id as \"user_id?\", lr.name, lr.is_captain from legacy_roster lr\n               left join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id and c.status = 'approved'\n               where lr.season_team_id = $1 order by lr.is_captain desc, lower(lr.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legacy_player_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "legacy_roster",
+            "name": "legacy_player_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legacy_roster",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "is_captain",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "legacy_roster",
+            "name": "is_captain"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "721e3423eb86d526b9670609d4854a385dc7992f1ff36af79022c515ed3b0842"
+}

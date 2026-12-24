@@ -26,6 +26,11 @@
 {% call status_badge(b.tone.as_str()) %}{{ b.label }}{% endcall %}
 {% endmacro %}
 
+{% macro claim_status_badge(status) %}
+{% let b = splat_web::status::claim_status_badge(*status) %}
+{% call status_badge(b.tone.as_str()) %}{{ b.label }}{% endcall %}
+{% endmacro %}
+
 {# RankBadge — nom accessible (« 1er ») pour 1 à 3, le chiffre seul au-delà. #}
 {% macro rank_badge(rank) %}
 {% if rank >= 1 && rank <= 3 %}

@@ -585,3 +585,102 @@ impl Ctx {
             .unwrap()
     }
 }
+
+/// « C'était moi » : demande du joueur, décision du staff, saison sur la page joueur, annulation.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn rattachement_d_un_ancien_joueur(db: PgPool) {
+    let c = setup(db).await;
+    c.seed(c.org, "").await;
+    let (team, st): (Uuid, Uuid) =
+        sqlx::query_as("select t.id, st.id from season_teams st join teams t on t.id = st.team_id where t.name = 'Alpha'")
+            .fetch_one(&c.db)
+            .await
+            .unwrap();
+    for (id, name) in [(1, "Àlice !"), (2, "Zed"), (3, "p3"), (4, "p4"), (5, "p5"), (6, "p6"), (7, "p7")] {
+        sqlx::query(
+            "insert into legacy_roster (organization_id, season_team_id, legacy_player_id, name) values ($1, $2, $3, $4)",
+        )
+        .bind(c.org)
+        .bind(st)
+        .bind(id)
+        .bind(name)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    }
+    sqlx::query("update users set discord_username = 'àlice'").execute(&c.db).await.unwrap();
+    let bob: Uuid = sqlx::query_scalar("insert into users (discord_id, discord_username) values ('d2', 'bob') returning id")
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+    let s = SessionData { user_id: bob, roles: Roles { admin: false, staff: false }, roles_checked_at: 0 };
+    let bob_cookie = format!("__session={}", sign(&["test-secret".to_string()], &s));
+    let alice: Uuid = sqlx::query_scalar("select id from users where discord_id = 'd1'").fetch_one(&c.db).await.unwrap();
+    let (team_url, claim_url, profile) = (format!("/equipes/{team}"), "/moi/anciens-joueurs/1", format!("/joueurs/{alice}"));
+
+    // Suggestion au pseudo identique (casse et ponctuation ignorées) ; anonyme renvoyé vers la connexion.
+    let (_, html) = c.get("/moi", &c.member).await;
+    assert!(html.contains("Àlice !") && !html.contains("Zed"), "{html}");
+    assert!(!c.get("/moi", &bob_cookie).await.1.contains("Mes anciennes saisons"));
+    let (code, to) = c.post(claim_url, "", "").await;
+    assert_eq!((code, to.as_str()), (StatusCode::SEE_OTHER, "/auth/discord?returnTo=%2Fmoi"));
+
+    // Demande : aucun effet public avant la décision ; une seconde demande identique ne change rien.
+    for _ in 0..2 {
+        let (code, to) = c.post(claim_url, &c.member, &format!("returnTo={team_url}")).await;
+        assert_eq!((code, &to), (StatusCode::SEE_OTHER, &team_url));
+    }
+    assert_eq!(c.post(claim_url, &bob_cookie, "returnTo=//evil.test").await.1, "/moi");
+    assert!(c.get(&team_url, &c.member).await.1.contains("Demande envoyée"));
+    assert!(c.get(&profile, "").await.1.contains("Aucune équipe pour le moment."));
+    assert_eq!(c.post("/moi/anciens-joueurs/999", &c.member, "").await.0, StatusCode::NOT_FOUND);
+
+    let id = async |u: Uuid| -> Uuid {
+        sqlx::query_scalar("select id from legacy_claims where user_id = $1 and legacy_player_id = 1")
+            .bind(u)
+            .fetch_one(&c.db)
+            .await
+            .unwrap()
+    };
+    let act = |id: Uuid, a: &str| format!("/admin/a-traiter/anciens-joueurs/{id}/{a}");
+    let (mine, his) = (id(alice).await, id(bob).await);
+    assert!(c.get("/admin/a-traiter", &c.staff).await.1.contains("Anciens joueurs (2)"));
+    assert_eq!(c.post(&act(mine, "valider"), &c.member, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&act(mine, "autre"), &c.staff, "").await.0, StatusCode::NOT_FOUND);
+
+    // Validée : la saison apparaît sur la page joueur, sans créer d'entrée de roster (ni droit de capitaine).
+    assert_eq!(c.post(&act(mine, "valider"), &c.staff, "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(c.post(&act(mine, "refuser"), &c.staff, "").await.0, StatusCode::NOT_FOUND, "déjà traitée");
+    assert!(c.get(&profile, "").await.1.contains(&team_url));
+    assert!(c.get(&team_url, "").await.1.contains(&profile));
+    let entries: i64 = sqlx::query_scalar("select count(*) from roster_entries").fetch_one(&c.db).await.unwrap();
+    assert_eq!(entries, 0);
+
+    // Un ancien joueur, un seul compte.
+    let (code, html) = c.post(&act(his, "valider"), &c.staff, "").await;
+    assert!(code == StatusCode::UNPROCESSABLE_ENTITY && html.contains("déjà rattaché"), "{html}");
+
+    // Annulation puis refus : plus rien sur la page joueur, l'autre demande peut être validée.
+    c.post(&act(mine, "annuler"), &c.staff, "").await;
+    assert!(!c.get(&profile, "").await.1.contains(&team_url));
+    c.post(&act(mine, "refuser"), &c.staff, "").await;
+    assert!(c.get(&team_url, &c.member).await.1.contains("Demande refusée"));
+    assert_eq!(c.post(&act(his, "valider"), &c.staff, "").await.0, StatusCode::SEE_OTHER);
+
+    // Cinq demandes en attente au plus par compte.
+    for n in 2..=6 {
+        assert_eq!(c.post(&format!("/moi/anciens-joueurs/{n}"), &c.member, "").await.0, StatusCode::SEE_OTHER);
+    }
+    let (code, html) = c.post("/moi/anciens-joueurs/7", &c.member, "").await;
+    assert!(code == StatusCode::UNPROCESSABLE_ENTITY && html.contains("trop de demandes"), "{html}");
+
+    // Demande d'une autre organisation : invisible pour ce staff.
+    let other = new_org(&c.db, "guild2").await;
+    sqlx::query("update legacy_claims set organization_id = $1, status = 'pending' where id = $2")
+        .bind(other)
+        .bind(his)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    assert_eq!(c.post(&act(his, "valider"), &c.staff, "").await.0, StatusCode::NOT_FOUND);
+}

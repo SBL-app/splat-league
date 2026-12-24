@@ -18,16 +18,18 @@ use serde::Deserialize;
 use splat_core::postpone::StaffReason;
 use splat_core::splatoon::{Mode, STAGES};
 use splat_core::{Game, Side};
+use splat_db::legacy_claims::list_claims;
 use splat_db::moves::{decide_move, pending_moves};
 use splat_db::postponements::{self, QueuePostponement};
 use splat_db::scores::{self, Outcome};
 use splat_db::staff_queue::{self, MatchHead};
 use splat_db::standings::list_seasons_with_divisions;
 use splat_db::week_config::{WeekConfig, week_config};
-use splat_db::{Error, MatchKind, MatchStatus, SeasonStatus};
+use splat_db::{Error, LegacyClaimStatus, MatchKind, MatchStatus, SeasonStatus};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
+use crate::legacy_claims::{ClaimRow, claim_row};
 use crate::pages::{Viewer, viewer_of};
 use crate::public::{fmt_date, fmt_datetime};
 use crate::team::{MoveRow, move_row};
@@ -118,6 +120,20 @@ struct QueuePage {
     move_error: Option<String>,
     /// Refus du service sur un report staff, affiché dans la section « Décisions du staff ».
     decision_error: String,
+    claims: Vec<ClaimRow>,
+    decided_claims: Vec<ClaimRow>,
+    claim_error: String,
+}
+
+/// File réaffichée après un refus du service sur un rattachement d'ancien joueur.
+pub(crate) async fn page_with_claim_error(
+    state: &AppState,
+    user: crate::auth::User,
+    error: String,
+) -> Result<impl Template, AppError> {
+    let mut t = queue_page(state, user, String::new(), String::new(), None, String::new()).await?;
+    t.claim_error = error;
+    Ok(t)
 }
 
 #[derive(Deserialize)]
@@ -202,6 +218,12 @@ async fn queue_page(
         }
     };
     let moves = moves.into_iter().map(|m| move_row(m, &tz)).collect();
+    // Sans filtre de division : les saisons concernées sont terminées.
+    let (claims, decided_claims) = list_claims(&state.db, org.id, None)
+        .await?
+        .into_iter()
+        .map(claim_row)
+        .partition(|c| c.status == LegacyClaimStatus::Pending);
     Ok(QueuePage {
         user: Some(viewer_of(state, user).await?),
         crumbs: vec![BreadcrumbItem::link("Admin", "/admin"), BreadcrumbItem::current("À traiter")],
@@ -214,6 +236,9 @@ async fn queue_page(
         moves,
         move_error,
         decision_error,
+        claims,
+        decided_claims,
+        claim_error: String::new(),
     })
 }
 

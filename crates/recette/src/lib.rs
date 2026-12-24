@@ -242,6 +242,8 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("imported_battles", &["created_at", "played_at"]),
     ("leagues", &["created_at"]),
     ("legacy_ids", &["created_at"]),
+    ("legacy_claims", &["created_at", "decided_at"]),
+    ("legacy_roster", &["created_at"]),
     (
         "matches",
         &[
