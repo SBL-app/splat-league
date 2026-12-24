@@ -14,8 +14,8 @@
 > - la connexion Discord (étape 11) n'a fonctionné que le 23 décembre, après correction du secret client (#254) ;
 > - les sondes (étape 12) ont été mises à jour le 23 décembre (#247) ;
 > - `corrections.sql`, à appliquer sur la copie jetable avant `etl` (#207), manque à l'étape 5.1 ;
-> - les joueurs de l'ancienne table `player` n'ont pas été repris : `etl players` (`docs/production/migrations.md`), à jouer
->   **avant** de supprimer l'ancienne base (§5).
+> - les joueurs de l'ancienne table `player` n'ont pas été repris à la bascule : `etl players` a été joué le 24 décembre 2026,
+>   puis corrigé d'après Toornament (`docs/production/migrations.md`).
 
 Remplacement de l'ancienne plateforme de la ligue (Traefik, API, front, bot historique) par la pile de ce dépôt (projet
 Compose `league`, Caddy), sur le même serveur, pendant une fenêtre de maintenance ; et retour à l'ancienne pile si un

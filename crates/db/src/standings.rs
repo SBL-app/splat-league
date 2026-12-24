@@ -18,12 +18,21 @@ pub struct DivisionHead {
     pub season_status: SeasonStatus,
 }
 
+/// Ce que le calcul de SPEC §10 ne connaît pas, dans un classement repris tel quel. Les forfaits ne sont pas dans `losses`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoricalLine {
+    pub draws: i32,
+    pub forfeits: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct StandingLine {
     pub row: StandingRow<Uuid>,
     pub team_name: String,
     /// Équipe (permanente) ; `row.team_id` est l'inscription de la saison.
     pub team_id: Uuid,
+    /// Classement publié par la plateforme d'origine (saisons passées) ; `None` s'il est calculé.
+    pub historical: Option<HistoricalLine>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +56,43 @@ async fn division_head_on(conn: &mut PgConnection, division_id: Uuid) -> Result<
     .await?)
 }
 
+/// Classement publié d'une saison passée, dans l'ordre ; vide si la division n'en a pas pour toutes ses équipes.
+async fn historical_rows(conn: &mut PgConnection, division_id: Uuid) -> Result<Vec<StandingLine>> {
+    let rows = sqlx::query!(
+        "select h.season_team_id, h.rank, h.played, h.wins, h.draws, h.losses, h.forfeits, h.points, h.games_won, h.games_lost,
+                st.team_id, t.name
+         from historical_standings h join season_teams st on st.id = h.season_team_id
+         join teams t on t.id = st.team_id
+         where st.division_id = $1 and not exists (
+             select 1 from season_teams x where x.division_id = $1
+             and not exists (select 1 from historical_standings y where y.season_team_id = x.id))
+         order by h.rank, t.name",
+        division_id
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| StandingLine {
+            row: StandingRow {
+                team_id: r.season_team_id,
+                played: r.played,
+                wins: r.wins,
+                losses: r.losses,
+                points: r.points,
+                games_won: r.games_won,
+                games_lost: r.games_lost,
+                game_diff: r.games_won - r.games_lost,
+                rank: r.rank as usize,
+                tied_needs_staff: false,
+            },
+            team_name: r.name,
+            team_id: r.team_id,
+            historical: Some(HistoricalLine { draws: r.draws, forfeits: r.forfeits }),
+        })
+        .collect())
+}
+
 /// Classement d'une division (saison régulière et départage ; playoffs et pré-saison exclus), `None` si elle n'existe pas.
 pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     division_standings_on(&mut *db.acquire().await?, division_id).await
@@ -55,6 +101,10 @@ pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<Div
 /// Comme [`division_standings`], sur une connexion donnée (utilisable dans une transaction).
 pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(division) = division_head_on(conn, division_id).await? else { return Ok(None) };
+    let rows = historical_rows(conn, division_id).await?;
+    if !rows.is_empty() {
+        return Ok(Some(DivisionStandings { division, rows }));
+    }
     let members = sqlx::query!(
         "select st.id, st.team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
         division_id
@@ -90,6 +140,7 @@ pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: 
                     team_name: m.map(|t| t.name.clone()).unwrap_or_default(),
                     team_id: m.map(|t| t.team_id).unwrap_or_default(),
                     row,
+                    historical: None,
                 }
             })
             .collect(),

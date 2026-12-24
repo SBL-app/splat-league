@@ -267,6 +267,7 @@ mod tests {
         let line = |name: &str| standings::StandingLine {
             team_name: name.into(),
             team_id: Uuid::nil(),
+            historical: None,
             row: StandingRow {
                 team_id: Uuid::nil(),
                 played: 1,
@@ -290,6 +291,7 @@ mod tests {
         let line = |name: &str, rank| standings::StandingLine {
             team_name: name.into(),
             team_id: Uuid::nil(),
+            historical: None,
             row: StandingRow {
                 team_id: Uuid::nil(),
                 played: 12,

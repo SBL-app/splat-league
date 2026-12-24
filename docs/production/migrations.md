@@ -63,7 +63,10 @@ Les sous-commandes `import` et `report` s'appellent de la même façon (`etl` sa
 
 ### Joueurs de l'ancienne plateforme (`etl players`)
 
-À jouer **une fois**, après le déploiement de la migration `0023_legacy_roster.sql` et **avant** la suppression de l'ancienne
+**Déjà joué le 24 décembre 2026, ne pas rejouer** : pour les Saisons I à III, Toornament est la source de vérité (SPEC §10), et
+`legacy_roster` a depuis été corrigé d'après lui, comme les matchs et `historical_standings`.
+
+Procédure d'origine, à jouer **une fois**, après le déploiement de la migration `0023_legacy_roster.sql` et **avant** la suppression de l'ancienne
 base. La table `player` (un pseudo et une équipe, sans compte Discord) n'a pas été reprise à la bascule : les pages des
 premières saisons n'affichaient aucun joueur. La commande remplit `legacy_roster` à partir de `legacy_ids`.
 

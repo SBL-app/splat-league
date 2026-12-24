@@ -1,0 +1,160 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select h.season_team_id, h.rank, h.played, h.wins, h.draws, h.losses, h.forfeits, h.points, h.games_won, h.games_lost,\n                st.team_id, t.name\n         from historical_standings h join season_teams st on st.id = h.season_team_id\n         join teams t on t.id = st.team_id\n         where st.division_id = $1 and not exists (\n             select 1 from season_teams x where x.division_id = $1\n             and not exists (select 1 from historical_standings y where y.season_team_id = x.id))\n         order by h.rank, t.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "season_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "rank",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "rank"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "played",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "played"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "wins",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "wins"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "draws",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "draws"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "losses",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "losses"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "forfeits",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "forfeits"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "points",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "points"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "games_won",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "games_won"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "games_lost",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "historical_standings",
+            "name": "games_lost"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "23e3f018679185d2762903df1449a32bb5c2e9bd999735e1601e7952dea7a064"
+}
