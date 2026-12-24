@@ -42,13 +42,5 @@
   </tbody>
 {% endcall %}
 {% endif %}
-<h2>Rosters</h2>
-<div class="columns">
-{% for r in rosters %}
-{% call ui::card() %}
-  <h3><a class="name-link" href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
-  <ul class="players">{% for (uid, name, captain) in r.players %}<li{% if *captain %} class="is-captain"{% endif %}><a href="/joueurs/{{ uid }}"><span>{{ name }}</span>{% if *captain %}<small>Capitaine</small>{% endif %}</a></li>{% endfor %}</ul>
-{% endcall %}
-{% endfor %}
-</div>
+{% include "public/rosters.html" %}
 {% endblock %}

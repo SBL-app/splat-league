@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with mine as (\n               select regexp_replace(lower(x.name), '[^[:alnum:]]', '', 'g') as name from (\n                   select discord_username as name from users where id = $2\n                   union all select split_part(name, '#', 1) from in_game_names where user_id = $2) x\n           )\n           select lr.legacy_player_id, min(lr.name) as \"name!\",\n                  string_agg(t.name || ' (' || s.name || ')', ', ' order by s.first_monday) as \"teams!\"\n           from legacy_roster lr\n           join season_teams st on st.id = lr.season_team_id join teams t on t.id = st.team_id join seasons s on s.id = st.season_id\n           where lr.organization_id = $1\n             and regexp_replace(lower(lr.name), '[^[:alnum:]]', '', 'g') in (select name from mine where name <> '')\n             and not exists (select 1 from legacy_claims c where c.organization_id = $1 and c.legacy_player_id = lr.legacy_player_id\n                             and (c.user_id = $2 or c.status = 'approved'))\n           group by lr.legacy_player_id order by 2, 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legacy_player_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "legacy_roster",
+            "name": "legacy_player_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "teams!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "43ebdc23cafcd0aa6b158e428545959776a1ac785e39b7de91c3672520a603c0"
+}

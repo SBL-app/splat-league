@@ -1,6 +1,8 @@
 //! Pages publiques de lecture (accueil, saisons, division, match) : aucune session requise, aucune donnée
 //! non publique (jamais d'id Discord). Dates affichées dans le fuseau de l'organisation.
 
+use std::collections::HashMap;
+
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -9,15 +11,16 @@ use axum_extra::extract::CookieJar;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
+use splat_db::legacy_claims::list_claims;
 use splat_db::public::{
-    DivisionSchedule, HomeSummary, MatchPage, PlayerPage, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage, TeamRef,
-    division_schedule, home_summary, match_page, player_page, season_page, season_weeks, team_page, teams_by_division,
-    teams_directory,
+    DivisionSchedule, HomeSummary, MatchPage, PlayerPage, RosterPlayer, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage,
+    TeamRef, division_schedule, home_summary, match_page, player_page, rosters, season_page, season_weeks, team_page,
+    teams_by_division, teams_directory,
 };
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
 };
-use splat_db::{DivisionKind, MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
+use splat_db::{DivisionKind, LegacyClaimStatus, MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::current_organization;
@@ -363,6 +366,8 @@ struct Division {
     standings: DivisionStandings,
     rows: Vec<RankedLine>,
     weeks: Vec<ScheduleWeekView>,
+    /// Dans l'ordre du classement ; vide si aucune équipe n'a de joueur connu.
+    rosters: Vec<RosterView>,
 }
 
 fn schedule_row(m: ScheduleMatch, tz: &TimeZone) -> ScheduleRow {
@@ -408,6 +413,17 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
         .filter(|s| s.division.season_status != SeasonStatus::Draft)
         .ok_or_else(|| not_found("Division"))?;
     let rows = std::mem::take(&mut standings.rows);
+    let mut players = rosters(&state.db, &rows.iter().map(|l| l.row.team_id).collect::<Vec<_>>()).await?;
+    let any = !players.is_empty();
+    let rosters = rows
+        .iter()
+        .filter(|_| any)
+        .map(|l| RosterView {
+            team: l.team_name.clone(),
+            team_id: l.team_id,
+            players: players.remove(&l.row.team_id).unwrap_or_default(),
+        })
+        .collect();
     Ok(render(&Division {
         user: username(&state, &jar).await?,
         crumbs: vec![
@@ -418,6 +434,7 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,
         weeks: schedule_weeks(schedule, &tz),
+        rosters,
     }))
 }
 
@@ -472,7 +489,7 @@ struct PickbanView {
 struct RosterView {
     team: String,
     team_id: Uuid,
-    players: Vec<(Uuid, String, bool)>,
+    players: Vec<RosterPlayer>,
 }
 
 #[derive(Template)]
@@ -519,13 +536,10 @@ pub(crate) async fn match_page_html(
     let (_, tz) = timezone(state).await?;
     let m = match_page(&state.db, id).await?.ok_or_else(|| not_found("Match"))?;
     let team = |s: Side| if s == Side::A { m.team_a.name.clone() } else { m.team_b.name.clone() };
-    let roster = |t: &splat_db::public::TeamRef, r: &[splat_db::teams::RosterMember]| RosterView {
+    let roster = |t: &splat_db::public::TeamRef, r: &[RosterPlayer]| RosterView {
         team: t.name.clone(),
         team_id: t.team_id,
-        players: r
-            .iter()
-            .map(|p| (p.user_id, p.in_game_name.clone().unwrap_or_else(|| p.discord_username.clone()), p.is_captain))
-            .collect(),
+        players: r.to_vec(),
     };
     let viewer = get_user(state, jar).await?;
     let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
@@ -640,20 +654,31 @@ struct Team {
     user: Option<Viewer>,
     crumbs: Vec<BreadcrumbItem>,
     t: TeamPage,
+    /// Demandes « C'était moi » du visiteur connecté : ancien joueur → statut.
+    claims: HashMap<i32, LegacyClaimStatus>,
 }
 
 impl Team {
-    /// Joueurs qui n'ont pas quitté l'équipe.
-    fn active(&self, roster: &[splat_db::public::RosterLine]) -> usize {
-        roster.iter().filter(|p| p.left_at.is_none()).count()
+    /// Joueurs qui n'ont pas quitté l'équipe, ceux de l'ancienne plateforme compris.
+    fn active(&self, s: &splat_db::public::TeamSeason) -> usize {
+        s.roster.iter().filter(|p| p.left_at.is_none()).count() + s.legacy_roster.len()
     }
 }
 
 pub async fn team(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Équipe")?;
     let t = team_page(&state.db, id).await?.ok_or_else(|| not_found("Équipe"))?;
+    let user = username(&state, &jar).await?;
+    let claims = match &user {
+        Some(u) => {
+            let org = current_organization(&state).await?;
+            list_claims(&state.db, org.id, Some(u.id)).await?.into_iter().map(|c| (c.legacy_player_id, c.status)).collect()
+        }
+        None => HashMap::new(),
+    };
     Ok(render(&Team {
-        user: username(&state, &jar).await?,
+        user,
+        claims,
         crumbs: vec![home_crumb(), BreadcrumbItem::link("Équipes", "/equipes"), BreadcrumbItem::current(t.name.clone())],
         t,
     }))

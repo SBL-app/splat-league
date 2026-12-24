@@ -90,4 +90,25 @@
 {% endif %}
 {% endcall %}
 </div>
+
+{% if !claims.is_empty() || !suggestions.is_empty() || !claim_error.is_empty() %}
+{% call ui::card() %}
+<h2 id="anciennes-saisons">Mes anciennes saisons</h2>
+{% call ui::form_error(message=claim_error.as_str()) %}{% endcall %}
+{% if !suggestions.is_empty() %}
+<p>Ces joueurs de l'ancienne plateforme portent un pseudo identique au tien. Si c'était toi, demande le rattachement : le staff vérifie.</p>
+<ul class="list">
+  {% for s in suggestions %}
+  <li><span><strong>{{ s.name }}</strong> <small>{{ s.teams }}</small></span>
+    <form method="post" action="/moi/anciens-joueurs/{{ s.legacy_player_id }}">{% call ui::button("secondary") %}C'était moi{% endcall %}</form></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if !claims.is_empty() %}
+<ul class="list">
+  {% for c in claims %}<li><span><strong>{{ c.legacy_name }}</strong> <small>{{ c.teams }}</small></span> {% call data::claim_status_badge(c.status) %}{% endcall %}</li>{% endfor %}
+</ul>
+{% endif %}
+{% endcall %}
+{% endif %}
 {% endblock %}

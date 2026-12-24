@@ -4,7 +4,7 @@
 
 CREATE TABLE season (id serial PRIMARY KEY, name varchar(255) NOT NULL, start_date date);
 CREATE TABLE division (id serial PRIMARY KEY, name varchar(255) NOT NULL, season_id int REFERENCES season (id));
-CREATE TABLE team (id serial PRIMARY KEY, name varchar(255) NOT NULL, captain_user_id int);
+CREATE TABLE team (id serial PRIMARY KEY, name varchar(255) NOT NULL, captain_user_id int, captain_id int);
 CREATE TABLE game_status (id serial PRIMARY KEY, name varchar(255) NOT NULL);
 CREATE TABLE game (
     id serial PRIMARY KEY, week int, team1_id int NOT NULL, team2_id int NOT NULL, score1 int, score2 int, winner int,
@@ -21,7 +21,7 @@ CREATE TABLE match_proposal (
     status varchar(20) NOT NULL, counter_to_id int, created_at timestamp NOT NULL
 );
 CREATE TABLE transfer (id serial PRIMARY KEY, player_id int);
-CREATE TABLE player (id serial PRIMARY KEY, name varchar(255));
+CREATE TABLE player (id serial PRIMARY KEY, name varchar(255), team_id int);
 
 INSERT INTO season (id, name, start_date) VALUES (1, 'Saison A', '2024-01-01'), (2, 'Saison B', '2024-06-04'), (3, 'Saison C', NULL);
 INSERT INTO division (id, name, season_id) VALUES

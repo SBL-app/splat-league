@@ -60,3 +60,26 @@ Les sous-commandes `import` et `report` s'appellent de la même façon (`etl` sa
 - `LEGACY_DATABASE_URL` est exportée dans le shell de l'opérateur (jamais dans `.env`, jamais en clair dans la commande) et pointe vers une **copie jetable** de l'ancienne base, démarrée sur le réseau `league_data`. **Jamais** vers la base en service (#54).
 - `BASCULE_DIR` : dossier de travail de l'opérateur, hors dépôt et hors de tout volume Docker, car `--out` reçoit des données personnelles. `--user` est nécessaire : l'image tourne en `app` (uid 10001), qui ne peut pas lire un dossier en `0700`.
 - `--no-deps` : `postgres` tourne déjà ; `run` ne doit ni le recréer ni attendre un autre service.
+
+### Joueurs de l'ancienne plateforme (`etl players`)
+
+À jouer **une fois**, après le déploiement de la migration `0023_legacy_roster.sql` et **avant** la suppression de l'ancienne
+base. La table `player` (un pseudo et une équipe, sans compte Discord) n'a pas été reprise à la bascule : les pages des
+premières saisons n'affichaient aucun joueur. La commande remplit `legacy_roster` à partir de `legacy_ids`.
+
+1. Sauvegarder la base en service (`docs/production/sauvegarde.md`).
+2. Restaurer `ancienne-base.dump` dans une copie jetable (`docs/production/bascule.md`, étape 5.1) et exporter
+   `LEGACY_DATABASE_URL`.
+3. Essai à blanc (tout est annulé, seuls des comptes sortent), puis écriture :
+
+```sh
+docker compose -f docker-compose.prod.yml --env-file .env --env-file deploy.env run --rm --no-deps \
+  -e LEGACY_DATABASE_URL migrate etl players --guild-id "$DISCORD_GUILD_ID" --mode dry-run
+```
+
+Puis la même commande avec `--mode write`. Attendu : `joueurs_lus` = 363 (compte de #207) et `joueurs_repris` +
+`joueurs_sans_pseudo` + `joueurs_sans_equipe_ou_saison` = `joueurs_lus`. Relire ce dernier compte avant d'écrire.
+
+- L'ancien joueur n'a pas de saison : il prend celles de son ancienne équipe. Si elle en a joué plusieurs, il apparaît dans
+  chacune (`joueurs_sur_plusieurs_saisons`), sans garantie qu'il ait joué les deux.
+- Une seconde exécution est refusée (`PLAYERS_ALREADY_IMPORTED`). Pour recommencer : vider `legacy_roster`.

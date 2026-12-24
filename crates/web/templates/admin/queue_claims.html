@@ -1,0 +1,41 @@
+{% import "components/icon.html" as ic %}
+{% import "components/data.html" as data %}
+{% import "components/layout.html" as ui %}
+<section class="card queue-section" aria-labelledby="queue-claims">
+  <h2 id="queue-claims">{% call ic::icon("user", class="icon-accent") %}{% endcall %} Anciens joueurs ({{ claims.len() }})</h2>
+  {% call ui::form_error(message=claim_error.as_str()) %}{% endcall %}
+  <p>Un compte dit être ce joueur de l'ancienne plateforme. Un pseudo identique ne prouve rien : valide si tu reconnais la personne.</p>
+  {% if claims.is_empty() %}<p>Aucune demande en attente.</p>{% else %}
+  {% call data::table("Demandes de rattachement en attente") %}
+  <thead><tr><th scope="col">Compte</th><th scope="col">Ancien pseudo</th><th scope="col">Équipes</th><th scope="col"></th></tr></thead>
+  <tbody>
+    {% for c in claims %}
+    <tr>
+      <td><a href="/joueurs/{{ c.user_id }}">{{ c.player }}</a></td><td>{{ c.legacy_name }}</td><td>{{ c.teams }}</td>
+      <td><span class="actions">
+        <form method="post" action="/admin/a-traiter/anciens-joueurs/{{ c.id }}/valider">{% call ui::button() %}Valider{% endcall %}</form>
+        <form method="post" action="/admin/a-traiter/anciens-joueurs/{{ c.id }}/refuser">{% call ui::button("danger") %}Refuser{% endcall %}</form>
+      </span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endcall %}
+  {% endif %}
+  {% if !decided_claims.is_empty() %}
+  <details>
+    <summary>Décisions prises ({{ decided_claims.len() }})</summary>
+    {% call data::table("Rattachements décidés") %}
+    <thead><tr><th scope="col">Compte</th><th scope="col">Ancien pseudo</th><th scope="col">Équipes</th><th scope="col">Décision</th><th scope="col"></th></tr></thead>
+    <tbody>
+      {% for c in decided_claims %}
+      <tr>
+        <td><a href="/joueurs/{{ c.user_id }}">{{ c.player }}</a></td><td>{{ c.legacy_name }}</td><td>{{ c.teams }}</td>
+        <td>{% call data::claim_status_badge(c.status) %}{% endcall %}</td>
+        <td><form method="post" action="/admin/a-traiter/anciens-joueurs/{{ c.id }}/annuler">{% call ui::button("secondary") %}Annuler la décision{% endcall %}</form></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endcall %}
+  </details>
+  {% endif %}
+</section>

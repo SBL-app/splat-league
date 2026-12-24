@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,\n                  t.id as team_id, t.name as team_name\n           from roster_entries re\n           join season_teams st on st.id = re.season_team_id\n           join seasons s on s.id = st.season_id\n           join teams t on t.id = st.team_id\n           where re.user_id = $1 and s.status <> 'draft'\n           group by s.id, s.first_monday, st.id, t.id\n           order by s.first_monday desc, min(re.joined_at) desc, st.id",
+  "query": "select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,\n                  t.id as team_id, t.name as team_name\n           from (select season_team_id, joined_at from roster_entries where user_id = $1\n                 union all\n                 select lr.season_team_id, null from legacy_roster lr\n                 join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id\n                 where c.user_id = $1 and c.status = 'approved') re\n           join season_teams st on st.id = re.season_team_id\n           join seasons s on s.id = st.season_id\n           join teams t on t.id = st.team_id\n           where s.status <> 'draft'\n           group by s.id, s.first_monday, st.id, t.id\n           order by s.first_monday desc, min(re.joined_at) desc, st.id",
   "describe": {
     "columns": [
       {
@@ -84,5 +84,5 @@
       false
     ]
   },
-  "hash": "dd6397bebfa073d599423f1a268ada68613c7049c0b224a83ac0ba6146e57f42"
+  "hash": "ea237111651e870863b72ccd80aa9077f83eefc095b365df6dbca673876629c8"
 }

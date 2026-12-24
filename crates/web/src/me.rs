@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use splat_db::Error;
 use splat_db::SeasonStatus;
+use splat_db::legacy_claims::{Suggestion, list_claims, suggestions};
 use splat_db::moves::{moves_for_player, respond_to_move};
 use splat_db::players::{declare_in_game_name, player_profile};
 use splat_db::preseason_challenges::{ReceivedChallenge, challenges_for_user};
@@ -19,6 +20,7 @@ use splat_db::teams::my_teams;
 use uuid::Uuid;
 
 use crate::auth::{User, current_organization, require_user};
+use crate::legacy_claims::{ClaimRow, claim_row};
 use crate::pages::{Viewer, viewer_of};
 use crate::roles::safe_return_to;
 use crate::team::{MoveRow, move_row};
@@ -68,6 +70,10 @@ struct Me {
     error: Option<String>,
     notice: Option<&'static str>,
     format_help: &'static str,
+    /// Anciens joueurs revendiqués, et pseudos proches à proposer.
+    claims: Vec<ClaimRow>,
+    suggestions: Vec<Suggestion>,
+    claim_error: String,
 }
 
 /// `lun. 12/01 à 21:00`, dans le fuseau de l'organisation.
@@ -97,7 +103,7 @@ pub struct DeclareForm {
     return_to: String,
 }
 
-async fn page(
+async fn build(
     state: &AppState,
     user: User,
     return_to: &str,
@@ -105,7 +111,7 @@ async fn page(
     error: Option<String>,
     notice: Option<&'static str>,
     move_error: Option<String>,
-) -> Result<Html<String>, AppError> {
+) -> Result<Me, AppError> {
     let profile = player_profile(&state.db, user.id).await?;
     let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
@@ -142,7 +148,9 @@ async fn page(
     let requests = moves_for_player(&state.db, user.id).await?.into_iter().map(|m| move_row(m, &tz)).collect();
     let challenges = challenges_for_user(&state.db, user.id, Timestamp::now()).await?;
     let user_id = user.id;
-    Ok(render(&Me {
+    let claims = list_claims(&state.db, org.id, Some(user.id)).await?.into_iter().map(claim_row).collect();
+    let suggestions = suggestions(&state.db, org.id, user.id).await?;
+    Ok(Me {
         user: Some(viewer_of(state, user).await?),
         user_id,
         discord_username: profile.discord_username,
@@ -159,7 +167,29 @@ async fn page(
         error,
         notice,
         format_help: FORMAT_HELP,
-    }))
+        claims,
+        suggestions,
+        claim_error: String::new(),
+    })
+}
+
+async fn page(
+    state: &AppState,
+    user: User,
+    return_to: &str,
+    value: String,
+    error: Option<String>,
+    notice: Option<&'static str>,
+    move_error: Option<String>,
+) -> Result<Html<String>, AppError> {
+    Ok(render(&build(state, user, return_to, value, error, notice, move_error).await?))
+}
+
+/// `/moi` réaffiché après le refus d'une demande « C'était moi ».
+pub(crate) async fn page_with_claim_error(state: &AppState, user: User, error: String) -> Result<Html<String>, AppError> {
+    let mut me = build(state, user, "", String::new(), None, None, None).await?;
+    me.claim_error = error;
+    Ok(render(&me))
 }
 
 /// GET /moi

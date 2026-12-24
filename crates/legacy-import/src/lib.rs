@@ -7,4 +7,5 @@ mod history;
 pub mod import;
 pub mod legacy;
 pub mod output;
+pub mod players;
 pub mod report;

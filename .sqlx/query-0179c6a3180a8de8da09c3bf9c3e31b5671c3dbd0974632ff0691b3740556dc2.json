@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id, c.legacy_player_id, c.status as \"status: _\", c.user_id, u.discord_username,\n                  (select n.name from in_game_names n where n.user_id = u.id order by n.valid_from desc, n.created_at desc limit 1) as in_game_name,\n                  l.name as \"legacy_name!\", l.teams as \"teams!\", c.created_at as \"created_at: _\"\n           from legacy_claims c join users u on u.id = c.user_id\n           join lateral (\n               select min(lr.name) as name, string_agg(t.name || ' (' || s.name || ')', ', ' order by s.first_monday) as teams\n               from legacy_roster lr join season_teams st on st.id = lr.season_team_id\n               join teams t on t.id = st.team_id join seasons s on s.id = st.season_id\n               where lr.organization_id = c.organization_id and lr.legacy_player_id = c.legacy_player_id\n           ) l on l.name is not null\n           where c.organization_id = $1 and ($2::uuid is null or c.user_id = $2)\n           order by c.status <> 'pending', c.decided_at desc, c.created_at, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "legacy_player_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "legacy_player_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "legacy_claim_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "discord_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "discord_username"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "in_game_name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "legacy_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "teams!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "legacy_claims",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "0179c6a3180a8de8da09c3bf9c3e31b5671c3dbd0974632ff0691b3740556dc2"
+}

@@ -33,6 +33,7 @@ pg_enum!(SlotStatus, "slot_status", [Open, Accepted, Withdrawn]);
 pg_enum!(PostponementStatus, "postponement_status", [PendingTeam, PendingStaff, Approved, Rejected]);
 pg_enum!(PickbanKind, "pickban_kind", [Ban, Pick]);
 pg_enum!(DisputeStatus, "dispute_status", [Open, Resolved]);
+pg_enum!(LegacyClaimStatus, "legacy_claim_status", [Pending, Approved, Rejected]);
 
 impl SeasonStatus {
     pub fn label(self) -> &'static str {

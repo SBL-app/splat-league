@@ -1,0 +1,12 @@
+{# Rosters de plusieurs équipes (`rosters`). Un joueur de l'ancienne plateforme n'a pas de compte, donc pas de page. #}
+<h2>Rosters</h2>
+<div class="columns">
+{% for r in rosters %}
+{% call ui::card() %}
+  <h3><a class="name-link" href="/equipes/{{ r.team_id }}">{{ r.team }}</a></h3>
+  {% if r.players.is_empty() %}<p>Aucun joueur connu.</p>{% else %}
+  <ul class="players">{% for p in r.players %}<li{% if p.is_captain %} class="is-captain"{% endif %}>{% if let Some(uid) = p.user_id %}<a href="/joueurs/{{ uid }}">{% else %}<div class="player">{% endif %}<span>{{ p.name }}</span>{% if p.is_captain %}<small>Capitaine</small>{% endif %}{% if p.user_id.is_some() %}</a>{% else %}</div>{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+{% endcall %}
+{% endfor %}
+</div>
