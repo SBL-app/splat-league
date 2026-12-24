@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into legacy_claims (organization_id, legacy_player_id, user_id) values ($1, $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a028d0e9d2fbe2334612747bcd017da9fd3e707c465a2c0f15ab21623eea7fd9"
+}

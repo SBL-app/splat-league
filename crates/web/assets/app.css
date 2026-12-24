@@ -325,14 +325,14 @@ thead th { font-weight: 500; font-size: 0.9375rem; color: var(--color-text-muted
 
 /* ==== PlayerList ==== */
 .players { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--space-1); list-style: none; margin: 0 0 var(--space-5); padding: 0; }
-.players a { display: flex; align-items: center; gap: var(--space-3); height: 100%; min-height: 52px; padding: var(--space-2) var(--space-4); background: var(--color-surface); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.players :is(a, .player) { display: flex; align-items: center; gap: var(--space-3); height: 100%; min-height: 52px; padding: var(--space-2) var(--space-4); background: var(--color-surface); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .players a:hover { text-decoration: underline; }
-.players a > :nth-child(2) { margin-left: auto; }
+.players :is(a, .player) > :nth-child(2) { margin-left: auto; }
 .players small { font-weight: 600; }
-.players .is-captain a { background: var(--color-invert); color: var(--color-on-invert); }
+.players .is-captain :is(a, .player) { background: var(--color-invert); color: var(--color-on-invert); }
 .players .is-captain small { color: inherit; }
 .card .players { margin: 0; grid-template-columns: 1fr; }
-.card .players li:not(.is-captain) a { background: light-dark(var(--color-bg), var(--color-empty)); }
+.card .players li:not(.is-captain) :is(a, .player) { background: light-dark(var(--color-bg), var(--color-empty)); }
 
 /* ==== List : lignes séparées par un filet ==== */
 .list { list-style: none; margin: 0 0 var(--space-4); padding: 0; }

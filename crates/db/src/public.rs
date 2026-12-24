@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::match_scores::{division_matches, games_of, scores};
 use crate::players::{NameEntry, player_profile};
 use crate::standings::{DivisionLink, StandingLine, division_standings};
-use crate::teams::{RosterMember, registration_closes_at, team_roster};
+use crate::teams::registration_closes_at;
 use crate::{
     Db, DivisionKind, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts,
 };
@@ -409,8 +409,46 @@ pub struct MatchPage {
     pub games: Vec<GameLine>,
     /// Bans et picks dans l'ordre (vide hors pick/ban).
     pub pickban: Vec<PickbanLine>,
-    pub roster_a: Vec<RosterMember>,
-    pub roster_b: Vec<RosterMember>,
+    pub roster_a: Vec<RosterPlayer>,
+    pub roster_b: Vec<RosterPlayer>,
+}
+
+/// Joueur affiché d'une équipe de saison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterPlayer {
+    /// `None` : joueur de l'ancienne plateforme, rattaché à aucun compte.
+    pub user_id: Option<Uuid>,
+    /// Pseudo en jeu courant, sinon nom Discord ; pseudo d'origine pour l'ancienne plateforme.
+    pub name: String,
+    pub is_captain: bool,
+}
+
+/// Joueurs actifs par équipe de saison, suivis de ceux de l'ancienne plateforme. Équipe sans joueur : absente.
+pub async fn rosters(db: &Db, season_team_ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<RosterPlayer>>> {
+    let rows = sqlx::query!(
+        r#"select x.season_team_id as "season_team_id!", x.user_id, x.name as "name!", x.is_captain as "is_captain!" from (
+               select re.season_team_id, u.id as user_id, re.is_captain, re.joined_at,
+                      coalesce((select n.name from in_game_names n where n.user_id = u.id
+                                order by n.valid_from desc, n.created_at desc limit 1), u.discord_username) as name
+               from roster_entries re join users u on u.id = re.user_id where re.left_at is null
+               union all
+               select lr.season_team_id, c.user_id, lr.is_captain, null, lr.name from legacy_roster lr
+               left join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id and c.status = 'approved'
+           ) x where x.season_team_id = any($1)
+           order by x.joined_at nulls last, x.is_captain desc, lower(x.name)"#,
+        season_team_ids
+    )
+    .fetch_all(db)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<RosterPlayer>> = HashMap::new();
+    for r in rows {
+        out.entry(r.season_team_id).or_default().push(RosterPlayer {
+            user_id: r.user_id,
+            name: r.name,
+            is_captain: r.is_captain,
+        });
+    }
+    Ok(out)
 }
 
 async fn week_ref(db: &Db, week_id: Uuid) -> Result<WeekRef> {
@@ -472,7 +510,7 @@ pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
         return Ok(None);
     }
     let known = HashMap::new();
-    let (roster_a, roster_b) = (team_roster(db, m.team_a_id).await?, team_roster(db, m.team_b_id).await?);
+    let mut players = rosters(db, &[m.team_a_id, m.team_b_id]).await?;
     Ok(Some(MatchPage {
         id: m.id,
         kind: m.kind,
@@ -490,8 +528,8 @@ pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
         score,
         games,
         pickban,
-        roster_a: roster_a.members,
-        roster_b: roster_b.members,
+        roster_a: players.remove(&m.team_a_id).unwrap_or_default(),
+        roster_b: players.remove(&m.team_b_id).unwrap_or_default(),
     }))
 }
 
@@ -544,6 +582,15 @@ pub struct RosterLine {
 }
 
 #[derive(Debug, Clone)]
+pub struct LegacyPlayer {
+    pub legacy_player_id: i32,
+    /// Compte rattaché (demande validée par le staff).
+    pub user_id: Option<Uuid>,
+    pub name: String,
+    pub is_captain: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct TeamSeason {
     pub season: SeasonLine,
     pub season_status: SeasonStatus,
@@ -551,6 +598,8 @@ pub struct TeamSeason {
     /// Rang, bilan V-D, manches et points (final si la saison est terminée, courant sinon) ; `None` sans division.
     pub standing: Option<StandingRow<Uuid>>,
     pub roster: Vec<RosterLine>,
+    /// Joueurs de l'ancienne plateforme.
+    pub legacy_roster: Vec<LegacyPlayer>,
     /// Pseudos Discord des capitaines actifs.
     pub captains: Vec<String>,
 }
@@ -598,6 +647,15 @@ pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
         )
         .fetch_all(db)
         .await?;
+        let legacy_roster = sqlx::query_as!(
+            LegacyPlayer,
+            r#"select lr.legacy_player_id, c.user_id as "user_id?", lr.name, lr.is_captain from legacy_roster lr
+               left join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id and c.status = 'approved'
+               where lr.season_team_id = $1 order by lr.is_captain desc, lower(lr.name)"#,
+            r.id
+        )
+        .fetch_all(db)
+        .await?;
         seasons.push(TeamSeason {
             season: SeasonLine { id: r.season_id, name: r.season_name },
             season_status: r.status,
@@ -605,6 +663,7 @@ pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
             standing: standing_of(db, r.division_id, r.id).await?,
             captains: roster.iter().filter(|m| m.is_captain && m.left_at.is_none()).map(|m| m.discord_username.clone()).collect(),
             roster,
+            legacy_roster,
         });
     }
     Ok(Some(TeamPage { id: team_id, name, seasons }))
@@ -638,11 +697,15 @@ pub async fn player_page(db: &Db, user_id: Uuid) -> Result<Option<PlayerPage>> {
     let rows = sqlx::query!(
         r#"select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,
                   t.id as team_id, t.name as team_name
-           from roster_entries re
+           from (select season_team_id, joined_at from roster_entries where user_id = $1
+                 union all
+                 select lr.season_team_id, null from legacy_roster lr
+                 join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id
+                 where c.user_id = $1 and c.status = 'approved') re
            join season_teams st on st.id = re.season_team_id
            join seasons s on s.id = st.season_id
            join teams t on t.id = st.team_id
-           where re.user_id = $1 and s.status <> 'draft'
+           where s.status <> 'draft'
            group by s.id, s.first_monday, st.id, t.id
            order by s.first_monday desc, min(re.joined_at) desc, st.id"#,
         user_id

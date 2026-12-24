@@ -10,6 +10,7 @@ mod challenges;
 mod closing;
 pub mod config;
 mod legacy;
+mod legacy_claims;
 mod match_postpone;
 mod match_score;
 mod match_slots;
@@ -96,6 +97,7 @@ pub fn router(state: AppState) -> Router {
         .route("/matchs/{match_id}/reports/{postponement_id}/refuser", post(match_postpone::refuse))
         .route("/moi", get(me::show).post(me::declare))
         .route("/moi/mouvements/{move_id}", post(me::respond_move))
+        .route("/moi/anciens-joueurs/{legacy_player_id}", post(legacy_claims::claim))
         .route("/mon-equipe/nouvelle", get(team::new_show).post(team::new_post))
         .route("/mon-equipe/reinscription/{team_id}", get(team::reregister_show).post(team::reregister_post))
         .route("/mon-equipe/inscription/{id}", get(team::manage))
@@ -114,6 +116,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/a-traiter", get(admin_queue::queue))
         .route("/admin/a-traiter/mouvements/{move_id}/valider", post(admin_queue::move_approve_post))
         .route("/admin/a-traiter/mouvements/{move_id}/refuser", post(admin_queue::move_reject_post))
+        .route("/admin/a-traiter/anciens-joueurs/{claim_id}/{action}", post(legacy_claims::decide))
         .route("/admin/a-traiter/{match_id}", get(admin_queue::match_get))
         .route("/admin/a-traiter/{match_id}/valider", post(admin_queue::keep_post))
         .route("/admin/a-traiter/{match_id}/score", post(admin_queue::score_post))

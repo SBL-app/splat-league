@@ -21,14 +21,25 @@
     <div><dt>{% if r.points > 1 %}Points{% else %}Point{% endif %}</dt><dd>{{ r.points }}</dd></div>
   </dl>
   {% endif %}
-  {% if !s.roster.is_empty() %}
-  <h3>{% let active = self.active(s.roster) %}{{ active }} joueur{% if active > 1 %}s{% endif %}</h3>
+  {% let active = self.active(s) %}
+  {% if !s.roster.is_empty() || !s.legacy_roster.is_empty() %}
+  <h3>{{ active }} joueur{% if active > 1 %}s{% endif %}</h3>
   <ul class="players">
     {% for p in s.roster %}
     <li{% if p.is_captain && p.left_at.is_none() %} class="is-captain"{% endif %}><a href="/joueurs/{{ p.user_id }}"><span class="name">{{ p.discord_username }}</span>
       <small>{% if p.left_at.is_some() %}A quitté l'équipe{% else if p.is_captain %}Capitaine{% endif %}</small>{% call ic::icon("chevron") %}{% endcall %}</a></li>
     {% endfor %}
+    {% for p in s.legacy_roster %}
+    <li{% if p.is_captain %} class="is-captain"{% endif %}>{% if let Some(uid) = p.user_id %}<a href="/joueurs/{{ uid }}"><span class="name">{{ p.name }}</span><small>{% if p.is_captain %}Capitaine{% endif %}</small>{% call ic::icon("chevron") %}{% endcall %}</a>
+      {% else %}<div class="player"><span class="name">{{ p.name }}</span><small>{% if p.is_captain %}Capitaine{% endif %}</small>
+      {% if user.is_some() %}{% match claims.get(&p.legacy_player_id) %}
+      {% when Some(splat_db::LegacyClaimStatus::Rejected) %}<small>Demande refusée</small>
+      {% when Some(_) %}<small>Demande envoyée</small>
+      {% when None %}<form method="post" action="/moi/anciens-joueurs/{{ p.legacy_player_id }}"><input type="hidden" name="returnTo" value="/equipes/{{ t.id }}"><button class="btn btn-secondary" type="submit" aria-label="C'était moi : {{ p.name }}">C'était moi</button></form>
+      {% endmatch %}{% endif %}</div>{% endif %}</li>
+    {% endfor %}
   </ul>
+  {% if !s.legacy_roster.is_empty() %}<p>Joueurs repris de l'ancienne plateforme.{% if user.is_none() %} Tu en faisais partie ? <a href="/auth/discord?returnTo=/equipes/{{ t.id }}">Connecte-toi</a> pour retrouver ton pseudo.{% endif %}</p>{% endif %}
   {% endif %}
 </section>
 {% endfor %}

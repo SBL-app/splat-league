@@ -447,3 +447,34 @@ async fn pre_saison_matchs_et_resultats_sans_classement(db: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Semaine 1 (pré-saison)") && html.contains(&format!("/divisions/{container}")), "{html}");
 }
+
+/// Joueurs de l'ancienne plateforme : visibles sur l'équipe, la division et le match, sans lien vers une page joueur.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn joueurs_sans_compte_de_l_ancienne_plateforme(db: PgPool) {
+    let w = world(db).await;
+    let season = w.season("Saison I", "finished").await;
+    let div = id(&w.db, "insert into divisions (organization_id, season_id, rank, name) values ($1::uuid, $2::uuid, 1, 'Division 1') returning id", &[&w.org, &season]).await.to_string();
+    let mut teams = vec![];
+    for n in ["Alpha", "Bravo"] {
+        let t = id(&w.db, "insert into teams (organization_id, name) values ($1::uuid, $2) returning id", &[&w.org, n])
+            .await
+            .to_string();
+        let st = id(&w.db, "insert into season_teams (organization_id, season_id, team_id, division_id) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid) returning id", &[&w.org, &season, &t, &div]).await.to_string();
+        teams.push((t, st));
+    }
+    let week = id(&w.db, "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind) values ($1::uuid, $2::uuid, 1, '2020-01-06', '2020-01-12', 'regular') returning id", &[&w.org, &div]).await.to_string();
+    let m = id(&w.db, "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id) values ($1::uuid, $2::uuid, $3::uuid, $3::uuid, $4::uuid, $5::uuid) returning id", &[&w.org, &div, &week, &teams[0].1, &teams[1].1]).await;
+    let pages = [format!("/equipes/{}", teams[0].0), format!("/divisions/{div}"), format!("/matchs/{m}")];
+    let (_, html) = w.get(&pages[1]).await;
+    assert!(!html.contains("Rosters"), "aucun joueur connu : pas de section vide");
+
+    id(&w.db, "insert into legacy_roster (organization_id, season_team_id, legacy_player_id, name, is_captain) values ($1::uuid, $2::uuid, 1, 'Ana <3', true) returning id", &[&w.org, &teams[0].1]).await;
+    for uri in &pages {
+        let (st, html) = w.get(uri).await;
+        assert_eq!(st, StatusCode::OK, "{uri}");
+        assert!(html.contains("Ana &#60;3") && html.contains("Capitaine"), "{uri}: {html}");
+        assert!(!html.contains("/joueurs/"), "{uri}: pas de page sans compte");
+    }
+    let (_, html) = w.get(&pages[0]).await;
+    assert!(html.contains("1 joueur<") && html.contains("Connecte-toi") && !html.contains("C'était moi"), "{html}");
+}

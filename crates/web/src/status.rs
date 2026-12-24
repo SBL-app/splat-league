@@ -3,6 +3,7 @@
 //! Ce tableau prime sur `SeasonStatus::label()` (« Brouillon », « Inscriptions »…), qui n'est pas utilisé par le site.
 //! « reporté » n'est pas un statut : les écrans l'affichent à part avec `status_badge(tone="warning")`.
 
+use splat_db::LegacyClaimStatus;
 use splat_db::models::{MatchStatus, RosterMoveKind, RosterMoveStatus, SeasonStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,14 @@ pub fn move_status_badge(status: RosterMoveStatus) -> Badge {
         RosterMoveStatus::PendingStaff => badge("en attente du staff", Tone::Warning),
         RosterMoveStatus::Approved => badge("validé", Tone::Success),
         RosterMoveStatus::Rejected => badge("refusé", Tone::Danger),
+    }
+}
+
+pub fn claim_status_badge(status: LegacyClaimStatus) -> Badge {
+    match status {
+        LegacyClaimStatus::Pending => badge("en attente du staff", Tone::Warning),
+        LegacyClaimStatus::Approved => badge("validé", Tone::Success),
+        LegacyClaimStatus::Rejected => badge("refusé", Tone::Danger),
     }
 }
 

@@ -114,6 +114,14 @@ pub enum Error {
     NotInSeason,
     #[error("le joueur a déjà un mouvement en attente pour cette saison")]
     MovePending,
+    #[error("ancien joueur introuvable")]
+    LegacyPlayerNotFound,
+    #[error("cet ancien joueur est déjà rattaché à un autre compte")]
+    LegacyPlayerLinked,
+    #[error("trop de demandes en attente : attends la réponse du staff")]
+    LegacyClaimLimit,
+    #[error("demande introuvable ou déjà traitée")]
+    LegacyClaimNotFound,
     #[error("mouvement introuvable")]
     MoveNotFound,
     #[error("seul le joueur concerné peut répondre à ce mouvement")]
