@@ -168,7 +168,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - Association d'une partie : mode + carte prévus + joueurs adverses (pseudo / id npln, avec l'historique des pseudos).
 - Résultat importé **validé automatiquement**. Secours : un staff sélectionne les manches dans l'historique.
 - Prérequis posés dès la v1 : heure de match précise, mode et carte de chaque manche stockés.
-- Risques connus : usage non officiel (CGU Nintendo), dépendance à nxapi, historique limité aux 50 dernières parties privées.
+- Risques connus : usage non officiel (CGU Nintendo), dépendance à nxapi, historique limité aux 50 dernières parties privées. Règles de nxapi, pannes et points à régler : `docs/production/import-splatnet.md`.
 
 ## 14. Stack et infrastructure
 
@@ -184,7 +184,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Reverse proxy** : Caddy, HTTPS automatique (certificats Let's Encrypt émis par Caddy).
 - **PostgreSQL 17** (aligné sur `docker-compose.dev.yml`).
 - **Images Docker** construites par GitHub Actions et publiées sur le registre de conteneurs GitHub ; le VPS ne construit rien.
-- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi réel n'existe pas (#193). Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
+- `crates/worker` (import SplatNet 3) **n'est pas déployé** tant que le client nxapi n'est pas enregistré et l'import vérifié sur un vrai match (#193) : service derrière le profil Compose `import`. Il n'exécute pas les tâches planifiées de la saison : elles tournent dans le bot.
 
 ## 15. Exploitation
 
