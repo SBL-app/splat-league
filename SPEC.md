@@ -168,7 +168,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - Association d'une partie : mode + carte prévus + joueurs adverses (pseudo / id npln, avec l'historique des pseudos).
 - Résultat importé **validé automatiquement**. Secours : un staff sélectionne les manches dans l'historique.
 - Prérequis posés dès la v1 : heure de match précise, mode et carte de chaque manche stockés.
-- Risques connus : usage non officiel (CGU Nintendo), dépendance à nxapi, historique limité aux 50 dernières parties privées.
+- Risques connus : usage non officiel (CGU Nintendo), dépendance à nxapi, historique limité aux 50 dernières parties privées. Règles de nxapi, pannes et points à régler : `docs/production/import-splatnet.md`.
 
 ## 14. Stack et infrastructure
 
