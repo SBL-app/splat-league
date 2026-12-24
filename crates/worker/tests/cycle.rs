@@ -8,7 +8,7 @@ use splat_core::import::{ImportedBattle, ImportedPlayer};
 use splat_core::{Mode, Side};
 use splat_db::crypto::encrypt_token;
 use splat_db::import::{FetchedBattle, ImportOutcome, select_battles_by_staff};
-use splat_worker::{CycleOutcome, SplatNetClient, run_import_cycle};
+use splat_worker::{CycleOutcome, FetchError, SplatNetClient, run_import_cycle};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -184,7 +184,7 @@ impl Fake {
 }
 
 impl SplatNetClient for Fake {
-    async fn fetch_private_battles(&self, token: &str) -> Result<Vec<FetchedBattle>, String> {
+    async fn fetch_private_battles(&self, token: &str, _: Timestamp) -> Result<Vec<FetchedBattle>, FetchError> {
         self.tokens.borrow_mut().push(token.into());
         Ok(self.history.borrow().clone())
     }
@@ -194,7 +194,7 @@ impl SplatNetClient for Fake {
 struct PerToken(HashMap<&'static str, Vec<FetchedBattle>>);
 
 impl SplatNetClient for PerToken {
-    async fn fetch_private_battles(&self, token: &str) -> Result<Vec<FetchedBattle>, String> {
+    async fn fetch_private_battles(&self, token: &str, _: Timestamp) -> Result<Vec<FetchedBattle>, FetchError> {
         Ok(self.0.get(token).cloned().unwrap_or_default())
     }
 }
@@ -656,4 +656,22 @@ async fn secours_staff_ferme_le_litige(db: PgPool) {
     assert_eq!((st.as_str(), by), ("resolved", Some(s.staff)));
     let divergent = serde_json::json!({ "match_id": s.match_id, "manual": { "a": 0, "b": 4 } });
     assert_eq!(events(&db).await, [("match.import_divergent".to_string(), divergent), result_final(&s, false)]);
+}
+
+struct Revoked;
+
+impl SplatNetClient for Revoked {
+    async fn fetch_private_battles(&self, _: &str, _: Timestamp) -> Result<Vec<FetchedBattle>, FetchError> {
+        Err(FetchError::Revoked)
+    }
+}
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn jeton_revoque_supprime_la_liaison(db: PgPool) {
+    seed(&db).await;
+    let outcome = cycle(&db, &Revoked, 0).await.remove(0).1;
+    let CycleOutcome::LinkRevoked(user) = outcome else { panic!("{outcome:?}") };
+    let left: Vec<Uuid> = sqlx::query_scalar("select user_id from nintendo_links").fetch_all(&db).await.unwrap();
+    assert_eq!(left.len(), 1, "seule la liaison révoquée disparaît");
+    assert!(!left.contains(&user));
 }

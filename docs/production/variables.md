@@ -13,27 +13,31 @@ Légende « Source » : **générée** (par nous), **Discord** (fournie par le p
 
 | Nom | Consommateur(s) | Secret | Source | Obligatoire | Note |
 |---|---|---|---|---|---|
-| `POSTGRES_USER` | postgres, migrate, web, bot, backup | non | générée | oui | nouvelle valeur, nouvelle base |
-| `POSTGRES_DB` | postgres, migrate, web, bot, backup | non | générée | oui | nouvelle valeur, nouvelle base |
-| `POSTGRES_PASSWORD` | postgres, migrate, web, bot, backup | **oui** | générée : `openssl rand -hex 32` | oui | nouveau, ne pas réutiliser l'ancien |
-| `DATABASE_URL` | migrate, web, bot, backup | **oui** (contient le mot de passe) | dérivée | oui | composée dans `docker-compose.prod.yml` à partir des trois précédentes, jamais écrite à la main |
+| `POSTGRES_USER` | postgres, migrate, web, bot, worker, backup | non | générée | oui | nouvelle valeur, nouvelle base |
+| `POSTGRES_DB` | postgres, migrate, web, bot, worker, backup | non | générée | oui | nouvelle valeur, nouvelle base |
+| `POSTGRES_PASSWORD` | postgres, migrate, web, bot, worker, backup | **oui** | générée : `openssl rand -hex 32` | oui | nouveau, ne pas réutiliser l'ancien |
+| `DATABASE_URL` | migrate, web, bot, worker, backup | **oui** (contient le mot de passe) | dérivée | oui | composée dans `docker-compose.prod.yml` à partir des trois précédentes, jamais écrite à la main |
 | `SESSION_SECRET` | web | **oui** | générée : `openssl rand -hex 32` | oui | liste séparée par des virgules : le premier signe, tous sont acceptés à la vérification (rotation) |
 | `DISCORD_CLIENT_ID` | web, bot, `register-commands` | non | Discord (application de production) | oui | reprise de l'application existante |
 | `DISCORD_CLIENT_SECRET` | web | **oui** | reprise | oui | |
 | `DISCORD_REDIRECT_URI` | web | non | dérivée du domaine du site | oui | **change** : callback `/auth/discord/callback` sur le domaine du site, plus sur l'ancien domaine d'API ; à déclarer dans le portail Discord (#42) |
 | `DISCORD_TOKEN` | bot, `register-commands` | **oui** | reprise (même bot) | oui | |
 | `DISCORD_GUILD_ID` | web, `register-commands` | non | Discord | oui | serveur Discord de la ligue ; le bot en marche ne la lit pas ; `register-commands` ne l'exige pas avec `--clear-global` |
+| `NINTENDO_TOKEN_KEY` | worker | **oui** | générée : `openssl rand -hex 32` | profil `import` | chiffre les jetons Nintendo en base ; la changer oblige chaque joueur à refaire sa liaison |
+| `NXAPI_CLIENT_ID` | worker | non | nxapi-auth | profil `import` | client enregistré (#193) |
+| `NXAPI_CLIENT_SECRET` | worker | **oui** | nxapi-auth | profil `import` | |
+| `NXAPI_CLIENT_VERSION` | worker | non | nxapi-auth | profil `import` | en-tête `X-znca-Client-Version`, à ne changer qu'après vérification du client |
 | `APP_ENV` | web | non | fixée à `production` | non | déjà positionnée par l'image `web` ; active le mode production (cookies `Secure`) |
 | `PORT` | web | non | — | non | défaut `3000` ; ne pas changer (Caddy cible `web:3000`) |
-| `SITE_DOMAIN` | caddy, bot | non | — | oui | sert aussi à composer `SITE_URL` |
-| `SITE_URL` | bot | non | dérivée | non | composée dans `docker-compose.prod.yml` (`https://${SITE_DOMAIN}`) : liens des réponses du bot |
+| `SITE_DOMAIN` | caddy, bot, worker | non | — | oui | sert aussi à composer `SITE_URL` |
+| `SITE_URL` | bot, worker | non | dérivée | non | composée dans `docker-compose.prod.yml` (`https://${SITE_DOMAIN}`) : liens des réponses du bot, contact du worker auprès de nxapi |
 | `LEGACY_API_DOMAIN` | caddy | non | — | oui | redirigé vers le site |
 | `MONITORING_DOMAIN` | caddy | non | reprise | oui | |
 | `ACME_EMAIL` | caddy | non | — | oui | |
 | `ACME_CA` | caddy | non | — | non | non définie en production (définie mais vide, Caddy plante) ; environnement de test de Let's Encrypt pour une répétition |
 | `APP_VERSION`, `APP_COMMIT` | tous (images) | non | dérivée | oui | écrites par le CD dans `deploy.env`, pas dans `.env` |
 | `IMAGE_PREFIX` | compose | non | dérivée | oui | écrite par le CD dans `deploy.env`, pas dans `.env` |
-| `COMPOSE_PROFILES` | compose | non | — | non | vide avant la bascule, `live` après |
+| `COMPOSE_PROFILES` | compose | non | — | non | vide avant la bascule, `live` après ; `live,import` pour l'import SplatNet 3 |
 | `TZ` | backup | non | — | non | défaut `Europe/Paris` ; fuseau de `BACKUP_CRON` |
 | `BACKUP_CRON` | backup | non | — | non | défaut `30 3 * * *` |
 | `BACKUP_KEEP_DAILY` | backup | non | — | non | défaut `7` |
@@ -73,6 +77,8 @@ les secrets GitHub) :
 | `SESSION_SECRET` | `.env` du serveur |
 | `DISCORD_CLIENT_SECRET` | `.env` du serveur |
 | `DISCORD_TOKEN` | `.env` du serveur |
+| `NINTENDO_TOKEN_KEY` | `.env` du serveur |
+| `NXAPI_CLIENT_SECRET` | `.env` du serveur |
 | `BACKUP_UPTIME_KUMA_PUSH_URL` | `.env` du serveur |
 | `UPTIME_KUMA_PUSH_URL` | `.env` du serveur |
 | `ALERT_DISCORD_WEBHOOK` | `.env` du serveur |

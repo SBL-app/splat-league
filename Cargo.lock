@@ -2359,12 +2359,18 @@ dependencies = [
 name = "splat-worker"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
  "jiff",
+ "reqwest",
  "serde_json",
  "splat-core",
  "splat-db",
  "sqlx",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
