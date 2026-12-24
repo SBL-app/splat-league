@@ -365,6 +365,8 @@ struct Division {
     crumbs: Vec<BreadcrumbItem>,
     standings: DivisionStandings,
     rows: Vec<RankedLine>,
+    /// Classement repris tel quel d'une saison passée : colonnes nuls et forfaits en plus.
+    historical: bool,
     weeks: Vec<ScheduleWeekView>,
     /// Dans l'ordre du classement ; vide si aucune équipe n'a de joueur connu.
     rosters: Vec<RosterView>,
@@ -431,6 +433,7 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
             BreadcrumbItem::link(standings.division.season_name.clone(), format!("/saisons/{}", schedule.season_id)),
             BreadcrumbItem::current(standings.division.name.clone()),
         ],
+        historical: rows.iter().any(|l| l.historical.is_some()),
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,
         weeks: schedule_weeks(schedule, &tz),

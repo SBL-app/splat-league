@@ -8,14 +8,14 @@
 {% call data::table(caption="Classement", class="table-num") %}
   <thead>
     <tr>
-      <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Joués</th><th scope="col">Victoires</th><th scope="col">Défaites</th><th scope="col">Points</th>
+      <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Joués</th><th scope="col">Victoires</th>{% if historical %}<th scope="col">Nuls</th>{% endif %}<th scope="col">Défaites</th>{% if historical %}<th scope="col">Forfaits</th>{% endif %}<th scope="col">Points</th>
       <th scope="col">Manches gagnées</th><th scope="col">Manches perdues</th><th scope="col">Différence</th>
     </tr>
   </thead>
   <tbody>
     {% for r in rows %}{% let l = r.line %}
     <tr>
-      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td><td>{{ l.row.losses }}</td>
+      <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td>{% if let Some(h) = l.historical %}<td>{{ h.draws }}</td>{% endif %}<td>{{ l.row.losses }}</td>{% if let Some(h) = l.historical %}<td>{{ h.forfeits }}</td>{% endif %}
       <td><strong>{{ l.row.points }}</strong></td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>
     {% endfor %}

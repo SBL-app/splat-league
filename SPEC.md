@@ -120,6 +120,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 - Score final soumis au **capitaine adverse** : validation explicite ou **automatique après 24 h**. Contestation → décision du staff (référent notifié).
 - Points : victoire **3**, défaite **0**. Forfait = **4-0**. Pas de double forfait.
 - **Matchs repris de l'ancienne plateforme** : seul le score du match est connu, pas les manches. Il est stocké tel quel sur le match et compte au classement comme un score saisi (points, différence de manches, confrontation directe). Il n'apparaît pas dans les statistiques par carte, mode ou joueur. L'application ne crée jamais un tel score.
+- **Classement des saisons passées** : celui publié par Toornament est repris tel quel (`historical_standings`) et affiché sans recalcul, avec les nuls et les forfaits à part. Toornament y est la source de vérité, matchs et classements. Son barème diffère de celui-ci : nul à 1 point, aucune manche comptée pour un forfait sans score.
 - Départage : points → **différence de manches** → confrontation directe → **match(s) de départage**.
 - Égalité en cours de saison : normale, rang partagé, aucune alerte.
 - Égalité persistante à la clôture (cas possible : égalité circulaire à 3+ équipes) : alerte staff ; le staff crée un ou plusieurs **matchs de départage** (Bo7, même déroulé qu'un match normal) dans une semaine de départage. Ils ne comptent ni dans les points ni dans la différence de manches : ils ne servent qu'à ordonner les équipes encore à égalité.
