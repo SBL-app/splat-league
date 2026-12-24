@@ -19,6 +19,7 @@
     {% if let Some(e) = error %}<p id="in_game_name_error" class="field-error" role="alert">{{ e }}</p>{% endif %}
   </div>
   {% if !return_to.is_empty() %}<input type="hidden" name="returnTo" value="{{ return_to }}">{% endif %}
+  <p class="field-hint">Ton pseudo en jeu et ton pseudo Discord sont publics sur le site. Voir la page <a href="/confidentialite">Confidentialité</a> et les <a href="/conditions-utilisation">conditions d'utilisation</a>.</p>
   {% call ui::button() %}Déclarer mon pseudo{% endcall %}
 </form>
 {% endcall %}
