@@ -137,6 +137,12 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    # Le journal d'accès contient des adresses IP : taille bornée, le plus ancien est effacé (page /confidentialite).
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -138,6 +138,11 @@ h2 > .icon { width: 0.8em; height: 0.8em; margin-right: var(--space-2); vertical
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-4); max-width: var(--content-max); width: calc(100% - 2 * var(--gutter)); margin: 0 auto; padding: var(--space-5) 0; border-top: 1px solid var(--color-line); font-size: 0.9375rem; color: var(--color-text-muted); }
 .footer p { margin: 0; }
 .footer-social { color: var(--color-text); }
+.footer-legal { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+
+/* ==== Pages légales ==== */
+.legal { max-width: 70ch; }
+.legal li + li { margin-top: var(--space-2); }
 
 /* ==== Page d'erreur ==== */
 .error-page { display: grid; justify-items: start; gap: var(--space-4); padding: var(--space-7) 0; }

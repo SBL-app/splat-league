@@ -711,3 +711,25 @@ async fn accueil_une_section_par_saison(db: PgPool) {
     assert_eq!(html.matches("<h2").count(), 2, "{html}");
     assert!(html.contains("class=\"card ") && html.contains("Aucune équipe inscrite pour l'instant."));
 }
+
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn pages_legales_publiques_et_liees_au_pied_de_page(db: PgPool) {
+    let app = app(&db, true, None).await;
+    let home = body(send(&app, "/", "").await).await;
+    for (path, needles) in [
+        ("/mentions-legales", ["naova", "IONOS SARL"]),
+        // Chaque cookie posé par le site doit être cité.
+        ("/confidentialite", ["__session", "__oauth"]),
+        ("/confidentialite", ["<code>theme</code>", "CNIL"]),
+        ("/conditions-utilisation", ["id=\"signalement\"", "Modération"]),
+    ] {
+        assert!(home.contains(&format!("href=\"{path}\"")), "{path}");
+        let res = send(&app, path, "").await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        let html = body(res).await;
+        assert!(html.contains("mailto:contact@baguette-league.eu"), "{path}");
+        for n in needles {
+            assert!(html.contains(n), "{path} : {n}");
+        }
+    }
+}

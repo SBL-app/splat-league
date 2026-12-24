@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Confidentialité{% endblock %}
+{% block content %}
+{% call ui::page_header("Confidentialité", "Quelles données le site utilise, pourquoi, et comment les faire effacer.", crumbs) %}{% endcall %}
+<div class="legal">
+<p>Dernière mise à jour : 24 décembre 2026.</p>
+
+<h2>En bref</h2>
+<ul>
+  <li>Pas de publicité, pas de mesure d'audience, pas de revente de données.</li>
+  <li>Ton pseudo Discord, tes pseudos en jeu et tes équipes sont <strong>publics</strong>, même pour quelqu'un qui n'est pas connecté.</li>
+  <li>Pour voir, corriger ou effacer tes données : <a href="mailto:{{ crate::pages::CONTACT }}">{{ crate::pages::CONTACT }}</a>.</li>
+</ul>
+
+<h2>Responsable</h2>
+<p>{{ crate::pages::EDITOR }}, éditeur du site, décide de l'utilisation des données. Contact : <a href="mailto:{{ crate::pages::CONTACT }}">{{ crate::pages::CONTACT }}</a>.</p>
+
+<h2>Données utilisées</h2>
+<h3>Ton compte</h3>
+<p>Quand tu te connectes, Discord nous transmet ton identifiant Discord, ton nom d'utilisateur et tes rôles sur le serveur de la ligue. Les rôles servent à reconnaître le staff ; ils sont gardés dans ton cookie de connexion. Nous ne demandons pas ton adresse mail, et l'accès donné par Discord n'est pas conservé après la connexion.</p>
+<p>Tu déclares ensuite ton pseudo en jeu. Les pseudos précédents sont conservés avec leur date.</p>
+<p>Le compte est nécessaire pour participer, pas pour consulter le site. <em>Base légale : l'exécution des <a href="/conditions-utilisation">conditions d'utilisation</a>.</em></p>
+
+<h3>Ton activité dans la ligue</h3>
+<p>Équipes, rôle de capitaine, mouvements de joueurs, créneaux proposés, scores saisis, reports, défis et contestations. <em>Base légale : l'exécution des conditions d'utilisation, puis notre intérêt légitime à conserver l'historique sportif de la ligue.</em></p>
+
+<h3>Joueurs de l'ancienne plateforme</h3>
+<p>Pour les saisons jouées sur l'ancien site, nous affichons le pseudo et les équipes des participants. <em>Base légale : notre intérêt légitime à conserver l'historique sportif de la ligue.</em> Tu peux demander à ne plus y apparaître.</p>
+
+<h3>Journaux techniques</h3>
+<p>Le serveur enregistre l'adresse IP, la page demandée, la date et le navigateur, pour assurer la sécurité et corriger les pannes. <em>Base légale : notre intérêt légitime à protéger le site.</em></p>
+
+<h2>Qui voit ces données</h2>
+<ul>
+  <li><strong>Tout le monde</strong> : pseudo Discord, pseudos en jeu et leur historique, équipes, matchs et résultats.</li>
+  <li><strong>Le staff de la ligue</strong> : en plus, les demandes et contestations à traiter. Le motif d'une contestation est aussi visible des capitaines des deux équipes.</li>
+  <li><strong>IONOS</strong>, qui héberge le site.</li>
+  <li><strong>Discord</strong>, pour la connexion et les messages du bot (annonces, fils de match, messages privés). Discord est une société américaine, qui peut traiter des données hors de l'Union européenne selon <a href="https://discord.com/privacy" rel="noopener noreferrer">sa propre politique</a>.</li>
+</ul>
+
+<h2>Durées de conservation</h2>
+<ul>
+  <li><strong>Compte et historique sportif</strong> : tant que la ligue existe, ou jusqu'à ta demande d'effacement.</li>
+  <li><strong>Journaux techniques</strong> : leur taille est limitée, les plus anciens sont effacés au fur et à mesure.</li>
+  <li><strong>Sauvegardes</strong> : environ un mois. Une donnée effacée du site y reste jusqu'à leur expiration.</li>
+</ul>
+
+<h2>Tes droits</h2>
+<p>Tu peux demander l'accès à tes données, leur correction, leur effacement, leur limitation ou leur copie dans un format réutilisable, et t'opposer à leur utilisation. Écris à <a href="mailto:{{ crate::pages::CONTACT }}">{{ crate::pages::CONTACT }}</a> en indiquant ton pseudo Discord ; nous pourrons te demander de confirmer depuis ce compte. Réponse sous un mois.</p>
+<p>En cas d'effacement, ton compte est anonymisé : tes pseudos disparaissent, les résultats des matchs restent. Les messages déjà publiés sur Discord se suppriment sur Discord.</p>
+<p>Si la réponse ne te convient pas, tu peux adresser une réclamation à la <a href="https://www.cnil.fr/fr/plaintes" rel="noopener noreferrer">CNIL</a>.</p>
+
+<h2>Cookies</h2>
+<p>Le site n'utilise que des cookies nécessaires à son fonctionnement ; ils ne demandent pas ton accord.</p>
+<ul>
+  <li><code>__session</code> : te garde connecté, 30 jours.</li>
+  <li><code>__oauth</code> : sécurise la connexion par Discord, 10 minutes.</li>
+  <li><code>theme</code> : retient ton choix de thème clair ou sombre, 1 an.</li>
+</ul>
+</div>
+{% endblock %}

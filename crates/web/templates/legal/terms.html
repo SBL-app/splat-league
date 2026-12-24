@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Conditions d'utilisation{% endblock %}
+{% block content %}
+{% call ui::page_header("Conditions d'utilisation", "", crumbs) %}{% endcall %}
+<div class="legal">
+<p>Dernière mise à jour : 24 décembre 2026.</p>
+
+<h2>Le service</h2>
+<p>Splatoon Baguette League permet de suivre une ligue amateur de Splatoon 3 et d'y participer. Le site est gratuit et se consulte sans compte. Créer un compte et l'utiliser vaut acceptation de ces conditions. Les règles sportives sont fixées par l'organisation de la ligue.</p>
+
+<h2>Compte</h2>
+<ul>
+  <li>La connexion passe par Discord : tu dois avoir l'âge exigé par Discord et respecter ses conditions.</li>
+  <li>Si tu es mineur, demande l'accord d'un parent ou de ton responsable légal avant de t'inscrire.</li>
+  <li>Utilise ton propre compte et déclare ton vrai pseudo en jeu.</li>
+  <li>Tu peux demander la suppression de ton compte à tout moment (voir <a href="/confidentialite">Confidentialité</a>).</li>
+</ul>
+
+<h2>Contenus et comportement</h2>
+<p>Tu es responsable de ce que tu publies : pseudo, nom d'équipe, motif de contestation. Sont interdits :</p>
+<ul>
+  <li>les contenus illégaux, haineux, discriminatoires, sexuels ou harcelants ;</li>
+  <li>l'usurpation d'identité et la publication de données privées d'autrui ;</li>
+  <li>les faux scores et la triche ;</li>
+  <li>toute tentative de perturber le site ou d'accéder à des données non publiques.</li>
+</ul>
+
+<h2 id="signalement">Signaler un contenu</h2>
+<p>Écris à <a href="mailto:{{ crate::pages::CONTACT }}">{{ crate::pages::CONTACT }}</a> avec :</p>
+<ul>
+  <li>l'adresse exacte de la page ;</li>
+  <li>la raison pour laquelle tu estimes le contenu illégal ou contraire à ces conditions ;</li>
+  <li>ton nom et ton adresse mail (facultatifs si tu signales une infraction sexuelle sur mineur) ;</li>
+  <li>une phrase confirmant que ton signalement est fait de bonne foi.</li>
+</ul>
+<p>Tu reçois un accusé de réception, puis la décision prise.</p>
+
+<h2>Modération</h2>
+<p>La modération est faite par des humains, sans outil de décision automatique. Selon la gravité, le staff peut demander une correction, modifier ou retirer un contenu, exclure un joueur ou une équipe, ou fermer un compte. La personne concernée est informée de la décision et de ses raisons.</p>
+<p>Tu peux contester une décision en écrivant à la même adresse : elle sera réexaminée. Tu gardes le droit de saisir la justice.</p>
+
+<h2>Disponibilité</h2>
+<p>Le site est tenu par des bénévoles, sans garantie de disponibilité. Il peut être interrompu, modifié ou arrêté.</p>
+
+<h2>Modification et droit applicable</h2>
+<p>Un changement important de ces conditions est annoncé sur le serveur Discord de la ligue. Le droit français s'applique.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% block title %}Mentions légales{% endblock %}
+{% block content %}
+{% call ui::page_header("Mentions légales", "", crumbs) %}{% endcall %}
+<div class="legal">
+<h2>Éditeur</h2>
+<p>Splatoon Baguette League (baguette-league.eu) est un site gratuit, sans publicité, édité à titre non professionnel par un particulier, sous le pseudonyme <strong>{{ crate::pages::EDITOR }}</strong>, qui en est aussi le directeur de la publication.</p>
+<p>Comme le permet l'article 1-1, II de la loi n° 2004-575 du 21 juin 2004 pour la confiance dans l'économie numérique, son identité n'est pas publiée : elle est connue de l'hébergeur.</p>
+
+<h2 id="contact">Contact</h2>
+<p><a href="mailto:{{ crate::pages::CONTACT }}">{{ crate::pages::CONTACT }}</a>, en français. Cette adresse sert de point de contact pour les utilisateurs comme pour les autorités.</p>
+
+<h2>Hébergeur</h2>
+<p>IONOS SARL<br>7 place de la Gare, 57200 Sarreguemines, France<br>Téléphone : 0970 808 911<br>RCS Sarreguemines 431 303 775</p>
+
+<h2>Propriété intellectuelle</h2>
+<p>Ce site n'est ni affilié à Nintendo, ni approuvé par Nintendo. Splatoon est une marque de Nintendo ; les images des cartes du jeu sont © Nintendo.</p>
+<p>Polices Barlow et Big Shoulders Display, sous licence SIL Open Font License.</p>
+<p>Titulaire de droits, tu peux demander le retrait d'un contenu à l'adresse de contact.</p>
+
+<h2>Signaler un contenu</h2>
+<p>La marche à suivre est décrite dans les <a href="/conditions-utilisation#signalement">conditions d'utilisation</a>.</p>
+</div>
+{% endblock %}
