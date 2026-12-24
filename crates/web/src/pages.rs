@@ -1,9 +1,17 @@
 use askama::Template;
+use axum::extract::State;
+use axum::response::Html;
 use axum_extra::extract::CookieJar;
 use splat_db::players::current_in_game_name;
 
 use crate::auth::{User, current_organization, get_user};
-use crate::{AppError, AppState};
+use crate::ui::BreadcrumbItem;
+use crate::{AppError, AppState, render};
+
+/// Éditeur du site et responsable des données personnelles, affiché sur les pages légales.
+pub const EDITOR: &str = "naova";
+/// Adresse publique : demandes sur les données, signalements, contact général.
+pub const CONTACT: &str = "contact@baguette-league.eu";
 
 #[derive(Template)]
 #[template(path = "error.html")]
@@ -51,3 +59,24 @@ pub(crate) async fn username(state: &AppState, jar: &CookieJar) -> Result<Option
         None => Ok(None),
     }
 }
+
+/// Pages légales : texte seul, le gabarit porte tout le contenu.
+macro_rules! legal_page {
+    ($handler:ident, $page:ident, $path:literal, $title:literal) => {
+        #[derive(Template)]
+        #[template(path = $path)]
+        struct $page {
+            user: Option<Viewer>,
+            crumbs: Vec<BreadcrumbItem>,
+        }
+
+        pub async fn $handler(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
+            let crumbs = vec![BreadcrumbItem::link("Accueil", "/"), BreadcrumbItem::current($title)];
+            Ok(render(&$page { user: username(&state, &jar).await?, crumbs }))
+        }
+    };
+}
+
+legal_page!(legal_notice, LegalNotice, "legal/notice.html", "Mentions légales");
+legal_page!(privacy, Privacy, "legal/privacy.html", "Confidentialité");
+legal_page!(terms, Terms, "legal/terms.html", "Conditions d'utilisation");

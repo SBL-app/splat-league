@@ -147,6 +147,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - Connexion requise pour agir.
 - Back-office admin/staff : configuration des saisons/divisions/semaines (modes, cartes, format), placement des équipes, file « à traiter », validation des mouvements et reports, litiges, corrections.
 - Français uniquement, textes en dur.
+- **Pages légales**, liées dans le pied de page : `/mentions-legales`, `/confidentialite`, `/conditions-utilisation`. Toute nouvelle donnée personnelle, tout nouveau cookie ou service tiers met à jour `/confidentialite` dans la même PR (import SplatNet 3 compris, §13). Demandes d'effacement : `docs/production/donnees-personnelles.md`.
 
 ### Interface
 
