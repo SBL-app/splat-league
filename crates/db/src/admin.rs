@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use splat_core::playoffs::PlayoffConfig;
-use splat_core::time::{is_valid_timezone, parse_monday};
+use splat_core::time::{is_valid_timezone, parse_date, parse_monday};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -223,7 +223,11 @@ pub(crate) async fn insert_season(
     preseason_weeks: Option<i32>,
     kind: SeasonKind,
 ) -> Result<Season> {
-    let first_monday = monday(first_monday)?;
+    let first_monday = match kind {
+        SeasonKind::Season => monday(first_monday)?,
+        // Un tournoi commence n'importe quel jour.
+        SeasonKind::Tournament => parse_date(first_monday).map_err(|e| Error::InvalidSetting(e.to_string()))?.into(),
+    };
     check_catchup(catchup_weeks)?;
     non_blank(name)?;
     preseason_weeks.map(check_rounds).transpose()?;
@@ -277,6 +281,10 @@ pub async fn update_season(db: &Db, season_id: Uuid, patch: SeasonPatch) -> Resu
     }
     let mut tx = db.begin().await?;
     let mut season = load_season(&mut tx, season_id).await?;
+    if first_monday.is_some() {
+        // Date contrôlée comme un lundi : réservé aux saisons.
+        season.ensure_not_tournament()?;
+    }
     if (first_monday.is_some() || patch.catchup_weeks.is_some()) && season_has_schedule(&mut tx, season_id).await? {
         return Err(Error::ScheduleExists);
     }

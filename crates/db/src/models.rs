@@ -90,6 +90,7 @@ pub struct Season {
     pub name: String,
     pub kind: SeasonKind,
     pub status: SeasonStatus,
+    /// Tournoi : date de début, un jour quelconque.
     pub first_monday: SqlDate,
     pub catchup_weeks: i32,
     pub created_at: Ts,

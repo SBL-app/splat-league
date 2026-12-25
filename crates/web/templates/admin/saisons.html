@@ -25,7 +25,7 @@
 {% if seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison.{% endcall %}{% endif %}
 {% for s in seasons %}
 <a class="card card-link{% if s.status == splat_db::SeasonStatus::Running %} card-accent{% endif %}" href="/admin/saisons/{{ s.id }}">
-  <span><strong>{{ s.name }}</strong>{% if s.kind == splat_db::SeasonKind::Tournament %}Tournoi. {% endif %}Premier lundi : {{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}</span>
+  <span><strong>{{ s.name }}</strong>{% if s.kind == splat_db::SeasonKind::Tournament %}Tournoi. Début : {% else %}Premier lundi : {% endif %}{{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}</span>
   {% call data::season_status_badge(s.status) %}{% endcall %}
   {% call ic::icon("chevron") %}{% endcall %}
 </a>
@@ -48,7 +48,7 @@
     </select>
   </label>
   <label>Nom <input name="name" value="{{ form.name }}" required></label>
-  <label>Premier lundi <input name="first_monday" type="date" value="{{ form.first_monday }}" required></label>
+  <label><span class="only-season">Premier lundi</span><span class="only-tournament">Date de début, n'importe quel jour</span> <input name="first_monday" type="date" value="{{ form.first_monday }}" required></label>
   <label class="only-season">Semaines de rattrapage
     <select name="catchup_weeks">
       <option value="1"{% if form.catchup_weeks == "1" %} selected{% endif %}>1</option>

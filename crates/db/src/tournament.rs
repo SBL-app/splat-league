@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use splat_core::playoffs::{Bracket, PlayoffConfig, PlayoffFormat};
 use splat_core::roster::meets_roster_minimum;
-use splat_core::time::{WeekBounds, build_season_weeks, playoffs_first_monday};
+use splat_core::time::{WeekBounds, build_weeks};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -20,10 +20,11 @@ use crate::{Db, Error, Result, Season, SeasonKind, SeasonStatus};
 /// Nom de la division unique d'un tournoi.
 const DIVISION_NAME: &str = "Tableau";
 
-/// Tournoi en brouillon, avec sa division (donc ses salons Discord), en élimination double.
-pub async fn create_tournament(db: &Db, league_id: Uuid, name: &str, first_monday: &str) -> Result<Season> {
+/// Tournoi en brouillon, avec sa division (donc ses salons Discord), en élimination double. `starts_on` : un jour
+/// quelconque (`AAAA-MM-JJ`).
+pub async fn create_tournament(db: &Db, league_id: Uuid, name: &str, starts_on: &str) -> Result<Season> {
     let mut tx = db.begin().await?;
-    let season = insert_season(&mut tx, league_id, name, first_monday, 1, None, SeasonKind::Tournament).await?;
+    let season = insert_season(&mut tx, league_id, name, starts_on, 1, None, SeasonKind::Tournament).await?;
     let division = create_division_on(&mut tx, &season, DIVISION_NAME, 1).await?;
     write_format(&mut tx, division.id, PlayoffFormat::Double).await?;
     tx.commit().await?;
@@ -108,11 +109,10 @@ async fn setup_on(conn: &mut PgConnection, season: &Season, now: Timestamp) -> R
     };
     if let Ok(bracket) = Bracket::new(setup.config()) {
         let tz = load_organization(conn, season.organization_id).await?.timezone;
-        let invalid = |e: splat_core::time::TimeError| Error::InvalidSetting(e.to_string());
-        let first = build_season_weeks(&season.first_monday_str(), 1, 0, &tz).map_err(invalid)?[0].starts_at;
-        // Le premier lundi du tournoi, ou celui de la semaine en cours s'il est déjà passé.
-        let monday = playoffs_first_monday(first - jiff::SignedDuration::from_millis(1), now, &tz).map_err(invalid)?;
-        setup.weeks = Some(build_season_weeks(&monday.to_string(), bracket.rounds(), 0, &tz).map_err(invalid)?);
+        let zone = jiff::tz::TimeZone::get(&tz).map_err(|_| Error::InvalidTimezone(tz.clone()))?;
+        // Date de début du tournoi, ou jour du démarrage si elle est déjà passée.
+        let first = season.first_monday.to_jiff().max(now.to_zoned_datetime(zone).date());
+        setup.weeks = Some(build_weeks(first, bracket.rounds(), 0, &tz).map_err(|e| Error::InvalidSetting(e.to_string()))?);
         let teams = setup.config().teams;
         setup.exempt = teams.next_power_of_two() - teams;
     }

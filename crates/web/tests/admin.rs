@@ -862,7 +862,7 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
     let c = setup(db).await;
     c.post("/admin/saisons/ligues", &c.admin, "name=Ligue").await;
     let league: Uuid = sqlx::query_scalar("select id from leagues").fetch_one(&c.db).await.unwrap();
-    let form = format!("kind=tournament&league_id={league}&name=Coupe&first_monday=2099-01-05&catchup_weeks=1&preseason=1");
+    let form = format!("kind=tournament&league_id={league}&name=Coupe&first_monday=2099-01-10&catchup_weeks=1&preseason=1");
     let (st, page) = c.post("/admin/saisons", &c.admin, &form).await;
     assert_eq!(st, StatusCode::SEE_OTHER);
     let id: Uuid = page.rsplit('/').next().unwrap().parse().unwrap();
@@ -881,7 +881,7 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
     let (_, html) = c.get(&page, &c.admin).await;
     assert!(html.contains("5 équipes participent, dans l'ordre : Alpha, Bravo, Charlie, Delta, Echo."), "{html}");
     assert!(html.contains("Exemptées du premier tour : Alpha, Bravo, Charlie.") && html.contains("moins de 4 joueurs"));
-    assert!(html.contains("La première va du lun. 05/01"), "{html}");
+    assert!(html.contains("La première va du sam. 10/01 au ven. 16/01"), "{html}");
     let (st, html) = c.get(&public, "").await;
     assert!(st.is_success() && html.contains("Équipes inscrites") && !html.contains("Tableau"), "{html}");
 

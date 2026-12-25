@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use splat_core::Side;
 use splat_core::preseason::eligibility;
 use splat_core::roster::{LeaveBy, PlayerSeasonCtx, ROSTER_MAX, RosterPhase, SeasonTeamCtx, classify_join, classify_leave};
-use splat_core::time::build_season_weeks;
+use splat_core::time::build_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -36,8 +36,7 @@ async fn first_week_starts_at(conn: &mut PgConnection, season: &Season, timezone
     if let Some(at) = at {
         return Ok(at.to_jiff());
     }
-    let weeks =
-        build_season_weeks(&season.first_monday_str(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
+    let weeks = build_weeks(season.first_monday.to_jiff(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
     Ok(weeks[0].starts_at)
 }
 

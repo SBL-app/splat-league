@@ -1,4 +1,5 @@
-//! Semaines de saison : lundi 00:00 → dimanche 23:59:59.999, dans le fuseau de l'organisation (SPEC §6).
+//! Semaines de saison : lundi 00:00 → dimanche 23:59:59.999, dans le fuseau de l'organisation (SPEC §6). Celles d'un
+//! tournoi durent aussi 7 jours, mais commencent n'importe quel jour.
 
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -33,10 +34,15 @@ pub fn is_valid_timezone(tz: &str) -> bool {
     TimeZone::get(tz).is_ok()
 }
 
+/// Date `AAAA-MM-JJ`.
+pub fn parse_date(s: &str) -> Result<Date, TimeError> {
+    let valid = s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-';
+    s.parse().ok().filter(|_| valid).ok_or_else(|| TimeError::InvalidDate(s.into()))
+}
+
 /// Date `AAAA-MM-JJ` qui tombe un lundi.
 pub fn parse_monday(s: &str) -> Result<Date, TimeError> {
-    let valid = s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-';
-    let date: Date = s.parse().ok().filter(|_| valid).ok_or_else(|| TimeError::InvalidDate(s.into()))?;
+    let date = parse_date(s)?;
     if date.weekday() != Weekday::Monday {
         return Err(TimeError::NotAMonday(s.into()));
     }
@@ -49,13 +55,17 @@ pub fn build_season_weeks(
     catchup_weeks: i32,
     tz: &str,
 ) -> Result<Vec<WeekBounds>, TimeError> {
+    build_weeks(parse_monday(first_monday)?, regular_weeks, catchup_weeks, tz)
+}
+
+/// Périodes de 7 jours à partir de `first`, quel que soit son jour.
+pub fn build_weeks(first: Date, regular_weeks: i32, catchup_weeks: i32, tz: &str) -> Result<Vec<WeekBounds>, TimeError> {
     if regular_weeks < 1 {
         return Err(TimeError::InvalidWeekCount);
     }
     let zone = TimeZone::get(tz).map_err(|_| TimeError::InvalidTimezone(tz.into()))?;
-    let first = parse_monday(first_monday)?;
     let start_of = |i: i32| -> Timestamp {
-        // Arithmétique calendaire dans le fuseau : lundi 00:00 local même à travers un changement d'heure.
+        // Arithmétique calendaire dans le fuseau : 00:00 local même à travers un changement d'heure.
         let day = first.checked_add(i.weeks()).expect("date hors bornes");
         day.to_zoned_datetime(zone.clone()).expect("date hors bornes").timestamp()
     };
@@ -124,6 +134,15 @@ mod tests {
         assert_eq!(iso(weeks[0].starts_at), "2027-03-21T23:00:00.000Z");
         assert_eq!(iso(weeks[0].ends_at), "2027-03-28T21:59:59.999Z");
         assert_eq!(iso(weeks[1].starts_at), "2027-03-28T22:00:00.000Z");
+    }
+
+    #[test]
+    fn debut_un_jour_quelconque() {
+        // Du samedi 27 mars au vendredi 2 avril : le changement d'heure tombe dans la première semaine.
+        let weeks = build_weeks("2027-03-27".parse().unwrap(), 2, 0, "Europe/Paris").unwrap();
+        assert_eq!(iso(weeks[0].starts_at), "2027-03-26T23:00:00.000Z");
+        assert_eq!(iso(weeks[0].ends_at), "2027-04-02T21:59:59.999Z");
+        assert_eq!(iso(weeks[1].starts_at), "2027-04-02T22:00:00.000Z");
     }
 
     #[test]

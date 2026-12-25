@@ -95,13 +95,13 @@ Facultatifs, par division. Ils concluent la division entre ses N meilleures équ
 
 Un tournoi se crée comme une saison et se déroule comme des playoffs, sans phase régulière avant.
 
-- **Création** : même formulaire qu'une saison (type « Tournoi », ligue, nom, premier lundi). Ni division à créer, ni pré-saison, ni rattrapage. Le bot crée ses salons comme ceux d'une division.
+- **Création** : même formulaire qu'une saison (type « Tournoi », ligue, nom, date de début). La **date de début est libre** : n'importe quel jour, pas seulement un lundi. Ni division à créer, ni pré-saison, ni rattrapage. Le bot crée ses salons comme ceux d'une division.
 - **Inscriptions** : celles d'une saison (§5), ouvertes jusqu'au démarrage. Une équipe engagée dans une saison peut aussi s'inscrire à un tournoi, avec un roster propre à celui-ci.
 - **Nombre d'équipes** : de **3 à 64**, pair ou impair. Une équipe de moins de 4 joueurs ne participe pas.
 - **Têtes de série** : ordre proposé d'après la dernière saison terminée de la ligue (division, puis rang final), puis l'ordre d'inscription pour les autres. L'admin peut le changer jusqu'au démarrage.
 - **Avantage aux mieux classées** : quand le nombre d'équipes n'est pas une puissance de deux (4, 8, 16…), les premières têtes de série sont **exemptées du premier tour**. À 5 équipes, les trois premières ; à 7, la première. En élimination double, l'arbre perdant peut aussi avoir des exemptions.
 - **Format** : élimination **double** (présélectionné) ou **simple**, avec match pour la 3e place au choix (sauf à 3 équipes), modifiable jusqu'au démarrage.
-- **Démarrage** : par un admin, avec confirmation. Il ferme les inscriptions, fige le format et les têtes de série, et crée une semaine par tour, à partir du premier lundi du tournoi, ou de la semaine en cours s'il est déjà passé.
+- **Démarrage** : par un admin, avec confirmation. Il ferme les inscriptions, fige le format et les têtes de série, et crée une semaine par tour, soit 7 jours à partir de la date de début, ou du jour du démarrage si elle est déjà passée. Un tournoi qui commence un samedi a donc des semaines du samedi au vendredi.
 - **Ensuite**, règles des playoffs : un tour par semaine, tirage, matchs créés dès que leurs équipes sont connues, corrections, aucun report, clôture une fois la finale jouée.
 - **Indépendant des saisons** : il ne remplace pas la saison en cours sur l'accueil ni dans `/classement`, et ne sert pas au préremplissage du seeding d'une saison.
 

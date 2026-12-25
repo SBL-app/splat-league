@@ -15,7 +15,7 @@ use splat_db::scores::{Outcome, staff_set_result};
 use splat_db::season::generate_division_schedule;
 use splat_db::seeding::first_seeding;
 use splat_db::standings::division_standings;
-use splat_db::teams::{my_teams, register_team_for_season};
+use splat_db::teams::{create_invite, my_teams, register_team_for_season};
 use splat_db::tournament::*;
 use splat_db::{Error, SeasonKind, SeasonStatus, WeekKind};
 use sqlx::PgPool;
@@ -159,14 +159,29 @@ async fn tetes_de_serie(db: PgPool) {
     assert_eq!(board.unplaced[0].previous_division.as_ref().unwrap().division_name, "D2");
 }
 
-/// Démarré après son premier lundi : la première semaine est celle en cours.
+/// N'importe quel jour convient, passé compris ; démarré après sa date de début, il commence le jour même.
 #[sqlx::test]
 async fn demarrage_tardif_et_affichage(db: PgPool) {
     let s = Seed::new(db).await;
-    let (t, _) = registered(&s, 5).await;
+    // 2027-03-06 : un samedi.
+    for (date, valid) in [("2027-03-06", true), ("2020-01-01", true), ("samedi", false), ("2027-02-30", false)] {
+        assert_eq!(create_tournament(&s.db, s.league, "Essai", date).await.is_ok(), valid, "{date}");
+    }
+    let (t, st) = registered(&s, 5).await;
+    sqlx::query("update seasons set first_monday = '2027-03-06' where id = $1").bind(t).execute(&s.db).await.unwrap();
+    let captain: Uuid = sqlx::query_scalar("select user_id from roster_entries where season_team_id = $1 and is_captain")
+        .bind(st[0])
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    create_invite(&s.db, st[0], captain, at(NOW)).await.expect("inscriptions possibles hors lundi");
+    let first = |now: &'static str| {
+        let db = s.db.clone();
+        async move { tournament_setup(&db, t, at(now)).await.unwrap().unwrap().weeks.unwrap()[0].starts_at.to_string() }
+    };
+    assert_eq!(first(NOW).await, "2027-03-05T23:00:00Z", "samedi 6 mars à Paris");
+    assert_eq!(first("2027-03-10T12:00:00Z").await, "2027-03-09T23:00:00Z", "mercredi 10 mars, jour du démarrage");
     start_tournament(&s.db, t, at("2027-03-10T12:00:00Z")).await.unwrap();
-    let first: String = sqlx::query_scalar("select min(starts_at)::text from weeks").fetch_one(&s.db).await.unwrap();
-    assert!(first.starts_with("2027-03-07 23:00:00"), "{first}");
     let m: Uuid = sqlx::query_scalar("select id from matches limit 1").fetch_one(&s.db).await.unwrap();
     assert_eq!(match_notice(&s.db, m).await.unwrap().unwrap().week_kind, WeekKind::Regular, "« semaine 1 », pas « playoffs »");
 }

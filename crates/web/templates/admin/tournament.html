@@ -6,8 +6,8 @@
 {% block content %}
 {% let sid = overview.season.id %}
 {% let div = d.o.division.id %}
-{% let monday = overview.season.first_monday.to_jiff().strftime("%d/%m/%Y").to_string() %}
-{% let subtitle = format!("{}. Tournoi. Premier lundi : {}.", self.overview.league.name, monday) %}
+{% let start = overview.season.first_monday.to_jiff().strftime("%d/%m/%Y").to_string() %}
+{% let subtitle = format!("{}. Tournoi. Début : {}.", self.overview.league.name, start) %}
 {% let crumbs = crate::ui::season_crumbs(sid, "", overview.season.name.as_str()) %}
 {% call ui::page_header(overview.season.name.as_str(), subtitle.as_str(), crumbs) %}{% endcall %}
 <ol class="steps" aria-label="Statut du tournoi">
