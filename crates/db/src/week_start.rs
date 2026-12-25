@@ -13,6 +13,7 @@ pub struct WeekToAnnounce {
     pub week_id: Uuid,
     pub division_id: Uuid,
     pub index: i32,
+    /// Pour l'affichage : une semaine de tournoi est une semaine ordinaire, pas « de playoffs ».
     pub kind: WeekKind,
     pub starts_at: Ts,
     pub ends_at: Ts,
@@ -40,7 +41,8 @@ pub async fn week_announcement(db: &Db, week_id: Uuid) -> Result<Option<WeekToAn
 async fn announcements(db: &Db, now: jiff::Timestamp, only: Option<Uuid>) -> Result<Vec<WeekToAnnounce>> {
     Ok(sqlx::query_as!(
         WeekToAnnounce,
-        r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", w.starts_at as "starts_at: Ts",
+        r#"select w.id as week_id, w.division_id, w.index,
+                  case when s.kind = 'tournament' then 'regular' else w.kind end as "kind!: _", w.starts_at as "starts_at: Ts",
                   w.ends_at as "ends_at: Ts", d.weekly_channel_id,
                   (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _",
                   (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id

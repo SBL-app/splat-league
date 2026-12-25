@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, name, status as \"status: SeasonStatus\", first_monday as \"first_monday: SqlDate\"\n           from seasons where organization_id = $1 order by first_monday desc",
+  "query": "select id, name, kind as \"kind: SeasonKind\", status as \"status: SeasonStatus\", first_monday as \"first_monday: SqlDate\"\n           from seasons where id = $1 and status <> 'draft'",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,27 @@
       },
       {
         "ordinal": 2,
+        "name": "kind: SeasonKind",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "status: SeasonStatus",
         "type_info": {
           "Custom": {
@@ -49,7 +70,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "first_monday: SqlDate",
         "type_info": "Date",
         "origin": {
@@ -69,8 +90,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "340b6c315e10b62247eae2fa0ad6992f70a6a97acfb4c6c82dc4cb47b562c63e"
+  "hash": "95342f6651e014f47eb2609180532c49a1ec9032a21a20e4964cfba4e5c43307"
 }

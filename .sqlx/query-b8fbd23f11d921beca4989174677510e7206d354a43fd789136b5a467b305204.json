@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update season_teams set playoff_seed = array_position($2::uuid[], id) where season_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8fbd23f11d921beca4989174677510e7206d354a43fd789136b5a467b305204"
+}

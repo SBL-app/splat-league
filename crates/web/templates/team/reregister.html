@@ -10,7 +10,7 @@
 {% if let Some(link) = name_link %}<p class="notice" role="status">Déclare d'abord ton pseudo en jeu : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 <form method="post" action="/mon-equipe/reinscription/{{ team_id }}" class="team-form">
-  {% call ui::field(label="Saison", for_id="season_id") %}
+  {% call ui::field(label="Saison ou tournoi", for_id="season_id") %}
   <select id="season_id" name="season_id" required>
     {% for s in seasons %}<option value="{{ s.id }}"{% if s.id.to_string() == season_value %} selected{% endif %}>{{ s.name }}{% if let Some(c) = s.closes %} (inscriptions jusqu'au {{ c }}){% endif %}</option>{% endfor %}
   </select>

@@ -33,7 +33,7 @@ use crate::messages::{Button, ButtonStyle, Message, ThreadMessenger, neutralize,
 pub const REQUESTED: &str = "Demande de report envoyée : l'équipe adverse est prévenue dans le fil.";
 pub const ANSWERED: &str = "Réponse enregistrée : elle arrive dans le fil.";
 /// Même phrase que le site (`crates/web/src/match_postpone.rs`).
-pub const NO_POSTPONE_KIND: &str = "Aucun report possible en playoffs ni en pré-saison.";
+pub const NO_POSTPONE_KIND: &str = "Aucun report possible en playoffs, en tournoi ni en pré-saison.";
 
 /// Refus métier → réponse éphémère ; panne → erreur (réponse générique, journalisée).
 fn refusal(e: Error) -> anyhow::Result<Reply> {

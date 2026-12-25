@@ -142,6 +142,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/saisons/{season_id}/liens", post(admin::link_create))
         .route("/admin/saisons/{season_id}/liens/{link_id}/annuler", post(admin::link_cancel))
         .route("/admin/saisons/{season_id}/statut", post(admin::status_post))
+        .route("/admin/saisons/{season_id}/tournoi", post(admin::tournament_post))
         .route("/admin/saisons/{season_id}/cloture", get(closing::show))
         .route("/admin/saisons/{season_id}/cloture/departage", post(closing::tiebreak_post))
         .route("/admin/saisons/{season_id}/cloture/clore", post(closing::finish_post))

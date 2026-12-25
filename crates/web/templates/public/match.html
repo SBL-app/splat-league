@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
-{% block title %}{{ team_a }} contre {{ team_b }} – {{ m.division.name }}{% endblock %}
-{% block head %}<meta name="description" content="{{ team_a }} contre {{ team_b }} ({{ m.division.name }}, {{ m.season.name }}) : {{ status }}.">{% endblock %}
+{% block title %}{{ team_a }} contre {{ team_b }} – {% if m.season.kind == splat_db::SeasonKind::Tournament %}{{ m.season.name }}{% else %}{{ m.division.name }}{% endif %}{% endblock %}
+{% block head %}<meta name="description" content="{{ team_a }} contre {{ team_b }} ({{ subtitle }}) : {{ status }}.">{% endblock %}
 {% block content %}
 {% call ui::page_header(title, subtitle, crumbs) %}{% endcall %}
 <div class="match-row match-hero">

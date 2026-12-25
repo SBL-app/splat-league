@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select t.id as team_id, t.name as team_name, s.id as season_id, s.name as season_name,\n                  s.status as \"season_status: _\", st.id as season_team_id, re.is_captain\n           from roster_entries re join season_teams st on st.id = re.season_team_id\n           join teams t on t.id = st.team_id join seasons s on s.id = st.season_id\n           where re.user_id = $1 and re.left_at is null and s.organization_id = $2\n             and s.status in ('registration', 'running')\n           order by s.first_monday desc, t.name",
+  "query": "select t.id as team_id, t.name as team_name, s.id as season_id, s.name as season_name,\n                  s.kind as \"season_kind: _\", s.status as \"season_status: _\", st.id as season_team_id, re.is_captain\n           from roster_entries re join season_teams st on st.id = re.season_team_id\n           join teams t on t.id = st.team_id join seasons s on s.id = st.season_id\n           where re.user_id = $1 and re.left_at is null and s.organization_id = $2\n             and s.status in ('registration', 'running')\n           order by s.first_monday desc, t.name",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,27 @@
       },
       {
         "ordinal": 4,
+        "name": "season_kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "season_status: _",
         "type_info": {
           "Custom": {
@@ -71,7 +92,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "season_team_id",
         "type_info": "Uuid",
         "origin": {
@@ -82,7 +103,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "is_captain",
         "type_info": "Bool",
         "origin": {
@@ -106,8 +127,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "ec9dd49e7f61507dc772b308fa1b6dec6b0ca79748145ac8ba11e21a16fd16b0"
+  "hash": "0479e0f4b322770144be9ae737fa76a7b977b98e034bf8d981dc159824058065"
 }

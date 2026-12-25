@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id from seasons where league_id = $1 and status = 'finished' and first_monday < $2\n         order by first_monday desc limit 1",
+  "query": "select id from seasons where league_id = $1 and kind = 'season' and status = 'finished' and first_monday < $2\n         order by first_monday desc limit 1",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "4716f2521ee0ef2260ae34bd9caf7cb701716e6a7380feaba69f50e9280fb082"
+  "hash": "b95d299772b93b1377a0ffa45aa04550b4237156caf7f47187508d59ef8e505f"
 }

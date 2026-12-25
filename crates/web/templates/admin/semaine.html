@@ -6,8 +6,8 @@
 {% let title = format!("Semaine {}", self.week.index) %}
 {% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), title.as_str()) %}
 {% call ui::page_header(title.as_str(), overview.season.name.as_str(), crumbs) %}{% endcall %}
-{% if preseason %}{% call nav::season_tabs(sid, "Semaines de pré-saison") %}{% endcall %}{% else %}{% call nav::season_tabs(sid, "Configuration des semaines") %}{% endcall %}{% endif %}
-<p>{{ week.kind }}, {{ week.starts }} → {{ week.ends }}. {% if preseason %}Cartes imposées pour tous les matchs proposés et libres de la semaine : pas de pick/ban en pré-saison.{% else %}La configuration s'applique à toutes les divisions de la saison.{% endif %}</p>
+{% if preseason %}{% call nav::season_tabs(sid, "Semaines de pré-saison") %}{% endcall %}{% else %}{% let tournament = overview.season.kind == splat_db::SeasonKind::Tournament %}{% call nav::season_tabs(sid, "Configuration des semaines", tournament) %}{% endcall %}{% endif %}
+<p>{{ week.kind }}, {{ week.starts }} → {{ week.ends }}. {% if preseason %}Cartes imposées pour tous les matchs proposés et libres de la semaine : pas de pick/ban en pré-saison.{% else if overview.season.kind == splat_db::SeasonKind::Tournament %}La configuration s'applique à tous les matchs de la semaine.{% else %}La configuration s'applique à toutes les divisions de la saison.{% endif %}</p>
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 {% if let Some(i) = info %}<p class="notice" role="status">{{ i }}</p>{% endif %}
 {% if locked %}<p class="notice" role="status">Semaine verrouillée : un match a dépassé l'état « planifié », les règles sont figées. Lecture seule.</p>{% endif %}

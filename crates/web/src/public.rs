@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Html;
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -21,7 +21,7 @@ use splat_db::public::{
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions, regular_standings,
 };
-use splat_db::{DivisionKind, LegacyClaimStatus, MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
+use splat_db::{DivisionKind, LegacyClaimStatus, MatchStatus, PickbanKind, SeasonKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::current_organization;
@@ -150,6 +150,7 @@ impl DivisionTeams {
 
 pub struct SeasonCard {
     pub(crate) id: Uuid,
+    pub(crate) tournament: bool,
     pub(crate) name: String,
     pub(crate) status: SeasonStatus,
     /// Saison en cours seulement.
@@ -185,7 +186,14 @@ pub(crate) async fn season_cards(
             name: d.name,
             rank: d.rank,
         });
-        cards.push(SeasonCard { id: s.id, name: s.name, status: s.status, progress, divisions: divisions.collect() });
+        cards.push(SeasonCard {
+            id: s.id,
+            tournament: s.kind == SeasonKind::Tournament,
+            name: s.name,
+            status: s.status,
+            progress,
+            divisions: divisions.collect(),
+        });
     }
     Ok(cards)
 }
@@ -296,11 +304,18 @@ struct Season {
     preseason: Option<Uuid>,
 }
 
-pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
+/// Un tournoi démarré n'a qu'une page, celle de son arbre.
+pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Response, AppError> {
     let id = parse_id(&id, "Saison")?;
     let (_, tz) = timezone(&state).await?;
-    let SeasonPage { name, status, divisions, weeks, registered_teams, preseason, .. } =
+    let SeasonPage { name, kind, status, mut divisions, weeks, registered_teams, preseason, .. } =
         season_page(&state.db, id).await?.filter(|s| s.status != SeasonStatus::Draft).ok_or_else(|| not_found("Saison"))?;
+    if kind == SeasonKind::Tournament
+        && let Some(d) = divisions.pop()
+        && status != SeasonStatus::Registration
+    {
+        return Ok(Redirect::to(&format!("/divisions/{}", d.id)).into_response());
+    }
     let divisions = divisions
         .into_iter()
         .map(|d| DivisionView {
@@ -326,7 +341,8 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         weeks,
         registered_teams: if status == SeasonStatus::Registration { registered_teams } else { None },
         preseason,
-    }))
+    })
+    .into_response())
 }
 
 // ---------- Division ----------
@@ -371,6 +387,8 @@ struct FinalLine {
 #[template(path = "public/division.html")]
 struct Division {
     user: Option<Viewer>,
+    /// Un tableau seul : ni phase régulière, ni calendrier.
+    tournament: bool,
     crumbs: Vec<BreadcrumbItem>,
     standings: DivisionStandings,
     rows: Vec<RankedLine>,
@@ -380,6 +398,7 @@ struct Division {
     weeks: Vec<ScheduleWeekView>,
     playoffs: Option<Tree>,
     regular_caption: &'static str,
+    final_caption: &'static str,
     /// Classement de la division une fois les playoffs commencés : (rang, équipe, parcours) ; vide sinon.
     final_rows: Vec<FinalLine>,
     /// Dans l'ordre du classement ; vide si aucune équipe n'a de joueur connu.
@@ -431,6 +450,7 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
     let rows = std::mem::take(&mut standings.rows);
     let mut players = rosters(&state.db, &rows.iter().map(|l| l.row.team_id).collect::<Vec<_>>()).await?;
     let any = !players.is_empty();
+    let tournament = schedule.season_kind == SeasonKind::Tournament;
     let (mut playoffs, mut final_rows) = (None, vec![]);
     if let Some(b) = bracket_state(&state.db, id).await? {
         let teams = (rows.iter())
@@ -439,14 +459,14 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
                 (season_team_id, TeamRef { season_team_id, team_id: l.team_id, name: l.team_name.clone() })
             })
             .collect();
-        playoffs = Some(bracket::tree(&b, &teams, &schedule.weeks, &tz));
+        playoffs = Some(bracket::tree(&b, &teams, &schedule.weeks, &tz, tournament));
         let last = division_standings(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
         final_rows = (last.rows.into_iter().zip(last.outcomes))
             .map(|(l, o)| FinalLine {
                 rank: l.row.rank as i32,
                 team: l.team_name,
                 team_id: l.team_id,
-                outcome: bracket::outcome_label(o, &b.bracket),
+                outcome: bracket::outcome_label(o, &b.bracket, tournament),
             })
             .collect();
         schedule.weeks.retain(|w| w.kind != WeekKind::Playoff);
@@ -464,14 +484,20 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
         user: username(&state, &jar).await?,
         crumbs: vec![
             home_crumb(),
-            BreadcrumbItem::link(standings.division.season_name.clone(), format!("/saisons/{}", schedule.season_id)),
-            BreadcrumbItem::current(standings.division.name.clone()),
+            if tournament {
+                BreadcrumbItem::link("Saisons", "/saisons")
+            } else {
+                BreadcrumbItem::link(standings.division.season_name.clone(), format!("/saisons/{}", schedule.season_id))
+            },
+            BreadcrumbItem::current(if tournament { &standings.division.season_name } else { &standings.division.name }),
         ],
+        tournament,
         historical: rows.iter().any(|l| l.historical.is_some()),
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,
         weeks: schedule_weeks(schedule, &tz),
         regular_caption: if playoffs.is_some() { "Classement de la phase régulière" } else { "Classement" },
+        final_caption: if tournament { "Classement" } else { "Classement de la division" },
         playoffs,
         final_rows,
         rosters,
@@ -581,6 +607,10 @@ pub(crate) async fn match_page_html(
         team_id: t.team_id,
         players: r.to_vec(),
     };
+    // Une semaine de tournoi n'est pas « de playoffs ».
+    let tournament = m.season.kind == SeasonKind::Tournament;
+    let kind = |k| if tournament { WeekKind::Regular } else { k };
+    let week = |w: &splat_db::public::WeekRef| week_label(w.index, kind(w.kind));
     let viewer = get_user(state, jar).await?;
     let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
     let postpone = match_postpone::section(state, viewer.as_ref(), &m, postpone_error).await?;
@@ -593,21 +623,26 @@ pub(crate) async fn match_page_html(
         slots,
         postpone,
         score_section,
-        crumbs: vec![
-            home_crumb(),
-            BreadcrumbItem::link(m.season.name.clone(), format!("/saisons/{}", m.season.id)),
-            BreadcrumbItem::link(m.division.name.clone(), format!("/divisions/{}", m.division.id)),
-            BreadcrumbItem::current("Match"),
-        ],
+        crumbs: if tournament {
+            let season = BreadcrumbItem::link(m.season.name.clone(), format!("/divisions/{}", m.division.id));
+            vec![home_crumb(), season, BreadcrumbItem::current("Match")]
+        } else {
+            vec![
+                home_crumb(),
+                BreadcrumbItem::link(m.season.name.clone(), format!("/saisons/{}", m.season.id)),
+                BreadcrumbItem::link(m.division.name.clone(), format!("/divisions/{}", m.division.id)),
+                BreadcrumbItem::current("Match"),
+            ]
+        },
         title: format!("{} contre {}", m.team_a.name, m.team_b.name),
-        subtitle: format!("{}, {}", m.division.name, m.season.name),
+        subtitle: if tournament { m.season.name.clone() } else { format!("{}, {}", m.division.name, m.season.name) },
         team_a: m.team_a.name.clone(),
         team_b: m.team_b.name.clone(),
         status: match_status_label(m.status),
         when: m.scheduled_at.map(|t| fmt_datetime(&t, &tz)).unwrap_or_else(|| "à planifier".into()),
         score: m.score.map(|s| (s.a, s.b)),
-        week: week_label(m.week.index, m.week.kind),
-        original_week: week_label(m.original_week.index, m.original_week.kind),
+        week: week(&m.week),
+        original_week: week(&m.original_week),
         games: m
             .games
             .iter()

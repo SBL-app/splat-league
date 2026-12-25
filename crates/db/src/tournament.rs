@@ -1,0 +1,193 @@
+//! Tournois (SPEC §6) : une saison sans phase régulière, dont l'unique division porte un tableau ouvert à toutes les
+//! équipes inscrites. Une fois démarré, un tournoi suit exactement le déroulement des playoffs ([`crate::playoffs`]).
+//!
+//! Contrat : réservé au rôle admin, contrôlé par l'appelant.
+
+use std::collections::HashSet;
+
+use jiff::Timestamp;
+use splat_core::playoffs::{Bracket, PlayoffConfig, PlayoffFormat};
+use splat_core::roster::meets_roster_minimum;
+use splat_core::time::{WeekBounds, build_season_weeks, playoffs_first_monday};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::admin::{create_division_on, insert_season, load_organization, load_season, lock_season_registration};
+use crate::playoffs::{create_weeks_and_matches, write_config};
+use crate::preseason::{PreviousPlacement, previous_placements};
+use crate::{Db, Error, Result, Season, SeasonKind, SeasonStatus};
+
+/// Nom de la division unique d'un tournoi.
+const DIVISION_NAME: &str = "Tableau";
+
+/// Tournoi en brouillon, avec sa division (donc ses salons Discord), en élimination double.
+pub async fn create_tournament(db: &Db, league_id: Uuid, name: &str, first_monday: &str) -> Result<Season> {
+    let mut tx = db.begin().await?;
+    let season = insert_season(&mut tx, league_id, name, first_monday, 1, None, SeasonKind::Tournament).await?;
+    let division = create_division_on(&mut tx, &season, DIVISION_NAME, 1).await?;
+    write_format(&mut tx, division.id, PlayoffFormat::Double).await?;
+    tx.commit().await?;
+    Ok(season)
+}
+
+async fn write_format(conn: &mut PgConnection, division_id: Uuid, format: PlayoffFormat) -> Result<()> {
+    sqlx::query!("update divisions set playoff_format = $2 where id = $1", division_id, format.code()).execute(conn).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TournamentTeam {
+    pub season_team_id: Uuid,
+    pub name: String,
+    pub roster_size: i64,
+    /// Dernière saison terminée de la ligue.
+    pub previous: Option<PreviousPlacement>,
+}
+
+impl TournamentTeam {
+    /// Assez de joueurs pour participer.
+    pub fn eligible(&self) -> bool {
+        meets_roster_minimum(self.roster_size)
+    }
+}
+
+/// Un tournoi pas encore démarré.
+#[derive(Debug, Clone)]
+pub struct TournamentSetup {
+    pub division_id: Uuid,
+    pub format: PlayoffFormat,
+    /// Toutes les inscrites, la mieux classée d'abord.
+    pub teams: Vec<TournamentTeam>,
+    /// Une par tour ; `None` si le nombre d'équipes ne permet pas de démarrer.
+    pub weeks: Option<Vec<WeekBounds>>,
+    /// Équipes exemptées du premier tour (les premières de la liste).
+    pub exempt: usize,
+}
+
+impl TournamentSetup {
+    pub fn eligible(&self) -> impl Iterator<Item = &TournamentTeam> {
+        self.teams.iter().filter(|t| t.eligible())
+    }
+
+    fn config(&self) -> PlayoffConfig {
+        PlayoffConfig { teams: self.eligible().count(), format: self.format }
+    }
+}
+
+/// Ordre enregistré, puis équipes pas encore ordonnées : place dans la dernière saison terminée de la ligue (division, puis
+/// rang final), et enfin ordre d'inscription.
+async fn setup_on(conn: &mut PgConnection, season: &Season, now: Timestamp) -> Result<TournamentSetup> {
+    let division = sqlx::query!("select id, playoff_format from divisions where season_id = $1 and kind = 'division'", season.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let previous = previous_placements(&mut *conn, season.league_id, season.first_monday).await?;
+    let rows = sqlx::query!(
+        r#"select st.id, st.team_id, st.playoff_seed, t.name,
+                  (select count(*) from roster_entries re where re.season_team_id = st.id and re.left_at is null) as "size!"
+           from season_teams st join teams t on t.id = st.team_id where st.season_id = $1 order by st.created_at, st.id"#,
+        season.id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut teams: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            let previous = previous.get(&r.team_id).cloned();
+            let place = previous.as_ref().map_or((i32::MAX, 0), |p| (p.division_rank, p.rank));
+            let key = (r.playoff_seed.unwrap_or(i32::MAX), place);
+            (key, TournamentTeam { season_team_id: r.id, name: r.name, roster_size: r.size, previous })
+        })
+        .collect();
+    teams.sort_by_key(|t| t.0); // stable : ordre d'inscription à égalité
+    let mut setup = TournamentSetup {
+        division_id: division.id,
+        format: PlayoffFormat::parse(&division.playoff_format).unwrap_or(PlayoffFormat::Double),
+        teams: teams.into_iter().map(|t| t.1).collect(),
+        weeks: None,
+        exempt: 0,
+    };
+    if let Ok(bracket) = Bracket::new(setup.config()) {
+        let tz = load_organization(conn, season.organization_id).await?.timezone;
+        let invalid = |e: splat_core::time::TimeError| Error::InvalidSetting(e.to_string());
+        let first = build_season_weeks(&season.first_monday_str(), 1, 0, &tz).map_err(invalid)?[0].starts_at;
+        // Le premier lundi du tournoi, ou celui de la semaine en cours s'il est déjà passé.
+        let monday = playoffs_first_monday(first - jiff::SignedDuration::from_millis(1), now, &tz).map_err(invalid)?;
+        setup.weeks = Some(build_season_weeks(&monday.to_string(), bracket.rounds(), 0, &tz).map_err(invalid)?);
+        let teams = setup.config().teams;
+        setup.exempt = teams.next_power_of_two() - teams;
+    }
+    Ok(setup)
+}
+
+/// `None` pour une saison ou un tournoi déjà démarré.
+pub async fn tournament_setup(db: &Db, season_id: Uuid, now: Timestamp) -> Result<Option<TournamentSetup>> {
+    let mut conn = db.acquire().await?;
+    let season = load_season(&mut conn, season_id).await?;
+    if ensure_not_started(&season).is_err() {
+        return Ok(None);
+    }
+    setup_on(&mut conn, &season, now).await.map(Some)
+}
+
+fn ensure_not_started(season: &Season) -> Result<()> {
+    match (season.kind, season.status) {
+        (SeasonKind::Season, _) => Err(Error::SeasonNotFound),
+        (_, SeasonStatus::Draft | SeasonStatus::Registration) => Ok(()),
+        (_, s) => Err(Error::SeasonNotEditable(s)),
+    }
+}
+
+/// Format et têtes de série, la meilleure d'abord. Une équipe absente d'`order` (inscrite entre-temps) passe à la suite.
+pub async fn save_tournament_setup(db: &Db, season_id: Uuid, format: PlayoffFormat, order: &[Uuid]) -> Result<()> {
+    if order.iter().collect::<HashSet<_>>().len() != order.len() {
+        return Err(Error::InvalidSetting("une équipe figure deux fois dans les têtes de série".into()));
+    }
+    let mut tx = db.begin().await?;
+    lock_season_registration(&mut tx, season_id).await?;
+    let season = load_season(&mut tx, season_id).await?;
+    ensure_not_started(&season)?;
+    let known = sqlx::query_scalar!("select id from season_teams where season_id = $1", season_id).fetch_all(&mut *tx).await?;
+    if let Some(id) = order.iter().find(|id| !known.contains(id)) {
+        return Err(Error::UnknownSeasonTeam(*id));
+    }
+    sqlx::query!("update season_teams set playoff_seed = array_position($2::uuid[], id) where season_id = $1", season_id, order)
+        .execute(&mut *tx)
+        .await?;
+    let division = sqlx::query_scalar!("select id from divisions where season_id = $1 and kind = 'division'", season_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    write_format(&mut tx, division, format).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Démarrage par un admin, pendant les inscriptions : les ferme, fige les têtes de série et crée une semaine par tour et les
+/// matchs dont les équipes sont connues. Une équipe de moins de 4 joueurs ne participe pas. Renvoie (semaines, matchs).
+pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Result<(usize, usize)> {
+    let mut tx = db.begin().await?;
+    // Même verrou que l'inscription d'une équipe.
+    lock_season_registration(&mut tx, season_id).await?;
+    let season = load_season(&mut tx, season_id).await?;
+    ensure_not_started(&season)?;
+    if season.status != SeasonStatus::Registration {
+        return Err(Error::SeasonNotEditable(season.status));
+    }
+    let setup = setup_on(&mut tx, &season, now).await?;
+    let teams: Vec<Uuid> = setup.eligible().map(|t| t.season_team_id).collect();
+    let weeks = setup.weeks.as_ref().ok_or(Error::TournamentSize(teams.len()))?;
+    // Places 1 à N ; NULL et sans division pour les équipes qui ne participent pas.
+    sqlx::query!(
+        "update season_teams set playoff_seed = array_position($2::uuid[], id),
+                division_id = case when id = any($2) then $3::uuid end where season_id = $1",
+        season_id,
+        &teams,
+        setup.division_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    write_config(&mut tx, setup.division_id, Some(setup.config())).await?;
+    let created = create_weeks_and_matches(&mut tx, setup.division_id, weeks).await?;
+    sqlx::query!("update seasons set status = 'running' where id = $1", season_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((weeks.len(), created))
+}

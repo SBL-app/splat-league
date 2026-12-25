@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, playoff_format from divisions where season_id = $1 and kind = 'division'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "playoff_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "playoff_format"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "32291eb7c93cf34cedf8de7e761a9e65d99b8065ad0da5753d05ebac2d338cac"
+}

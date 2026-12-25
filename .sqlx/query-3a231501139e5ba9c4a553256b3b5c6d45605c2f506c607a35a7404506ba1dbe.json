@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, name from seasons where organization_id = $1 and status = $2\n               order by first_monday desc limit 1",
+  "query": "select id, name from seasons where organization_id = $1 and status = $2 and kind = 'season'\n               order by first_monday desc limit 1",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       false
     ]
   },
-  "hash": "7ed22dafbb944e345172f35fd2d0f13bcebae22f78226ec4d2237cdcdac96fd7"
+  "hash": "3a231501139e5ba9c4a553256b3b5c6d45605c2f506c607a35a7404506ba1dbe"
 }

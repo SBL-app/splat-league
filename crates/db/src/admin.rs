@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::preseason::check_rounds;
-use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
+use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonKind, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -42,7 +42,7 @@ pub(crate) async fn load_organization(conn: &mut PgConnection, id: Uuid) -> Resu
 pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Season> {
     sqlx::query_as!(
         Season,
-        r#"select id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
+        r#"select id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
                   catchup_weeks, created_at as "created_at: _"
            from seasons where id = $1"#,
         id
@@ -209,29 +209,44 @@ pub async fn create_season(
     catchup_weeks: i32,
     preseason_weeks: Option<i32>,
 ) -> Result<Season> {
+    let conn = &mut *db.acquire().await?;
+    insert_season(conn, league_id, name, first_monday, catchup_weeks, preseason_weeks, SeasonKind::Season).await
+}
+
+/// Corps de [`create_season`], sur la connexion de l'appelant.
+pub(crate) async fn insert_season(
+    conn: &mut PgConnection,
+    league_id: Uuid,
+    name: &str,
+    first_monday: &str,
+    catchup_weeks: i32,
+    preseason_weeks: Option<i32>,
+    kind: SeasonKind,
+) -> Result<Season> {
     let first_monday = monday(first_monday)?;
     check_catchup(catchup_weeks)?;
     non_blank(name)?;
     preseason_weeks.map(check_rounds).transpose()?;
     let org = sqlx::query_scalar!("select organization_id from leagues where id = $1", league_id)
-        .fetch_optional(db)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(Error::LeagueNotFound)?;
     Ok(sqlx::query_as!(
         Season,
         r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,
-                                preseason_rounds, preseason_first_monday, preseason_required)
-           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
-           returning id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
+                                preseason_rounds, preseason_first_monday, preseason_required, kind)
+           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null, $7)
+           returning id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
                      catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,
         first_monday as _,
         catchup_weeks,
-        preseason_weeks
+        preseason_weeks,
+        kind as _
     )
-    .fetch_one(db)
+    .fetch_one(conn)
     .await?)
 }
 
@@ -300,6 +315,8 @@ pub async fn set_season_status(db: &Db, season_id: Uuid, to: SeasonStatus) -> Re
         return Err(Error::InvalidTransition(format!("{:?} -> {to:?}", season.status)));
     }
     if to == SeasonStatus::Running {
+        // Un tournoi démarre par `tournament::start_tournament`.
+        season.ensure_not_tournament()?;
         let divs = sqlx::query!(
             r#"select d.name,
                       (select count(*) from weeks w where w.division_id = d.id) as "weeks!",
@@ -418,7 +435,9 @@ pub async fn create_division_with_playoffs(
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
+    season.ensure_not_tournament()?;
     let id = create_division_on(&mut tx, &season, name, rank).await?.id;
+    crate::playoffs::check_playoff_size(playoffs)?;
     crate::playoffs::write_config(&mut tx, id, playoffs).await?;
     let division = load_division(&mut tx, id).await?;
     tx.commit().await?;
@@ -530,7 +549,8 @@ pub enum DivisionChannel {
 
 pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
-    load_division(&mut tx, division_id).await?;
+    let division = load_division(&mut tx, division_id).await?;
+    load_season(&mut tx, division.season_id).await?.ensure_not_tournament()?;
     let busy = sqlx::query_scalar!(
         "select exists (select 1 from weeks where division_id = $1) or exists (select 1 from season_teams where division_id = $1)",
         division_id

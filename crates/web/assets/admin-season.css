@@ -24,6 +24,12 @@
 .playoff-fields:not(:has([value="6"]:checked)) > .playoff-double-6 { display: none; }
 .division-new { margin-top: var(--space-3); padding: var(--space-4); background: var(--color-empty); }
 @media (max-width: 767px) { .division-admin { grid-template-columns: minmax(0, 1fr); } }
+/* Création : champs propres à une saison ou à un tournoi. */
+.season-new:has([value="tournament"]:checked) .only-season,
+.season-new:not(:has([value="tournament"]:checked)) .only-tournament { display: none; }
+/* Têtes de série d'un tournoi (#266). */
+.tournament-seeds { margin-block: var(--space-4); }
+.tournament-seeds input { width: 5rem; }
 /* Semaines de pré-saison (#225). */
 .preseason-week { scroll-margin-top: calc(var(--topbar-height) + var(--space-4)); }
 .preseason-week h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }

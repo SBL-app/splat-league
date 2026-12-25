@@ -7,9 +7,10 @@
 {% let sid = overview.season.id %}
 {% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Semaines") %}
 {% call ui::page_header("Configuration des semaines", overview.season.name.as_str(), crumbs) %}{% endcall %}
-{% call nav::season_tabs(sid, "Configuration des semaines") %}{% endcall %}
+{% let tournament = overview.season.kind == splat_db::SeasonKind::Tournament %}
+{% call nav::season_tabs(sid, "Configuration des semaines", tournament) %}{% endcall %}
 {% if let Some(n) = saved %}<p class="notice" role="status">Configuration de la semaine {{ n }} enregistrée.</p>{% endif %}
-{% if weeks.is_empty() %}{% call ui::empty_state() %}Aucune semaine : générez d'abord le calendrier d'une division.{% endcall %}{% endif %}
+{% if weeks.is_empty() %}{% call ui::empty_state() %}{% if tournament %}Aucune semaine : elles sont créées au démarrage du tournoi.{% else %}Aucune semaine : générez d'abord le calendrier d'une division.{% endif %}{% endcall %}{% endif %}
 {% for w in weeks %}{% if w.warn %}<p role="alert" class="error">La semaine {{ w.index }} (régulière, à venir) n'est pas entièrement configurée.</p>{% endif %}{% endfor %}
 {% if !weeks.is_empty() %}
 {% call data::table("Semaines de la saison") %}

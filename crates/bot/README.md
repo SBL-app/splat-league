@@ -322,7 +322,7 @@ quand l'oubli du message coûte cher.
 
 Le premier message du fil porte **Demander un report** tant que le match est `unscheduled` ou `scheduled` →
 `request_postponement` ; réponse éphémère avec les reports restants de l'équipe (refus du service, quota compris :
-éphémère ; playoffs et pré-saison : « Aucun report possible en playoffs ni en pré-saison. »). « Accepter » sur un match
+éphémère ; playoffs, tournois et pré-saison : « Aucun report possible en playoffs, en tournoi ni en pré-saison. »). « Accepter » sur un match
 qui n'est plus à jouer est refusé (`MatchNotPostponable`) ; « Refuser » reste possible et libère le quota. Le gestionnaire de `postponement.requested` poste « **Équipe** demande un report du match. », mentionne les
 capitaines adverses (snowflakes, `allowed_mentions` restreint) et porte **Accepter** / **Refuser**
 (`respond_to_postponement`). Code : `crates/bot/src/postponements.rs`.

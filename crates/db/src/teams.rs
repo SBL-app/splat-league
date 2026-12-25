@@ -13,7 +13,7 @@ use crate::admin::{load_organization, load_season, lock_season_registration, sea
 use crate::nintendo::{check_import_requirement, enqueue_teams_without_link, is_linked};
 use crate::preseason::preseason_config;
 use crate::preseason_placement::required_matches;
-use crate::{Db, Division, Error, Result, Season, SeasonStatus, Ts, ts};
+use crate::{Db, Division, Error, Result, Season, SeasonKind, SeasonStatus, Ts, ts};
 
 /// Phase de roster d'une saison ; `None` = fermée (hors inscription ou en cours).
 pub fn roster_phase(status: SeasonStatus, first_week_starts_at: Timestamp, now: Timestamp) -> Option<RosterPhase> {
@@ -490,6 +490,7 @@ pub struct MyTeam {
     pub team_name: String,
     pub season_id: Uuid,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub season_status: SeasonStatus,
     pub season_team_id: Uuid,
     pub is_captain: bool,
@@ -504,13 +505,14 @@ pub struct ReregistrableTeam {
 }
 
 /// Équipes du joueur dans les saisons ouvertes/en cours de l'organisation, plus les équipes dont il était capitaine
-/// à leur dernière saison (réinscriptibles).
+/// à leur dernière saison (réinscriptibles). Une équipe engagée dans une saison reste inscriptible à un tournoi, et
+/// inversement.
 pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(Vec<MyTeam>, Vec<ReregistrableTeam>)> {
     let mut conn = db.acquire().await?;
     let current = sqlx::query_as!(
         MyTeam,
         r#"select t.id as team_id, t.name as team_name, s.id as season_id, s.name as season_name,
-                  s.status as "season_status: _", st.id as season_team_id, re.is_captain
+                  s.kind as "season_kind: _", s.status as "season_status: _", st.id as season_team_id, re.is_captain
            from roster_entries re join season_teams st on st.id = re.season_team_id
            join teams t on t.id = st.team_id join seasons s on s.id = st.season_id
            where re.user_id = $1 and re.left_at is null and s.organization_id = $2
@@ -529,10 +531,20 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
     )
     .fetch_all(&mut *conn)
     .await?;
+    let open = sqlx::query!(
+        r#"select id, kind as "kind: SeasonKind" from seasons where organization_id = $1 and status = 'registration'"#,
+        organization_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let mut reregistrable = vec![];
     for team_id in captained {
-        // Déjà inscrite dans une saison ouverte/en cours : pas réinscriptible.
-        if current.iter().any(|c| c.team_id == team_id) {
+        let entries: Vec<&MyTeam> = current.iter().filter(|c| c.team_id == team_id).collect();
+        let in_season = entries.iter().any(|e| e.season_kind == SeasonKind::Season);
+        let available =
+            open.iter().any(|o| !entries.iter().any(|e| e.season_id == o.id) && (o.kind == SeasonKind::Tournament || !in_season));
+        // Déjà inscrite dans une saison ouverte/en cours : pas réinscriptible à une autre saison.
+        if !entries.is_empty() && !available {
             continue;
         }
         let Some(last_id) = last_season_team_id(&mut conn, team_id).await? else { continue };

@@ -15,6 +15,8 @@ macro_rules! pg_enum {
 }
 
 pg_enum!(SeasonStatus, "season_status", [Draft, Registration, Running, Finished]);
+// Un tournoi (#266) est une saison sans phase régulière.
+pg_enum!(SeasonKind, "season_kind", [Season, Tournament]);
 pg_enum!(RosterMoveKind, "roster_move_kind", [Add, Transfer, Leave]);
 pg_enum!(RosterMoveStatus, "roster_move_status", [PendingPlayer, PendingStaff, Approved, Rejected]);
 pg_enum!(WeekKind, "week_kind", [Regular, Catchup, Tiebreak, Playoff, Preseason]);
@@ -86,6 +88,7 @@ pub struct Season {
     pub organization_id: Uuid,
     pub league_id: Uuid,
     pub name: String,
+    pub kind: SeasonKind,
     pub status: SeasonStatus,
     pub first_monday: SqlDate,
     pub catchup_weeks: i32,
@@ -93,6 +96,11 @@ pub struct Season {
 }
 
 impl Season {
+    /// Refuse ce qui n'existe que dans une saison : divisions, calendrier, pré-saison.
+    pub(crate) fn ensure_not_tournament(&self) -> crate::Result<()> {
+        if self.kind == SeasonKind::Tournament { Err(crate::Error::NotForTournament) } else { Ok(()) }
+    }
+
     /// `AAAA-MM-JJ`.
     pub fn first_monday_str(&self) -> String {
         self.first_monday.to_jiff().to_string()

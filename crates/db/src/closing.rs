@@ -9,7 +9,7 @@ use crate::admin::{load_organization, load_season};
 use crate::bot_events::enqueue_bot_event;
 use crate::playoffs::bracket_state_on;
 use crate::standings::{DivisionStandings, StandingLine, division_standings_on, final_standings_on};
-use crate::{Db, Error, MatchKind, MatchStatus, Result, Season, SeasonStatus, ts};
+use crate::{Db, Error, MatchKind, MatchStatus, Result, Season, SeasonKind, SeasonStatus, ts};
 
 pub const TIE_DETECTED: &str = "season.tie_detected";
 
@@ -92,7 +92,8 @@ pub async fn season_closing_report(db: &Db, season_id: Uuid) -> Result<ClosingRe
     let mut divisions = vec![];
     for id in ids {
         let Some(standings) = division_standings_on(&mut conn, id).await? else { continue };
-        let ties = tie_groups(&standings.rows);
+        // Un tournoi n'a pas de phase régulière à départager.
+        let ties = if season.kind == SeasonKind::Tournament { vec![] } else { tie_groups(&standings.rows) };
         let pending: Vec<_> = pending.iter().filter(|m| m.division_id == id).cloned().collect();
         let playoffs_not_started = bracket_state_on(&mut conn, id).await?.is_some_and(|s| !s.started());
         let final_rows = final_standings_on(&mut conn, id).await?.map(|s| s.rows).unwrap_or_default();
@@ -160,6 +161,7 @@ pub async fn create_tiebreak_matches(
     if season.status != SeasonStatus::Running {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    season.ensure_not_tournament()?;
     let standings = division_standings_on(&mut tx, division_id).await?.ok_or(Error::DivisionNotFound)?;
     let groups = tie_groups(&standings.rows);
     let same_group =

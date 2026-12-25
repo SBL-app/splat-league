@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, name from seasons where organization_id = $1 and status = 'finished'\n         order by first_monday desc limit 5",
+  "query": "select id, kind as \"kind: SeasonKind\" from seasons where organization_id = $1 and status = 'registration'",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,22 @@
       },
       {
         "ordinal": 1,
-        "name": "name",
-        "type_info": "Text",
+        "name": "kind: SeasonKind",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
         "origin": {
           "Table": {
             "table": "seasons",
-            "name": "name"
+            "name": "kind"
           }
         }
       }
@@ -36,5 +46,5 @@
       false
     ]
   },
-  "hash": "cda2b4b5433e1e655a5135c9138ac48b50952f9ce77ba87477e379fa03cd50a8"
+  "hash": "b713534f9c6e0c6c8f130e6ff025fe77192ee479d6acd0d07b95c8e0594bf817"
 }

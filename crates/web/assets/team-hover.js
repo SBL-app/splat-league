@@ -70,7 +70,7 @@ function show(team) {
   recap.replaceChildren(
     title,
     ...group('Phase régulière', matches.filter((m) => m.matches('.match-row')), team),
-    ...group('Playoffs', playoffs, team),
+    ...group(document.querySelector('.bracket')?.dataset.group, playoffs, team),
   );
 }
 

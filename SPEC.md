@@ -8,7 +8,7 @@
 | Version | Contenu |
 |---|---|
 | **v1** | Organisations, ligues, saisons, divisions, équipes, rosters, mouvements de joueurs, calendrier round-robin, planification, reports, pick/ban, saisie manuelle des scores, classement, site public, bot Discord, back-office staff. |
-| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels, pré-saison avec seeding du staff, matchs proposés et libres, et aide au placement en divisions (§16). |
+| **v2** | Import automatique SplatNet 3, statistiques (carte / mode / joueur), playoffs optionnels, pré-saison avec seeding du staff, matchs proposés et libres, et aide au placement en divisions (§16), tournois (§6). |
 | Hors scope | Agents libres, seeding automatique, montée/descente, i18n, inscription self-service d'organisation, Elo en saison régulière, recherche globale (v1), application installable (PWA) et notifications push du navigateur, calendrier aller-retour. |
 
 ## 2. Modèle du domaine
@@ -25,6 +25,7 @@ Player (= compte Discord) + historique des pseudos en jeu
 ```
 
 - Toutes les tables portent un `organization_id` dès la v1 (multi-organisation prévu ; une seule organisation créée à la main en v1).
+- Un **tournoi** (§6) est une saison d'un autre type (`seasons.kind`), sans phase régulière : une seule division, qui porte l'arbre.
 - Un seul bot sert toutes les organisations ; l'organisation est identifiée par l'id du serveur Discord.
 
 ## 3. Rôles
@@ -90,6 +91,20 @@ Facultatifs, par division. Ils concluent la division entre ses N meilleures équ
 - Un match se crée dès que ses deux équipes sont connues, quelle que soit la façon dont le résultat est validé. Un résultat ne peut plus changer de vainqueur une fois créé un match qui en dépend, dans l'un ou l'autre tableau.
 - Mêmes règles de match (§9), sans report possible (§8). Une saison ne peut être close tant que des playoffs démarrés ne sont pas finis.
 
+### Tournois
+
+Un tournoi se crée comme une saison et se déroule comme des playoffs, sans phase régulière avant.
+
+- **Création** : même formulaire qu'une saison (type « Tournoi », ligue, nom, premier lundi). Ni division à créer, ni pré-saison, ni rattrapage. Le bot crée ses salons comme ceux d'une division.
+- **Inscriptions** : celles d'une saison (§5), ouvertes jusqu'au démarrage. Une équipe engagée dans une saison peut aussi s'inscrire à un tournoi, avec un roster propre à celui-ci.
+- **Nombre d'équipes** : de **3 à 64**, pair ou impair. Une équipe de moins de 4 joueurs ne participe pas.
+- **Têtes de série** : ordre proposé d'après la dernière saison terminée de la ligue (division, puis rang final), puis l'ordre d'inscription pour les autres. L'admin peut le changer jusqu'au démarrage.
+- **Avantage aux mieux classées** : quand le nombre d'équipes n'est pas une puissance de deux (4, 8, 16…), les premières têtes de série sont **exemptées du premier tour**. À 5 équipes, les trois premières ; à 7, la première. En élimination double, l'arbre perdant peut aussi avoir des exemptions.
+- **Format** : élimination **double** (présélectionné) ou **simple**, avec match pour la 3e place au choix (sauf à 3 équipes), modifiable jusqu'au démarrage.
+- **Démarrage** : par un admin, avec confirmation. Il ferme les inscriptions, fige le format et les têtes de série, et crée une semaine par tour, à partir du premier lundi du tournoi, ou de la semaine en cours s'il est déjà passé.
+- **Ensuite**, règles des playoffs : un tour par semaine, tirage, matchs créés dès que leurs équipes sont connues, corrections, aucun report, clôture une fois la finale jouée.
+- **Indépendant des saisons** : il ne remplace pas la saison en cours sur l'accueil ni dans `/classement`, et ne sert pas au préremplissage du seeding d'une saison.
+
 ## 7. Planification
 
 - Un capitaine propose **autant de créneaux qu'il veut** ; un capitaine adverse en accepte un → l'heure du match est fixée et publiée.
@@ -137,6 +152,7 @@ Facultatifs, par division. Ils concluent la division entre ses N meilleures équ
 - **Matchs repris de l'ancienne plateforme** : seul le score du match est connu, pas les manches. Il est stocké tel quel sur le match et compte au classement comme un score saisi (points, différence de manches, confrontation directe). Il n'apparaît pas dans les statistiques par carte, mode ou joueur. L'application ne crée jamais un tel score.
 - **Classement des saisons passées** : celui publié par Toornament est repris tel quel (`historical_standings`) et affiché sans recalcul, avec les nuls et les forfaits à part. Toornament y est la source de vérité, matchs et classements. Son barème diffère de celui-ci : nul à 1 point, aucune manche comptée pour un forfait sans score.
 - **Division avec playoffs** : une fois commencés, **leur classement est celui de la division**, partout où il apparaît (site et bot). Vainqueur 1er, finaliste 2e, puis selon le tour d'élimination ; le match pour la 3e place, s'il existe, fixe les 3e et 4e places. Les équipes éliminées au même tour sont départagées par leur rang de phase régulière. Les non-qualifiées suivent, dans l'ordre de la phase régulière. Pendant les playoffs, les équipes encore en course passent devant. Le **classement de la phase régulière** reste affiché à part ; les playoffs n'en changent ni les points ni l'ordre.
+- **Tournoi** : classement selon le tour d'élimination, comme des playoffs ; les équipes éliminées au même tour sont départagées par leur tête de série. Le bilan affiché (victoires, manches) compte tous ses matchs.
 - Départage : points → **différence de manches** → confrontation directe → **match(s) de départage**.
 - Égalité en cours de saison : normale, rang partagé, aucune alerte.
 - Égalité persistante à la clôture (cas possible : égalité circulaire à 3+ équipes) : alerte staff ; le staff crée un ou plusieurs **matchs de départage** (Bo7, même déroulé qu'un match normal) dans une semaine de départage. Ils ne comptent ni dans les points ni dans la différence de manches : ils ne servent qu'à ordonner les équipes encore à égalité.
@@ -175,10 +191,11 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
 - **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut, fil d'Ariane (Saisons › Saison › Division).
 - **Playoffs** : sur la page de la division, avant la phase régulière, un **arbre** (`crates/web/src/bracket.rs`) : une colonne par tour, arbre gagnant en haut, arbre perdant en dessous, finale à droite. Il s'affiche avant, pendant et après les playoffs ; une place inconnue dit d'où viendra l'équipe. Trop large pour l'écran, il défile dans son cadre : bord estompé et bouton du côté où il continue.
+- **Tournoi** : une seule page, son arbre et son classement. Accueil : liste « Tournois », à part de la saison en cours.
 - **Matchs d'une équipe** : sur la page d'une division, survoler une équipe (arbre, classements, calendrier) met en évidence ses matchs, estompe les autres et les résume en bas de l'écran, phase régulière puis playoffs. Un clic sur une ligne de classement garde l'équipe affichée, y compris au doigt.
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
-- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison, démarrer les playoffs d'une division). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
+- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison, démarrer les playoffs d'une division, démarrer ou clore un tournoi). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
 
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 

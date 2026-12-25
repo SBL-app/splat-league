@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select t.id, t.name, s.id as \"season_id?\", s.name as \"season_name?\",\n                  d.id as \"division_id?\", d.name as \"division_name?\", d.rank as \"division_rank?\"\n           from teams t\n           left join lateral (\n               select st.season_id, st.division_id from season_teams st join seasons s on s.id = st.season_id\n               where st.team_id = t.id and s.status <> 'draft' order by s.first_monday desc limit 1\n           ) last on true\n           left join seasons s on s.id = last.season_id\n           left join divisions d on d.id = last.division_id\n           where t.organization_id = $1 order by lower(t.name), t.name",
+  "query": "select t.id, t.name, s.id as \"season_id?\", s.name as \"season_name?\", s.kind as \"season_kind?: SeasonKind\",\n                  d.id as \"division_id?\", d.name as \"division_name?\", d.rank as \"division_rank?\"\n           from teams t\n           left join lateral (\n               select st.season_id, st.division_id from season_teams st join seasons s on s.id = st.season_id\n               where st.team_id = t.id and s.status <> 'draft'\n               order by s.kind = 'season' desc, s.first_monday desc limit 1\n           ) last on true\n           left join seasons s on s.id = last.season_id\n           left join divisions d on d.id = last.division_id\n           where t.organization_id = $1 order by lower(t.name), t.name",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,27 @@
       },
       {
         "ordinal": 4,
+        "name": "season_kind?: SeasonKind",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "division_id?",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +80,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "division_name?",
         "type_info": "Text",
         "origin": {
@@ -70,7 +91,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "division_rank?",
         "type_info": "Int4",
         "origin": {
@@ -93,8 +114,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "b1fe5ea5b74c49dac37f70c27d1ee8da1132d8d83e9f017ccdc1cdb4a95a5b7d"
+  "hash": "1611dc47891c7f1a134ce0706c92841e0becc4947a0a2ce6979dc76267dc4415"
 }

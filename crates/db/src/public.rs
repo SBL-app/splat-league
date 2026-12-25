@@ -14,7 +14,8 @@ use crate::players::{NameEntry, player_profile};
 use crate::standings::{DivisionLink, StandingLine, division_standings};
 use crate::teams::registration_closes_at;
 use crate::{
-    Db, DivisionKind, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonStatus, SqlDate, Ts, WeekKind, ts,
+    Db, DivisionKind, Error, MapMode, MatchKind, MatchStatus, PickbanKind, Result, SeasonKind, SeasonStatus, SqlDate, Ts,
+    WeekKind, ts,
 };
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,16 @@ pub struct TeamName {
 pub struct SeasonLine {
     pub id: Uuid,
     pub name: String,
+    pub kind: SeasonKind,
+}
+
+/// Tournoi publié, démarré ou non.
+#[derive(Debug, Clone)]
+pub struct TournamentLine {
+    pub id: Uuid,
+    pub name: String,
+    pub status: SeasonStatus,
+    pub teams: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -50,9 +61,12 @@ pub struct RegistrationSeason {
 
 #[derive(Debug, Clone)]
 pub struct HomeSummary {
+    /// Saisons seulement : un tournoi ne remplace jamais la saison en cours.
     pub running: Option<RunningSeason>,
     pub registration: Option<RegistrationSeason>,
     pub finished: Vec<SeasonLine>,
+    /// Les plus récents d'abord.
+    pub tournaments: Vec<TournamentLine>,
 }
 
 async fn registered_teams(db: &Db, season_id: Uuid) -> Result<Vec<TeamName>> {
@@ -69,7 +83,7 @@ async fn registered_teams(db: &Db, season_id: Uuid) -> Result<Vec<TeamName>> {
 pub async fn home_summary(db: &Db, organization_id: Uuid, now: Timestamp) -> Result<HomeSummary> {
     let latest = |status: SeasonStatus| async move {
         sqlx::query!(
-            r#"select id, name from seasons where organization_id = $1 and status = $2
+            r#"select id, name from seasons where organization_id = $1 and status = $2 and kind = 'season'
                order by first_monday desc limit 1"#,
             organization_id,
             status as SeasonStatus
@@ -104,13 +118,24 @@ pub async fn home_summary(db: &Db, organization_id: Uuid, now: Timestamp) -> Res
     };
     let finished = sqlx::query_as!(
         SeasonLine,
-        "select id, name from seasons where organization_id = $1 and status = 'finished'
-         order by first_monday desc limit 5",
+        r#"select id, name, kind as "kind: _" from seasons where organization_id = $1 and status = 'finished' and kind = 'season'
+           order by first_monday desc limit 5"#,
         organization_id
     )
     .fetch_all(db)
     .await?;
-    Ok(HomeSummary { running, registration, finished })
+    let tournaments = sqlx::query_as!(
+        TournamentLine,
+        r#"select s.id, s.name, s.status as "status: _",
+                  (select count(*) from season_teams st
+                   where st.season_id = s.id and (s.status = 'registration' or st.division_id is not null)) as "teams!"
+           from seasons s where s.organization_id = $1 and s.kind = 'tournament' and s.status <> 'draft'
+           order by s.first_monday desc limit 5"#,
+        organization_id
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(HomeSummary { running, registration, finished, tournaments })
 }
 
 #[derive(Debug, Clone)]
@@ -134,6 +159,7 @@ pub struct SeasonWeek {
 pub struct SeasonPage {
     pub id: Uuid,
     pub name: String,
+    pub kind: SeasonKind,
     pub status: SeasonStatus,
     pub first_monday: SqlDate,
     pub divisions: Vec<DivisionSummary>,
@@ -176,7 +202,7 @@ pub async fn teams_by_division(db: &Db, season_ids: &[Uuid]) -> Result<HashMap<U
 
 pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>> {
     let Some(s) = sqlx::query!(
-        r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
            from seasons where id = $1 and status <> 'draft'"#,
         season_id
     )
@@ -203,6 +229,7 @@ pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>>
     Ok(Some(SeasonPage {
         id: s.id,
         name: s.name,
+        kind: s.kind,
         status: s.status,
         first_monday: s.first_monday,
         divisions,
@@ -254,6 +281,7 @@ pub struct DivisionSchedule {
     pub division_name: String,
     pub season_id: Uuid,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub weeks: Vec<ScheduleWeek>,
 }
 
@@ -358,6 +386,7 @@ pub async fn division_schedule(db: &Db, division_id: Uuid) -> Result<Option<Divi
         division_name: head.name,
         season_id: head.season_id,
         season_name: head.season_name,
+        season_kind: head.season_kind,
         weeks,
     }))
 }
@@ -516,7 +545,7 @@ pub async fn match_page(db: &Db, match_id: Uuid) -> Result<Option<MatchPage>> {
         kind: m.kind,
         status: m.status,
         division: DivisionLink { id: head.id, name: head.name, rank: head.rank },
-        season: SeasonLine { id: head.season_id, name: head.season_name },
+        season: SeasonLine { id: head.season_id, name: head.season_name, kind: head.season_kind },
         team_a: team_ref(db, &known, m.team_a_id).await?,
         team_b: team_ref(db, &known, m.team_b_id).await?,
         week: week_ref(db, m.week_id).await?,
@@ -541,15 +570,17 @@ pub struct TeamEntry {
     pub last_division: Option<DivisionLink>,
 }
 
-/// Équipes de l'organisation (ordre alphabétique) avec leur dernière saison et leur division dans celle-ci.
+/// Équipes de l'organisation (ordre alphabétique) avec leur dernière saison, ou à défaut leur dernier
+/// tournoi, et leur division dans celle-ci.
 pub async fn teams_directory(db: &Db, organization_id: Uuid) -> Result<Vec<TeamEntry>> {
     let rows = sqlx::query!(
-        r#"select t.id, t.name, s.id as "season_id?", s.name as "season_name?",
+        r#"select t.id, t.name, s.id as "season_id?", s.name as "season_name?", s.kind as "season_kind?: SeasonKind",
                   d.id as "division_id?", d.name as "division_name?", d.rank as "division_rank?"
            from teams t
            left join lateral (
                select st.season_id, st.division_id from season_teams st join seasons s on s.id = st.season_id
-               where st.team_id = t.id and s.status <> 'draft' order by s.first_monday desc limit 1
+               where st.team_id = t.id and s.status <> 'draft'
+               order by s.kind = 'season' desc, s.first_monday desc limit 1
            ) last on true
            left join seasons s on s.id = last.season_id
            left join divisions d on d.id = last.division_id
@@ -563,7 +594,11 @@ pub async fn teams_directory(db: &Db, organization_id: Uuid) -> Result<Vec<TeamE
         .map(|r| TeamEntry {
             id: r.id,
             name: r.name,
-            last_season: r.season_id.zip(r.season_name).map(|(id, name)| SeasonLine { id, name }),
+            last_season: r.season_id.zip(r.season_name).zip(r.season_kind).map(|((id, name), kind)| SeasonLine {
+                id,
+                name,
+                kind,
+            }),
             last_division: r.division_id.zip(r.division_name).zip(r.division_rank).map(|((id, name), rank)| DivisionLink {
                 id,
                 name,
@@ -629,7 +664,8 @@ pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
         return Ok(None);
     };
     let rows = sqlx::query!(
-        r#"select st.id, st.division_id, s.id as season_id, s.name as season_name, s.status as "status: SeasonStatus"
+        r#"select st.id, st.division_id, s.id as season_id, s.name as season_name, s.kind as "kind: SeasonKind",
+                  s.status as "status: SeasonStatus"
            from season_teams st join seasons s on s.id = st.season_id
            where st.team_id = $1 and s.status <> 'draft' order by s.first_monday desc"#,
         team_id
@@ -657,7 +693,7 @@ pub async fn team_page(db: &Db, team_id: Uuid) -> Result<Option<TeamPage>> {
         .fetch_all(db)
         .await?;
         seasons.push(TeamSeason {
-            season: SeasonLine { id: r.season_id, name: r.season_name },
+            season: SeasonLine { id: r.season_id, name: r.season_name, kind: r.kind },
             season_status: r.status,
             division: division_link(db, r.division_id).await?,
             standing: standing_of(db, r.division_id, r.id).await?,
@@ -695,7 +731,7 @@ pub async fn player_page(db: &Db, user_id: Uuid) -> Result<Option<PlayerPage>> {
         Err(e) => return Err(e),
     };
     let rows = sqlx::query!(
-        r#"select s.id as season_id, s.name as season_name, st.id as season_team_id, st.division_id,
+        r#"select s.id as season_id, s.name as season_name, s.kind as "kind: SeasonKind", st.id as season_team_id, st.division_id,
                   t.id as team_id, t.name as team_name
            from (select season_team_id, joined_at from roster_entries where user_id = $1
                  union all
@@ -715,7 +751,7 @@ pub async fn player_page(db: &Db, user_id: Uuid) -> Result<Option<PlayerPage>> {
     let mut seasons = vec![];
     for r in rows {
         seasons.push(PlayerSeason {
-            season: SeasonLine { id: r.season_id, name: r.season_name },
+            season: SeasonLine { id: r.season_id, name: r.season_name, kind: r.kind },
             team: TeamName { team_id: r.team_id, name: r.team_name },
             division: division_link(db, r.division_id).await?,
             standing: standing_of(db, r.division_id, r.season_team_id).await?,

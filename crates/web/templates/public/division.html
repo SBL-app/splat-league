@@ -1,17 +1,21 @@
 {% extends "base.html" %}
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
-{% block title %}{{ standings.division.name }} – {{ standings.division.season_name }}{% endblock %}
+{% block title %}{% if !tournament %}{{ standings.division.name }} – {% endif %}{{ standings.division.season_name }}{% endblock %}
 {% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">
 <script src="/team-hover.js" defer></script>{% endblock %}
 {% block content %}
+{% if tournament %}
+{% call ui::page_header(standings.division.season_name, standings.division.season_status.label(), crumbs) %}{% endcall %}
+{% else %}
 {% call ui::page_header(standings.division.name, standings.division.season_name, crumbs) %}{% endcall %}
+{% endif %}
 {% if let Some(t) = playoffs %}
-<h2>Playoffs</h2>
+<h2>{% if tournament %}Arbre{% else %}Playoffs{% endif %}</h2>
 <p>{{ t.summary }}</p>
 {% include "public/bracket.html" %}
 {% if !final_rows.is_empty() %}
-{% call data::table(caption="Classement de la division") %}
+{% call data::table(caption=final_caption) %}
   <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Parcours</th></tr></thead>
   <tbody>
     {% for l in final_rows %}
@@ -21,6 +25,7 @@
 {% endcall %}
 {% endif %}
 {% endif %}
+{% if !tournament %}
 {% call data::table(caption=regular_caption, class="table-num") %}
   <thead>
     <tr>
@@ -41,5 +46,6 @@
 {% if weeks.is_empty() %}{% call ui::empty_state() %}Calendrier pas encore publié.{% endcall %}{% endif %}
 {% let empty_week = "Aucun match." %}
 {% include "public/schedule.html" %}
+{% endif %}
 {% if !rosters.is_empty() %}{% include "public/rosters.html" %}{% endif %}
 {% endblock %}

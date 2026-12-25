@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.id as week_id, w.division_id, w.index, w.kind as \"kind: _\", w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone, w.map_mode as \"map_mode: _\",\n                  (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id\n                   join teams t on t.id = st.team_id where b.week_id = w.id limit 1) as rest,\n                  (select a.message_id from week_announcements a where a.week_id = w.id and a.match_id is null) as rest_message_id\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where case when $2::uuid is not null then w.id = $2 else w.ends_at >= $1\n             and case d.kind when 'division' then s.status = 'running' and w.starts_at <= $1\n                             else s.status in ('registration', 'running') and w.published_at is not null end\n             and (w.announced_at is null\n                  or exists (select 1 from matches m where m.week_id = w.id and match_visible(m)\n                               and m.preseason_origin is distinct from 'free'\n                               and (m.discord_thread_id is null\n                                    or not exists (select 1 from week_announcements a where a.week_id = w.id and a.match_id = m.id)))) end\n           order by w.starts_at, w.division_id",
+  "query": "select w.id as week_id, w.division_id, w.index,\n                  case when s.kind = 'tournament' then 'regular' else w.kind end as \"kind!: _\", w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone, w.map_mode as \"map_mode: _\",\n                  (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id\n                   join teams t on t.id = st.team_id where b.week_id = w.id limit 1) as rest,\n                  (select a.message_id from week_announcements a where a.week_id = w.id and a.match_id is null) as rest_message_id\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where case when $2::uuid is not null then w.id = $2 else w.ends_at >= $1\n             and case d.kind when 'division' then s.status = 'running' and w.starts_at <= $1\n                             else s.status in ('registration', 'running') and w.published_at is not null end\n             and (w.announced_at is null\n                  or exists (select 1 from matches m where m.week_id = w.id and match_visible(m)\n                               and m.preseason_origin is distinct from 'free'\n                               and (m.discord_thread_id is null\n                                    or not exists (select 1 from week_announcements a where a.week_id = w.id and a.match_id = m.id)))) end\n           order by w.starts_at, w.division_id",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "kind: _",
+        "name": "kind!: _",
         "type_info": {
           "Custom": {
             "name": "week_kind",
@@ -53,12 +53,7 @@
             }
           }
         },
-        "origin": {
-          "Table": {
-            "table": "weeks",
-            "name": "kind"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 4,
@@ -154,7 +149,7 @@
       false,
       false,
       false,
-      false,
+      null,
       false,
       false,
       true,
@@ -165,5 +160,5 @@
       null
     ]
   },
-  "hash": "481ac1c9527bebc6b4a6d605d500602e46a1e2d0af33cdfd1f5ab31b55918283"
+  "hash": "1658fcd7f514072201d2d26015db0a172193a935c7b02f4e360ad55cf8f1d769"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select st.team_id, s.name as season_name, d.name as division_name, d.rank\n         from season_teams st join seasons s on s.id = st.season_id join divisions d on d.id = st.division_id\n         where st.organization_id = $1 and s.first_monday < $2 and st.team_id = any($3)\n         order by s.first_monday desc",
+  "query": "select st.team_id, s.name as season_name, d.name as division_name, d.rank\n         from season_teams st join seasons s on s.id = st.season_id join divisions d on d.id = st.division_id\n         where st.organization_id = $1 and s.kind = 'season' and s.first_monday < $2 and st.team_id = any($3)\n         order by s.first_monday desc",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       false
     ]
   },
-  "hash": "4e6f9a7fb3dca0f69a6ce4befdff3f9c9793375b98fbbf10222c5a26b65676c0"
+  "hash": "2f811c8580782f95c7134130ccfb6e12ab5130bb9d524440e7f41d8aabec929b"
 }

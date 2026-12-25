@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select d.id, d.kind as \"kind: _\", d.name, d.rank, s.id as season_id, s.name as season_name, s.status as \"season_status: _\"\n           from divisions d join seasons s on s.id = d.season_id where d.id = $1",
+  "query": "select d.id, d.kind as \"kind: _\", d.name, d.rank, s.id as season_id, s.name as season_name,\n                  s.kind as \"season_kind: _\", s.status as \"season_status: _\"\n           from divisions d join seasons s on s.id = d.season_id where d.id = $1",
   "describe": {
     "columns": [
       {
@@ -81,6 +81,27 @@
       },
       {
         "ordinal": 6,
+        "name": "season_kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "season_status: _",
         "type_info": {
           "Custom": {
@@ -115,8 +136,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "36e46825cc8a79cadd4b25619750535c985fe48ea1167e52ee9cd5ab1f95d9b3"
+  "hash": "be3b4129719607beff2307bbfce3449be762ef8591cc70da566c46c4cbe487e2"
 }

@@ -117,30 +117,7 @@
     <p>{{ d.o.team_count }} équipe(s), {% if d.o.has_schedule %}calendrier généré{% else %}sans calendrier{% endif %}</p>
   </div>
   <div>
-    <form method="get" action="/admin/saisons/{{ sid }}#div-{{ div }}" role="search" class="inline-form">
-      <input type="hidden" name="division" value="{{ div }}">
-      <label>Référents <input name="q" value="{{ d.query }}" placeholder="Rechercher un utilisateur"></label>
-      {% call ui::button(variant="secondary") %}Rechercher{% endcall %}
-    </form>
-    {% if d.staff.is_empty() %}<p>Aucun référent.</p>{% endif %}
-    <ul class="list">
-      {% for u in d.staff %}
-      <li>{{ u.discord_username }}
-        <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents">
-          <input type="hidden" name="op" value="retirer"><input type="hidden" name="user_id" value="{{ u.user_id }}">
-          <button type="submit">Retirer</button>
-        </form>
-      </li>
-      {% endfor %}
-      {% for u in d.results %}
-      <li>{{ u.discord_username }}
-        <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/referents">
-          <input type="hidden" name="op" value="ajouter"><input type="hidden" name="user_id" value="{{ u.user_id }}">
-          <button type="submit">Ajouter</button>
-        </form>
-      </li>
-      {% endfor %}
-    </ul>
+    {% include "admin/referents.html" %}
   </div>
   <div class="division-admin-playoffs">
     <h4>Playoffs</h4>

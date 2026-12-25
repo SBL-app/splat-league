@@ -110,7 +110,7 @@ async fn quota_message(state: &AppState, user: &User, match_id: Uuid) -> Result<
         return Ok(Error::PostponeQuota.to_string());
     };
     if matches!(m.kind, MatchKind::Playoff | MatchKind::Preseason) {
-        return Ok("Aucun report possible en playoffs ni en pré-saison.".into());
+        return Ok("Aucun report possible en playoffs, en tournoi ni en pré-saison.".into());
     }
     let team = if side_of(state, user, &m).await? == Some(Side::B) { m.team_b.season_team_id } else { m.team_a.season_team_id };
     Ok(if team_postpone_ctx(&state.db, team).await?.pending > 0 {

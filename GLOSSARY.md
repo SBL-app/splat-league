@@ -22,6 +22,14 @@ Règles : `SPEC.md` §6 et §10.
 - **Place de qualification** : rang de phase régulière d'une qualifiée, figé au démarrage. `season_teams.playoff_seed`.
 - **Grande finale** : finale de l'élimination double, entre les vainqueurs des deux tableaux.
 
+## Tournois
+
+Règles : `SPEC.md` §6.
+
+- **Tournoi** : saison sans phase régulière, jouée en arbre par toutes ses équipes. `seasons.kind = 'tournament'`, `crates/db/src/tournament.rs`.
+- **Tête de série** : place d'une équipe dans l'ordre d'un tournoi (1 = la meilleure). Même colonne que la place de qualification : `season_teams.playoff_seed`.
+- **Exemption** : passage direct au deuxième tour, accordé aux premières têtes de série quand le tableau n'est pas complet.
+
 ## Pré-saison
 
 Règles : `SPEC.md` §16.
