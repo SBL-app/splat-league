@@ -13,7 +13,7 @@
 {% endif %}
 {% if let Some(p) = preseason %}
 <section>
-  <h2><a href="/divisions/{{ p }}">Pré-saison</a></h2>
+  <h2><a class="block-link" href="/divisions/{{ p }}">Pré-saison</a></h2>
   <p>Matchs et résultats.</p>
 </section>
 {% endif %}
@@ -21,7 +21,7 @@
 <div class="columns">
 {% for d in divisions %}
 {% call ui::card() %}
-  <h2><a href="/divisions/{{ d.id }}">{{ d.name }}</a></h2>
+  <h2><a class="block-link" href="/divisions/{{ d.id }}">{{ d.name }}</a></h2>
   {% if d.podium.is_empty() %}<p>Pas encore de classement.</p>{% else %}
   {% let cap = format!("Podium de {}", d.name) %}
   {% call data::table(label=cap.as_str(), class="table-num") %}

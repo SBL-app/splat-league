@@ -277,7 +277,9 @@ a.plate:focus-visible { outline: 2px solid currentColor; outline-offset: -7px; }
 
 /* ==== DivisionRow : numéro, nom et équipes ==== */
 .division-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); margin-bottom: var(--space-3); padding: var(--space-3); background: var(--color-surface); }
-.division-head { display: flex; align-items: center; gap: var(--space-4); flex: 0 0 11rem; padding-left: 0.625rem; font-weight: 600; line-height: 1.35; }
+.division-head { display: flex; align-items: center; gap: var(--space-4); flex: 0 0 11rem; align-self: stretch; padding-left: 0.625rem; font-weight: 600; line-height: 1.35; text-decoration: none; }
+.division-head:hover { background: var(--color-surface-hover); }
+.division-name { text-decoration: underline; }
 .division-head small { display: block; font-weight: 400; }
 .division-rank { font-family: var(--font-display); font-weight: 900; font-size: 5rem; line-height: 0.9; }
 .division-rank-1 { color: var(--color-accent); }
@@ -354,6 +356,8 @@ thead th { font-weight: 500; font-size: 0.9375rem; color: var(--color-text-muted
 /* ==== Pages ==== */
 .name-link:not(:hover) { text-decoration: none; }
 .page-search { margin-bottom: var(--space-6); }
+/* Lien sur toute la largeur du titre : pas de zone morte entre deux lignes. */
+.block-link { display: block; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); margin: var(--space-6) 0 var(--space-3); }
 .section-head h2 { margin: 0; }
 .section-head > .btn { margin-left: auto; }
@@ -394,7 +398,14 @@ thead th { font-weight: 500; font-size: 0.9375rem; color: var(--color-text-muted
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ==== Bracket : arbre des playoffs. Positions et tailles en rem, calculées par crate::bracket (boîte : 17 × 6,5). ==== */
-.bracket { margin-bottom: var(--space-6); padding-bottom: var(--space-3); overflow-x: auto; }
+.bracket-frame { position: relative; margin-bottom: var(--space-6); }
+.bracket { padding-bottom: var(--space-3); overflow-x: auto; }
+/* Bords estompés et bouton, seulement du côté où l'arbre continue. Le bouton suit le défilement vertical. */
+.bracket-edge { position: absolute; z-index: 1; top: 0; bottom: var(--space-4); right: 0; width: 6rem; background: linear-gradient(to right, transparent, var(--color-bg) 85%); text-align: right; pointer-events: none; }
+.bracket-edge[hidden] { display: none; }
+.bracket-edge-start { right: auto; left: 0; background: linear-gradient(to left, transparent, var(--color-bg) 85%); text-align: left; }
+.bracket-edge button { position: sticky; top: 40vh; min-height: 44px; padding: 0 var(--space-3); border: 0; background: var(--citron); color: var(--coulisses); font: 700 1rem/1 var(--font-sans); cursor: pointer; pointer-events: auto; }
+.bracket-edge-start .icon { transform: scaleX(-1); }
 .bracket-canvas { position: relative; }
 .bracket-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bracket-lines path { fill: none; stroke: var(--color-field-border); stroke-width: 2px; vector-effect: non-scaling-stroke; }

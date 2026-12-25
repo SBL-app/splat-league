@@ -127,7 +127,7 @@ async fn elimination_double_a_six_equipes(db: PgPool) {
     assert!(matches!(r, Err(Error::InvalidTransition(_))), "{r:?}");
 
     forfeit(&s, div, staff, second[1].0, Side::B).await; // T6 éliminée à sa première défaite
-    // Le tour suivant du tableau des perdants attend l'autre match, celui-ci reste corrigeable.
+    // Le tour suivant de l'arbre perdant attend l'autre match, celui-ci reste corrigeable.
     staff_set_result(&s.db, second[1].0, staff, Outcome::Forfeit(Side::A), None, at(NOW)).await.unwrap();
     staff_set_result(&s.db, second[1].0, staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
     let st = division_standings(&s.db, div).await.unwrap().unwrap();
@@ -151,7 +151,7 @@ async fn deux_avancements_ou_demarrages_simultanes(db: PgPool) {
         .await
         .unwrap();
     let (a, b) = tokio::join!(advance_playoffs(&s.db, div), advance_playoffs(&s.db, div));
-    assert_eq!(a.unwrap() + b.unwrap(), 2, "finale du tableau principal et premier tour des perdants, une seule fois");
+    assert_eq!(a.unwrap() + b.unwrap(), 2, "finale de l'arbre gagnant et premier tour des perdants, une seule fois");
 }
 
 #[sqlx::test]

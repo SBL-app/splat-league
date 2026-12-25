@@ -23,7 +23,7 @@ pub enum PlayoffFormat {
     Single,
     SingleThirdPlace,
     Double,
-    /// À 6 équipes, la 5e et la 6e commencent dans le tableau des perdants. Aux autres tailles : comme `Double`.
+    /// À 6 équipes, la 5e et la 6e commencent dans l'arbre perdant. Aux autres tailles : comme `Double`.
     DoubleLowSeeds,
 }
 
@@ -161,7 +161,7 @@ impl Bracket {
             return Ok(b);
         }
         let main_final = b.add(r + 1, Main, Winner(semis[0]), Winner(semis[1]));
-        // Les deux dernières rencontres avant la finale des perdants sont croisées : pas de revanche immédiate.
+        // Les deux dernières rencontres avant la finale de l'arbre perdant sont croisées : pas de revanche immédiate.
         let pair = if low {
             let [s, t] = semis;
             Some((2, [(BestLoser(s, t), Seed(6)), (WorstLoser(s, t), Seed(5))]))
@@ -249,8 +249,8 @@ impl Bracket {
         match (s.part, left) {
             (Part::Final, _) => if self.double { "Grande finale" } else { "Finale" }.into(),
             (Part::ThirdPlace, _) => "Match pour la 3e place".into(),
-            (Part::Main, 0) if self.double => "Finale du tableau principal".into(),
-            (Part::Losers, 0) => "Finale des perdants".into(),
+            (Part::Main, 0) if self.double => "Finale de l'arbre gagnant".into(),
+            (Part::Losers, 0) => "Finale de l'arbre perdant".into(),
             (Part::Losers, _) => format!("Tour {}", index + 1),
             (Part::Main, _) if matches == 4 => "Quarts de finale".into(),
             (Part::Main, n) if n == usize::from(self.double) => "Demi-finales".into(),
@@ -478,8 +478,8 @@ mod tests {
             ["Premier tour", "Demi-finales", "Demi-finales", "Finale", "Match pour la 3e place"]
         );
         let double = titles(8, Double);
-        assert_eq!([&double[0], &double[4], &double[6]], ["Quarts de finale", "Demi-finales", "Finale du tableau principal"]);
-        assert_eq!(double[7..], ["Tour 1", "Tour 1", "Tour 2", "Tour 2", "Tour 3", "Finale des perdants", "Grande finale"]);
+        assert_eq!([&double[0], &double[4], &double[6]], ["Quarts de finale", "Demi-finales", "Finale de l'arbre gagnant"]);
+        assert_eq!(double[7..], ["Tour 1", "Tour 1", "Tour 2", "Tour 2", "Tour 3", "Finale de l'arbre perdant", "Grande finale"]);
     }
 
     #[test]

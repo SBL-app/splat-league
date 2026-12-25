@@ -1,4 +1,6 @@
+{% import "components/icon.html" as ic %}
 {# Arbre des playoffs (`t` : bracket::Tree). Les traits sont décoratifs : chaque place inconnue dit d'où viendra l'équipe. #}
+<div class="bracket-frame">
 <div class="bracket" role="region" aria-label="Arbre des playoffs" tabindex="0">
   <div class="bracket-canvas" style="width:{{ t.width }}rem;height:{{ t.height }}rem">
     <svg class="bracket-lines" viewBox="0 0 {{ t.width }} {{ t.height }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ t.lines }}"/></svg>
@@ -23,3 +25,25 @@
     {% endfor %}
   </div>
 </div>
+<div class="bracket-edge bracket-edge-start" hidden><button type="button">{% call ic::icon("chevron") %}{% endcall %} Retour</button></div>
+<div class="bracket-edge" hidden><button type="button">Suite {% call ic::icon("chevron") %}{% endcall %}</button></div>
+</div>
+<script>
+  // Signale de quel côté l'arbre continue hors du cadre.
+  for (const frame of document.querySelectorAll('.bracket-frame')) {
+    const tree = frame.querySelector('.bracket');
+    const [start, end] = frame.querySelectorAll('.bracket-edge');
+    const update = () => {
+      start.hidden = tree.scrollLeft < 2;
+      end.hidden = tree.scrollLeft + tree.clientWidth > tree.scrollWidth - 2;
+    };
+    const go = (sign) => tree.scrollBy({
+      left: sign * tree.clientWidth * 0.8,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+    start.firstElementChild.onclick = () => go(-1);
+    end.firstElementChild.onclick = () => go(1);
+    tree.addEventListener('scroll', update, { passive: true });
+    new ResizeObserver(update).observe(tree);
+  }
+</script>

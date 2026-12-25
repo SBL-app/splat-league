@@ -16,7 +16,7 @@ Règles : `SPEC.md` §6 et §10.
 
 - **Phase régulière** : les matchs d'une division avant ses playoffs, rattrapage et départage compris.
 - **Playoffs** : phase finale facultative d'une division, entre ses N premières équipes.
-- **Tableau principal** / **tableau des perdants** : en élimination double, où joue une équipe sans défaite / après une défaite.
+- **Arbre gagnant** / **arbre perdant** : en élimination double, où joue une équipe sans défaite / après une défaite.
 - **Tour** : matchs de playoffs joués la même semaine.
 - **Case** : place d'un match dans l'arbre, qui existe avant que ses équipes soient connues. `Slot` (`crates/core/src/playoffs.rs`).
 - **Place de qualification** : rang de phase régulière d'une qualifiée, figé au démarrage. `season_teams.playoff_seed`.

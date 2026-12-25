@@ -548,7 +548,7 @@ pub struct PlayoffForm {
     playoff_format: String,
     /// Case à cocher : présente seulement si cochée. Élimination simple.
     third_place: Option<String>,
-    /// `losers` : la 5e et la 6e commencent dans le tableau des perdants. Élimination double à 6.
+    /// `losers` : la 5e et la 6e commencent dans l'arbre perdant. Élimination double à 6.
     low_seeds: String,
 }
 

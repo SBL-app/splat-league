@@ -11,7 +11,7 @@
   </select></label>
   <label class="check playoff-single" for="third-{{ p.key }}"><input type="checkbox" id="third-{{ p.key }}" name="third_place" value="1"{% if p.third_place %} checked{% endif %}> Match pour la 3e place</label>
   <label class="playoff-double-6">5e et 6e places <select name="low_seeds">
-    <option value="main">Dans le tableau principal</option>
-    <option value="losers"{% if p.low_seeds %} selected{% endif %}>Dans le tableau des perdants</option>
+    <option value="main">Dans l'arbre gagnant</option>
+    <option value="losers"{% if p.low_seeds %} selected{% endif %}>Dans l'arbre perdant</option>
   </select></label>
 </div>

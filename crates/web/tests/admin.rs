@@ -840,6 +840,7 @@ async fn playoffs_reglage_et_demarrage(db: PgPool) {
     );
     assert!(at("Vainqueur match 1") > 0 && at("3e place, à venir") > 0 && at("En course") > 0);
     assert!(!public.contains("(playoffs)"), "les semaines de playoffs ne sont que dans l'arbre");
+    assert!(!public.contains("Arbre gagnant") && !public.contains("Arbre perdant"), "noms réservés à l'élimination double");
     let semi: Uuid = sqlx::query_scalar("select id from matches where kind = 'playoff' and playoff_position = 0")
         .fetch_one(&c.db)
         .await

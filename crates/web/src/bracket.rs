@@ -1,6 +1,6 @@
 //! Arbre des playoffs d'une division (SPEC §12) : place de chaque match et traits, calculés côté serveur.
 //!
-//! Une colonne par tour, le tableau principal en haut, celui des perdants en dessous, la finale à droite. Toutes les
+//! Une colonne par tour, l'arbre gagnant en haut, celui des perdants en dessous, la finale à droite. Toutes les
 //! mesures sont en `rem` : l'arbre suit la taille du texte.
 
 use std::collections::HashMap;
@@ -73,7 +73,7 @@ fn summary(state: &BracketState) -> String {
         PlayoffFormat::Single => "élimination simple",
         PlayoffFormat::SingleThirdPlace => "élimination simple, avec match pour la 3e place",
         PlayoffFormat::DoubleLowSeeds if state.config.teams == 6 => {
-            "élimination double, la 5e et la 6e commencent dans le tableau des perdants"
+            "élimination double, la 5e et la 6e commencent dans l'arbre perdant"
         }
         PlayoffFormat::Double | PlayoffFormat::DoubleLowSeeds => "élimination double",
     };
@@ -196,9 +196,9 @@ pub fn tree(state: &BracketState, names: &HashMap<Uuid, String>, weeks: &[Schedu
             })
             .collect(),
     };
-    let mut parts = vec![part("Tableau principal", false, 0.0)];
+    let mut parts = vec![part(if b.is_double() { "Arbre gagnant" } else { "Arbre" }, false, 0.0)];
     if b.is_double() {
-        parts.push(part("Tableau des perdants", true, losers_top));
+        parts.push(part("Arbre perdant", true, losers_top));
     }
     Tree {
         summary: summary(state),
@@ -221,7 +221,7 @@ pub fn outcome_label(o: PlayoffOutcome, b: &Bracket) -> String {
         PlayoffOutcome::NotQualified => "Non qualifiée".into(),
         // La dernière case des perdants porte déjà leur nom dans son titre.
         PlayoffOutcome::Out(slot) if b.slots[slot].part == Part::Losers && b.title(slot).starts_with("Tour") => {
-            format!("Éliminée, tableau des perdants : {}", b.title(slot).to_lowercase())
+            format!("Éliminée, arbre perdant : {}", b.title(slot).to_lowercase())
         }
         PlayoffOutcome::Out(slot) => format!("Éliminée : {}", b.title(slot).to_lowercase()),
     }

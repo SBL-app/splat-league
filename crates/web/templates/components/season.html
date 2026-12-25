@@ -15,10 +15,10 @@
 {# DivisionRow — d : public::DivisionTeams. #}
 {% macro division_row(d) %}
 <div class="division-row">
-  <div class="division-head">
+  <a class="division-head" href="/divisions/{{ d.id }}">
     <span class="division-rank division-rank-{{ d.rank }}" aria-hidden="true">{{ d.rank }}</span>
-    <div><a href="/divisions/{{ d.id }}">{{ d.name }}</a> <small>{{ d.count() }}</small></div>
-  </div>
+    <span><span class="division-name">{{ d.name }}</span> <small>{{ d.count() }}</small></span>
+  </a>
   <div class="plates">
     {% for t in d.teams %}<a class="plate" href="/equipes/{{ t.team_id }}">{{ t.name }}</a>{% endfor %}
   </div>
