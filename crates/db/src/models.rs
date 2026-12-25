@@ -1,5 +1,6 @@
 //! Lignes et énumérations PostgreSQL.
 
+use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
 use uuid::Uuid;
 
 use crate::{SqlDate, Ts};
@@ -111,7 +112,16 @@ pub struct Division {
     pub chat_channel_id: Option<String>,
     /// Top N qualifié en playoffs ; `None` = playoffs désactivés.
     pub playoff_teams: Option<i32>,
+    /// `PlayoffFormat::code`.
+    pub playoff_format: String,
     pub created_at: Ts,
+}
+
+impl Division {
+    /// Réglages des playoffs ; `None` = désactivés.
+    pub fn playoffs(&self) -> Option<PlayoffConfig> {
+        Some(PlayoffConfig { teams: self.playoff_teams? as usize, format: PlayoffFormat::parse(&self.playoff_format)? })
+    }
 }
 
 #[derive(Debug, Clone)]

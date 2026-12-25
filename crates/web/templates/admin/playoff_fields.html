@@ -1,0 +1,17 @@
+{# Réglages des playoffs d'une division (`p` : admin::PlayoffFields). Les choix propres à un format sont masqués en CSS quand
+   ils ne s'appliquent pas ; le serveur les ignore alors. #}
+<div class="playoff-fields">
+  <label>Playoffs <select name="playoff_teams">
+    <option value="">Sans playoffs</option>
+    {% for n in p.sizes %}<option value="{{ n }}"{% if *n == p.teams %} selected{% endif %}>{{ n }} équipes</option>{% endfor %}
+  </select></label>
+  <label class="playoff-format">Format <select name="playoff_format">
+    <option value="double"{% if p.double %} selected{% endif %}>Élimination double</option>
+    <option value="single"{% if !p.double %} selected{% endif %}>Élimination simple</option>
+  </select></label>
+  <label class="check playoff-single" for="third-{{ p.key }}"><input type="checkbox" id="third-{{ p.key }}" name="third_place" value="1"{% if p.third_place %} checked{% endif %}> Match pour la 3e place</label>
+  <label class="playoff-double-6">5e et 6e places <select name="low_seeds">
+    <option value="main">Dans le tableau principal</option>
+    <option value="losers"{% if p.low_seeds %} selected{% endif %}>Dans le tableau des perdants</option>
+  </select></label>
+</div>

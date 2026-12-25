@@ -5,6 +5,7 @@ use std::future::Future;
 
 use jiff::{SignedDuration, Timestamp};
 use splat_core::Mode;
+use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
 use splat_core::splatoon::STAGES;
 use splat_db::week_config::{WeekConfig, WeekPool, set_season_week_config};
 use splat_db::{
@@ -344,7 +345,8 @@ async fn playoffs_apres_avancer_suivent_le_calendrier() {
         let db = &db;
         let d1 = ["Fictifs Alpha", "Fictifs Bravo", "Fictifs Charlie", "Fictifs Delta"];
         let Saison { rec, season, divs, .. } = preparer(db, d1).await;
-        playoffs::set_division_playoffs(db, divs[0], Some(2)).await.unwrap();
+        let config = PlayoffConfig { teams: 4, format: PlayoffFormat::Single };
+        playoffs::set_division_playoffs(db, divs[0], Some(config)).await.unwrap();
         let lundi = |db: &PgPool| {
             let db = db.clone();
             async move { sqlx::query_scalar::<_, String>("select first_monday::text from seasons").fetch_one(&db).await.unwrap() }
@@ -376,11 +378,11 @@ async fn playoffs_apres_avancer_suivent_le_calendrier() {
         let (_, reste) = r::avancer(&rec, desalignees[0].a_avancer).await.unwrap();
         assert!(reste.is_empty() && r::desalignees(&rec).await.unwrap().is_empty());
 
-        assert_eq!(playoffs::start_playoffs(db, divs[0]).await.unwrap(), (1, 1));
+        assert_eq!(playoffs::start_playoffs(db, divs[0], Timestamp::now()).await.unwrap(), (2, 2));
         let semaine = |kind: &'static str| async move {
             sqlx::query_as::<_, (jiff_sqlx::Timestamp, jiff_sqlx::Timestamp)>(
                 "select w.starts_at, w.ends_at from weeks w join divisions d on d.id = w.division_id
-                 where d.season_id = $1 and d.rank = 1 and w.kind = $2::week_kind",
+                 where d.season_id = $1 and d.rank = 1 and w.kind = $2::week_kind order by w.index limit 1",
             )
             .bind(season)
             .bind(kind)

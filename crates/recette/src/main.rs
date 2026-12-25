@@ -103,8 +103,8 @@ async fn run() -> Result<()> {
             println!("Dates décalées de {} h {} min ({lignes} lignes).", secondes / 3600, secondes % 3600 / 60);
             for d in desalignees {
                 println!(
-                    "Attention : « {} » : décalage cumulé non multiple de 7 jours. Des playoffs générées ou une durée de \
-                     pré-saison modifiée maintenant ne suivraient pas le calendrier décalé ; avant : `avancer --realigner oui` \
+                    "Attention : « {} » : décalage cumulé non multiple de 7 jours. Une durée de pré-saison modifiée \
+                     maintenant ne suivrait pas le calendrier décalé ; avant : `avancer --realigner oui` \
                      (+{} h {} min).",
                     d.saison,
                     d.a_avancer / 3600,

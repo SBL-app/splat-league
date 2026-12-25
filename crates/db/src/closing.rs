@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::admin::{load_organization, load_season};
 use crate::bot_events::enqueue_bot_event;
-use crate::standings::{DivisionStandings, StandingLine, division_standings_on};
+use crate::playoffs::bracket_state_on;
+use crate::standings::{DivisionStandings, StandingLine, division_standings_on, final_standings_on};
 use crate::{Db, Error, MatchKind, MatchStatus, Result, Season, SeasonStatus, ts};
 
 pub const TIE_DETECTED: &str = "season.tie_detected";
@@ -36,6 +37,10 @@ pub struct DivisionClosing {
     pub pending: Vec<PendingMatch>,
     /// Groupes d'équipes encore à égalité (`tied_needs_staff`), dans l'ordre du classement.
     pub ties: Vec<Vec<StandingLine>>,
+    /// Playoffs prévus et pas encore démarrés : clore la saison y renonce.
+    pub playoffs_not_started: bool,
+    /// Classement de la division, playoffs compris (`standings` : phase régulière).
+    pub final_rows: Vec<StandingLine>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,7 +94,9 @@ pub async fn season_closing_report(db: &Db, season_id: Uuid) -> Result<ClosingRe
         let Some(standings) = division_standings_on(&mut conn, id).await? else { continue };
         let ties = tie_groups(&standings.rows);
         let pending: Vec<_> = pending.iter().filter(|m| m.division_id == id).cloned().collect();
-        divisions.push(DivisionClosing { standings, pending, ties });
+        let playoffs_not_started = bracket_state_on(&mut conn, id).await?.is_some_and(|s| !s.started());
+        let final_rows = final_standings_on(&mut conn, id).await?.map(|s| s.rows).unwrap_or_default();
+        divisions.push(DivisionClosing { standings, pending, ties, playoffs_not_started, final_rows });
     }
     drop(conn);
     if season.status == SeasonStatus::Running {
@@ -212,7 +219,8 @@ pub async fn create_tiebreak_matches(
     Ok(week_id)
 }
 
-/// Passe une saison en cours à `finished`. Refuse s'il reste un match non terminé (`SeasonNotFinished`, avec la liste) ;
+/// Passe une saison en cours à `finished`. Refuse s'il reste un match non terminé ou, dans des playoffs démarrés, pas encore
+/// créé (`SeasonNotFinished`, avec la liste) ;
 /// une égalité non tranchée ne bloque pas (rang partagé accepté par le staff).
 pub async fn finish_season(db: &Db, season_id: Uuid, _now: jiff::Timestamp) -> Result<Season> {
     let mut tx = db.begin().await?;
@@ -224,9 +232,18 @@ pub async fn finish_season(db: &Db, season_id: Uuid, _now: jiff::Timestamp) -> R
     if season.status != SeasonStatus::Running {
         return Err(Error::InvalidTransition(format!("{:?} -> Finished", season.status)));
     }
-    let pending = pending_matches(&mut tx, season_id).await?;
+    let mut pending: Vec<String> = pending_matches(&mut tx, season_id).await?.iter().map(PendingMatch::label).collect();
+    let divisions =
+        sqlx::query!("select id, name from divisions where season_id = $1 and kind = 'division' order by rank", season_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for d in divisions {
+        if bracket_state_on(&mut tx, d.id).await?.is_some_and(|s| s.started() && s.match_ids.contains(&None)) {
+            pending.push(format!("{} (playoffs à terminer)", d.name));
+        }
+    }
     if !pending.is_empty() {
-        return Err(Error::SeasonNotFinished(pending.iter().map(PendingMatch::label).collect()));
+        return Err(Error::SeasonNotFinished(pending));
     }
     sqlx::query!("update seasons set status = 'finished' where id = $1", season_id).execute(&mut *tx).await?;
     tx.commit().await?;

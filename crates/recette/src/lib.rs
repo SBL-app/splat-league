@@ -295,8 +295,8 @@ pub const EXCLUES: &[(&str, &str, &str)] = &[
 
 const SEMAINE: i64 = 7 * 86_400;
 
-/// Saison dont les semaines recalculées depuis un premier lundi (playoffs, durée de la pré-saison modifiée) ne suivraient
-/// pas le calendrier décalé.
+/// Saison dont les semaines recalculées depuis un premier lundi (durée de la pré-saison modifiée) ne suivraient pas
+/// le calendrier décalé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desalignee {
     pub saison: String,
@@ -304,8 +304,7 @@ pub struct Desalignee {
     pub a_avancer: i64,
 }
 
-/// `start_playoffs` (`crates/db/src/playoffs.rs`) place les semaines de playoffs à `first_monday` + (index − 1)
-/// semaines ; `set_preseason_config` replace de même les semaines de pré-saison depuis `preseason_first_monday`. Pour
+/// `set_preseason_config` replace les semaines de pré-saison depuis `preseason_first_monday`. Pour
 /// qu'elles suivent les semaines décalées, ces deux lundis sont recalés ensemble (si `recaler`), par semaines entières,
 /// d'après la semaine 1 des divisions ou, avant leur calendrier, celle de la pré-saison : sa position théorique devient la
 /// plus proche de la réelle. Reste un écart si le décalage cumulé n'est pas un multiple de 7 jours : il est renvoyé,

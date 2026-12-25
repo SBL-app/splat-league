@@ -1,10 +1,12 @@
 //! Classement, organisation et utilisateurs vus par le site et le bot.
 
+use splat_core::playoffs::PlayoffOutcome;
 use splat_core::standings::{PlayedMatch, StandingRow, compute_standings};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::match_scores::{division_matches, scores};
+use crate::playoffs::bracket_state_on;
 use crate::{Db, DivisionKind, Organization, Result, SeasonStatus, SqlDate};
 
 #[derive(Debug, Clone)]
@@ -39,6 +41,9 @@ pub struct StandingLine {
 pub struct DivisionStandings {
     pub division: DivisionHead,
     pub rows: Vec<StandingLine>,
+    /// Parcours en playoffs de chaque ligne, une fois les playoffs commencés ; vide sinon. Les rangs sont alors ceux des
+    /// playoffs, les autres colonnes restent celles de la phase régulière.
+    pub outcomes: Vec<PlayoffOutcome>,
 }
 
 pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<DivisionHead>> {
@@ -93,17 +98,38 @@ async fn historical_rows(conn: &mut PgConnection, division_id: Uuid) -> Result<V
         .collect())
 }
 
-/// Classement d'une division (saison régulière et départage ; playoffs et pré-saison exclus), `None` si elle n'existe pas.
+/// Classement d'une division, `None` si elle n'existe pas : celui des playoffs une fois commencés, sinon celui de la phase
+/// régulière (SPEC §10).
 pub async fn division_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
+    final_standings_on(&mut *db.acquire().await?, division_id).await
+}
+
+/// Classement de la phase régulière seule.
+pub async fn regular_standings(db: &Db, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     division_standings_on(&mut *db.acquire().await?, division_id).await
 }
 
-/// Comme [`division_standings`], sur une connexion donnée (utilisable dans une transaction).
+pub(crate) async fn final_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
+    let Some(mut st) = division_standings_on(&mut *conn, division_id).await? else { return Ok(None) };
+    let Some(state) = bracket_state_on(conn, division_id).await?.filter(|s| s.started()) else { return Ok(Some(st)) };
+    let regular: Vec<_> = st.rows.iter().map(|l| (l.row.team_id, l.row.rank)).collect();
+    for (id, rank, outcome) in state.bracket.ranking(&regular, &state.seeds, &state.played) {
+        let i = st.rows.iter().position(|l| l.row.team_id == id).expect("équipe du classement");
+        let mut line = st.rows.remove(i);
+        line.row.rank = rank;
+        line.row.tied_needs_staff &= outcome == PlayoffOutcome::NotQualified;
+        st.rows.push(line);
+        st.outcomes.push(outcome);
+    }
+    Ok(Some(st))
+}
+
+/// Classement de la phase régulière (départage compris ; playoffs et pré-saison exclus), sur une connexion donnée
 pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(division) = division_head_on(conn, division_id).await? else { return Ok(None) };
     let rows = historical_rows(conn, division_id).await?;
     if !rows.is_empty() {
-        return Ok(Some(DivisionStandings { division, rows }));
+        return Ok(Some(DivisionStandings { division, rows, outcomes: vec![] }));
     }
     let members = sqlx::query!(
         "select st.id, st.team_id, t.name from season_teams st join teams t on t.id = st.team_id where st.division_id = $1",
@@ -132,6 +158,7 @@ pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: 
     let member = |id: Uuid| members.iter().find(|t| t.id == id);
     Ok(Some(DivisionStandings {
         division,
+        outcomes: vec![],
         rows: rows
             .into_iter()
             .map(|row| {

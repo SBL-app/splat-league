@@ -241,6 +241,29 @@ async fn write_week(conn: &mut PgConnection, week: &Week, config: &WeekConfig) -
     Ok(())
 }
 
+/// Une semaine créée en cours de saison reprend la configuration de la semaine de même numéro d'une autre division, si elle
+/// existe : les cartes d'une semaine sont communes à la saison, et l'écran ne peut plus les enregistrer une fois qu'un de
+/// ses matchs a commencé.
+pub(crate) async fn copy_sibling_config(conn: &mut PgConnection, week_id: Uuid) -> Result<()> {
+    let Some(week) = load_week(&mut *conn, week_id).await? else { return Ok(()) };
+    let siblings = sqlx::query_scalar!(
+        "select w.id from weeks w join divisions d on d.id = w.division_id
+         where w.index = $2 and w.id <> $1 and d.kind = 'division'
+           and d.season_id = (select season_id from divisions where id = $3) order by d.rank",
+        week_id,
+        week.index,
+        week.division_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for s in siblings {
+        if let Some(config) = week_config_on(&mut *conn, s).await? {
+            return write_week(conn, &week, &config).await;
+        }
+    }
+    Ok(())
+}
+
 /// Remplace la configuration d'une semaine (une transaction).
 pub async fn set_week_config(db: &Db, week_id: Uuid, config: &WeekConfig) -> Result<()> {
     validate_week_config(config)?;

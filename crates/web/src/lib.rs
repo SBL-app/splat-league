@@ -6,6 +6,7 @@ pub mod admin;
 mod admin_queue;
 mod admin_seeding;
 pub mod auth;
+pub mod bracket;
 mod challenges;
 mod closing;
 pub mod config;

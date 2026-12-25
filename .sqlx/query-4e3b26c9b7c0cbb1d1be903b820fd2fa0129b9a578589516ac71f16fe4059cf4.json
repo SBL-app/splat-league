@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)\n             values ($1, $2, $3, $4, $5, 'playoff') returning id",
+  "query": "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)\n             select organization_id, id, (select coalesce(max(index), 0) + 1 from weeks where division_id = $1), $2, $3, 'playoff'\n             from divisions where id = $1 returning id",
   "describe": {
     "columns": [
       {
@@ -18,8 +18,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Int4",
         "Timestamptz",
         "Timestamptz"
       ]
@@ -28,5 +26,5 @@
       false
     ]
   },
-  "hash": "d701c85dad2ca19031f5ce4e714944aeb03e1d33508ac88356ced5a23ad29d30"
+  "hash": "4e3b26c9b7c0cbb1d1be903b820fd2fa0129b9a578589516ac71f16fe4059cf4"
 }

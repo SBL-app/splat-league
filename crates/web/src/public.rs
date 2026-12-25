@@ -12,19 +12,21 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use splat_core::Side;
 use splat_db::legacy_claims::list_claims;
+use splat_db::playoffs::bracket_state;
 use splat_db::public::{
     DivisionSchedule, HomeSummary, MatchPage, PlayerPage, RosterPlayer, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage,
     TeamRef, division_schedule, home_summary, match_page, player_page, rosters, season_page, season_weeks, team_page,
     teams_by_division, teams_directory,
 };
 use splat_db::standings::{
-    DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions,
+    DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions, regular_standings,
 };
 use splat_db::{DivisionKind, LegacyClaimStatus, MatchStatus, PickbanKind, SeasonStatus, Ts, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::current_organization;
 use crate::auth::get_user;
+use crate::bracket::{self, Tree};
 use crate::match_postpone::{self, PostponeSection};
 use crate::match_score::{self, ScoreFlash, ScoreSection};
 use crate::match_slots::{self, Flash, SlotsSection};
@@ -92,7 +94,7 @@ fn week_label(index: i32, kind: WeekKind) -> String {
 }
 
 /// `du lun. 12/01 au dim. 18/01`
-fn week_period(starts_at: &Ts, ends_at: &Ts, tz: &TimeZone) -> String {
+pub(crate) fn week_period(starts_at: &Ts, ends_at: &Ts, tz: &TimeZone) -> String {
     format!("du {} au {}", fmt_date(starts_at, tz), fmt_date(ends_at, tz))
 }
 
@@ -358,6 +360,13 @@ struct RankedLine {
     line: StandingLine,
 }
 
+struct FinalLine {
+    rank: i32,
+    team: String,
+    team_id: Uuid,
+    outcome: String,
+}
+
 #[derive(Template)]
 #[template(path = "public/division.html")]
 struct Division {
@@ -367,7 +376,12 @@ struct Division {
     rows: Vec<RankedLine>,
     /// Classement repris tel quel d'une saison passée : colonnes nuls et forfaits en plus.
     historical: bool,
+    /// Phase régulière, rattrapage et départage : les playoffs sont dans l'arbre.
     weeks: Vec<ScheduleWeekView>,
+    playoffs: Option<Tree>,
+    regular_caption: &'static str,
+    /// Classement de la division une fois les playoffs commencés : (rang, équipe, parcours) ; vide sinon.
+    final_rows: Vec<FinalLine>,
     /// Dans l'ordre du classement ; vide si aucune équipe n'a de joueur connu.
     rosters: Vec<RosterView>,
 }
@@ -405,18 +419,33 @@ fn schedule_weeks(schedule: DivisionSchedule, tz: &TimeZone) -> Vec<ScheduleWeek
 pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Html<String>, AppError> {
     let id = parse_id(&id, "Division")?;
     let (_, tz) = timezone(&state).await?;
-    let schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
+    let mut schedule = division_schedule(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
     // Le conteneur de pré-saison est une ligne de `divisions` : même URL, page dédiée.
     if schedule.kind == DivisionKind::Preseason {
         return preseason(&state, &jar, schedule, &tz).await;
     }
-    let mut standings = division_standings(&state.db, id)
+    let mut standings = regular_standings(&state.db, id)
         .await?
         .filter(|s| s.division.season_status != SeasonStatus::Draft)
         .ok_or_else(|| not_found("Division"))?;
     let rows = std::mem::take(&mut standings.rows);
     let mut players = rosters(&state.db, &rows.iter().map(|l| l.row.team_id).collect::<Vec<_>>()).await?;
     let any = !players.is_empty();
+    let (mut playoffs, mut final_rows) = (None, vec![]);
+    if let Some(b) = bracket_state(&state.db, id).await? {
+        let names = rows.iter().map(|l| (l.row.team_id, l.team_name.clone())).collect();
+        playoffs = Some(bracket::tree(&b, &names, &schedule.weeks, &tz));
+        let last = division_standings(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
+        final_rows = (last.rows.into_iter().zip(last.outcomes))
+            .map(|(l, o)| FinalLine {
+                rank: l.row.rank as i32,
+                team: l.team_name,
+                team_id: l.team_id,
+                outcome: bracket::outcome_label(o, &b.bracket),
+            })
+            .collect();
+        schedule.weeks.retain(|w| w.kind != WeekKind::Playoff);
+    }
     let rosters = rows
         .iter()
         .filter(|_| any)
@@ -437,6 +466,9 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,
         weeks: schedule_weeks(schedule, &tz),
+        regular_caption: if playoffs.is_some() { "Classement de la phase régulière" } else { "Classement" },
+        playoffs,
+        final_rows,
         rosters,
     }))
 }

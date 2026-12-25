@@ -73,7 +73,22 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 - Une saison = **round-robin simple** par division, généré automatiquement (méthode du cercle, exemption si nombre impair).
 - **1 match par semaine**. Semaine = lundi 00:00 → dimanche 23:59, fuseau configurable par organisation (défaut `Europe/Paris`).
 - Après la dernière semaine : **semaine(s) de rattrapage** pour les matchs reportés (défaut 1, configurable jusqu'à 2).
-- Pas de montée/descente. Playoffs optionnels en v2.
+- Pas de montée/descente.
+
+### Playoffs
+
+Facultatifs, par division. Ils concluent la division entre ses N meilleures équipes et décident de son classement (§10).
+
+- **Réglages** : à la création de la division, puis modifiables jusqu'au démarrage. N = **4, 6 ou 8**, sans dépasser le nombre d'équipes de la division (contrôlé dès que le calendrier est généré : les équipes ne changent plus). Format : élimination **double** (présélectionné) ou **simple**.
+  - Simple : **match pour la 3e place** au choix, présélectionné, la même semaine que la finale.
+  - Double à 6 : la 5e et la 6e commencent dans le **tableau principal** (présélectionné) ou dans le **tableau des perdants**.
+- **Qualification** : les N premières de la phase régulière, tous ses matchs joués (rattrapage et départage compris). Une égalité à la limite doit d'abord être tranchée (§10).
+- **Démarrage** : par un admin, avec confirmation. Il fige les qualifiées et leur ordre, et crée une semaine par tour, à partir du lundi qui suit la dernière semaine, ou de la semaine en cours si elle est déjà passée. Une semaine créée reprend les cartes de la semaine de même numéro d'une autre division, si elles sont configurées.
+- **Un tour par semaine**, donc un match par équipe et par semaine au plus. Durée : 2 semaines à 4 équipes et 3 à 6 ou 8 en simple ; 4 à 4 équipes et 6 à 6 ou 8 en double (5 à 6 équipes si la 5e et la 6e commencent dans le tableau des perdants).
+- **Tirage** : la mieux classée contre la moins bien classée ; la 1re et la 2e ne peuvent se rencontrer avant la finale du tableau. À 6, elles sont exemptées du premier tour, sauf si la 5e et la 6e commencent dans le tableau des perdants : la 6e y joue alors contre le perdant le mieux classé du premier tour, la 5e contre l'autre.
+- **Élimination double** : une défaite dans le tableau principal envoie dans le tableau des perdants, une défaite dans celui-ci élimine. À 6 et 8, les tableaux sont croisés pour éviter une revanche immédiate. **Grande finale** en un seul match, quel que soit le parcours des finalistes.
+- Un match se crée dès que ses deux équipes sont connues, quelle que soit la façon dont le résultat est validé. Un résultat ne peut plus changer de vainqueur une fois créé un match qui en dépend, dans l'un ou l'autre tableau.
+- Mêmes règles de match (§9), sans report possible (§8). Une saison ne peut être close tant que des playoffs démarrés ne sont pas finis.
 
 ## 7. Planification
 
@@ -121,6 +136,7 @@ Notifications staff : mention Discord du/des référent(s) dans un salon staff +
 - Points : victoire **3**, défaite **0**. Forfait = **4-0**. Pas de double forfait.
 - **Matchs repris de l'ancienne plateforme** : seul le score du match est connu, pas les manches. Il est stocké tel quel sur le match et compte au classement comme un score saisi (points, différence de manches, confrontation directe). Il n'apparaît pas dans les statistiques par carte, mode ou joueur. L'application ne crée jamais un tel score.
 - **Classement des saisons passées** : celui publié par Toornament est repris tel quel (`historical_standings`) et affiché sans recalcul, avec les nuls et les forfaits à part. Toornament y est la source de vérité, matchs et classements. Son barème diffère de celui-ci : nul à 1 point, aucune manche comptée pour un forfait sans score.
+- **Division avec playoffs** : une fois commencés, **leur classement est celui de la division**, partout où il apparaît (site et bot). Vainqueur 1er, finaliste 2e, puis selon le tour d'élimination ; le match pour la 3e place, s'il existe, fixe les 3e et 4e places. Les équipes éliminées au même tour sont départagées par leur rang de phase régulière. Les non-qualifiées suivent, dans l'ordre de la phase régulière. Pendant les playoffs, les équipes encore en course passent devant. Le **classement de la phase régulière** reste affiché à part ; les playoffs n'en changent ni les points ni l'ordre.
 - Départage : points → **différence de manches** → confrontation directe → **match(s) de départage**.
 - Égalité en cours de saison : normale, rang partagé, aucune alerte.
 - Égalité persistante à la clôture (cas possible : égalité circulaire à 3+ équipes) : alerte staff ; le staff crée un ou plusieurs **matchs de départage** (Bo7, même déroulé qu'un match normal) dans une semaine de départage. Ils ne comptent ni dans les points ni dans la différence de manches : ils ne servent qu'à ordonner les équipes encore à égalité.
@@ -158,9 +174,10 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Technique** : CSS natif — jetons en variables CSS (`crates/web/assets/app.css`), gabarits askama (`crates/web/templates/`). Aucune bibliothèque de composants ni framework CSS. Polices Big Shoulders Display et Barlow hébergées par le site, aucun service tiers de polices.
 - **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
 - **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut, fil d'Ariane (Saisons › Saison › Division).
+- **Playoffs** : sur la page de la division, avant la phase régulière, un **arbre** (`crates/web/src/bracket.rs`) : une colonne par tour, tableau principal en haut, tableau des perdants en dessous, finale à droite. Il s'affiche avant, pendant et après les playoffs ; une place inconnue dit d'où viendra l'équipe. Sur mobile, il défile dans son cadre.
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.
-- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
+- **Confirmation** : une fenêtre, après le clic, pour les actions **irréversibles** seulement (publier une semaine de pré-saison, démarrer ou clore une saison, démarrer les playoffs d'une division). Elle dit ce qui va se passer, ce qui reste possible et ce qui ne l'est plus ; son bouton nomme l'action.
 
 ## 13. v2 — Import SplatNet 3 (modèle Splatelo)
 

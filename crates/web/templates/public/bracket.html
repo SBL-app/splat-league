@@ -1,0 +1,25 @@
+{# Arbre des playoffs (`t` : bracket::Tree). Les traits sont décoratifs : chaque place inconnue dit d'où viendra l'équipe. #}
+<div class="bracket" role="region" aria-label="Arbre des playoffs" tabindex="0">
+  <div class="bracket-canvas" style="width:{{ t.width }}rem;height:{{ t.height }}rem">
+    <svg class="bracket-lines" viewBox="0 0 {{ t.width }} {{ t.height }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ t.lines }}"/></svg>
+    {% for p in t.parts %}
+    <h3 class="{% if t.parts.len() == 1 %}sr-only{% else %}bracket-part{% endif %}" style="top:{{ p.top }}rem">{{ p.title }}</h3>
+    {% for r in p.rounds %}
+    <h4 class="bracket-round" style="left:{{ r.left }}rem;top:{{ r.top }}rem">{{ r.title }} <small>{{ r.period }}</small></h4>
+    <ul class="bracket-matches">
+      {% for m in r.matches %}
+      <li class="bracket-match" style="left:{{ m.left }}rem;top:{{ m.top }}rem">
+        <p class="bracket-info">{% if let Some(id) = m.id %}<a href="/matchs/{{ id }}">Match {{ m.number }}</a>{% else %}<span>Match {{ m.number }}</span>{% endif %} <span>{{ m.info }}</span></p>
+        {% for e in m.teams %}
+        <p class="bracket-team{% if e.winner %} is-winner{% endif %}">
+          {% if let Some(n) = e.name %}<span class="bracket-name" title="{{ n }}">{{ n }}</span>{% else %}<span class="bracket-tbd">À déterminer <small>{{ e.hint }}</small></span>{% endif %}
+          {% if let Some(s) = e.score %}<strong>{{ s }}{% if e.winner %}<span class="sr-only"> (vainqueur)</span>{% endif %}</strong>{% endif %}
+        </p>
+        {% endfor %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+    {% endfor %}
+  </div>
+</div>

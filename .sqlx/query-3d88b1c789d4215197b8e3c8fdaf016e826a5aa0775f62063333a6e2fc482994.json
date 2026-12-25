@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, organization_id, season_id, rank, name, discord_category_id, results_channel_id,\n                  weekly_channel_id, chat_channel_id, playoff_teams, created_at as \"created_at: _\"\n           from divisions where id = $1",
+  "query": "select id, organization_id, season_id, rank, name, discord_category_id, results_channel_id,\n                  weekly_channel_id, chat_channel_id, playoff_teams, playoff_format, created_at as \"created_at: _\"\n           from divisions where id = $1",
   "describe": {
     "columns": [
       {
@@ -115,6 +115,17 @@
       },
       {
         "ordinal": 10,
+        "name": "playoff_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "playoff_format"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "created_at: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -141,8 +152,9 @@
       true,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "eec35fa2fa15b0ee3fdc9c807f7b200e6f1f7cb0feedab4d147141f6ee5f5705"
+  "hash": "3d88b1c789d4215197b8e3c8fdaf016e826a5aa0775f62063333a6e2fc482994"
 }

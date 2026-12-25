@@ -69,6 +69,18 @@ pub fn build_season_weeks(
         .collect())
 }
 
+/// Premier lundi des playoffs : celui qui suit la dernière semaine (terminée à `last_end`), ou celui de la semaine en cours
+/// si les playoffs démarrent plus tard.
+pub fn playoffs_first_monday(last_end: Timestamp, now: Timestamp, tz: &str) -> Result<Date, TimeError> {
+    let zone = TimeZone::get(tz).map_err(|_| TimeError::InvalidTimezone(tz.into()))?;
+    let monday = |t: Timestamp| {
+        let day = t.to_zoned_datetime(zone.clone()).date();
+        day.checked_sub(i32::from(day.weekday().to_monday_zero_offset()).days()).expect("date hors bornes")
+    };
+    let next = monday(last_end).checked_add(1.week()).expect("date hors bornes");
+    Ok(next.max(monday(now)))
+}
+
 /// Jeudi 00:00, dans le fuseau, de la semaine qui commence à `week_starts_at` : arithmétique calendaire, donc juste
 /// même si l'heure change entre le lundi et le jeudi.
 pub fn thursday(week_starts_at: Timestamp, tz: &TimeZone) -> Timestamp {
@@ -83,6 +95,15 @@ pub fn week_containing(weeks: &[WeekBounds], at: Timestamp) -> Option<&WeekBound
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn premier_lundi_des_playoffs() {
+        let at = |s: &str| s.parse::<Timestamp>().unwrap();
+        let monday = |now| playoffs_first_monday(at("2027-01-31T22:59:59.999Z"), at(now), "Europe/Paris").unwrap().to_string();
+        assert_eq!(monday("2027-01-28T12:00:00Z"), "2027-02-01", "fin anticipée : après la dernière semaine");
+        assert_eq!(monday("2027-02-01T09:00:00Z"), "2027-02-01", "le lundi même");
+        assert_eq!(monday("2027-02-07T23:30:00Z"), "2027-02-08", "démarrage tardif : semaine en cours, à Paris");
+    }
 
     fn iso(t: Timestamp) -> String {
         format!("{t:.3}")

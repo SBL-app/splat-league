@@ -10,6 +10,18 @@
 .division-admin h4 { margin-top: 0; }
 .division-admin-foot, .division-admin > .error { grid-column: 1 / -1; margin: 0; }
 .division-admin-foot { justify-content: flex-end; padding-top: var(--space-3); border-top: 1px solid var(--color-line); }
+.division-admin-playoffs { grid-column: 1 / -1; padding-top: var(--space-3); border-top: 1px solid var(--color-line); }
+.division-admin-playoffs h4 { margin-bottom: var(--space-2); }
+.division-admin-playoffs > .btn { margin-top: var(--space-3); }
+.playoff-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.playoff-fields > label:not(.check) { display: grid; gap: var(--space-2); font-weight: 600; }
+.playoff-fields > .check { min-height: var(--control); }
+.division-admin .playoff-fields input { width: 18px; }
+/* Seuls les choix qui s'appliquent au format retenu sont affichés. */
+.playoff-fields:has([name="playoff_teams"] [value=""]:checked) > :not(:first-child),
+.playoff-fields:has([value="double"]:checked) > .playoff-single,
+.playoff-fields:has([value="single"]:checked) > .playoff-double-6,
+.playoff-fields:not(:has([value="6"]:checked)) > .playoff-double-6 { display: none; }
 .division-new { margin-top: var(--space-3); padding: var(--space-4); background: var(--color-empty); }
 @media (max-width: 767px) { .division-admin { grid-template-columns: minmax(0, 1fr); } }
 /* Semaines de pré-saison (#225). */

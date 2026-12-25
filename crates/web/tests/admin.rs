@@ -765,3 +765,84 @@ async fn roles_perimes_sur_post_reviennent_a_la_page_parente(db: PgPool) {
         assert_eq!(loc, format!("/auth/discord?prompt=none&returnTo={enc}"), "POST {uri}");
     }
 }
+
+/// Playoffs (#264) : réglés à la création, modifiés, puis démarrés une fois la phase régulière terminée.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn playoffs_reglage_et_demarrage(db: PgPool) {
+    let c = setup(db).await;
+    let (season, _) = c.season(&[]).await;
+    let page = format!("/admin/saisons/{season}");
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains(r#"<option value="double" selected>"#) && html.contains(r#"name="third_place" value="1" checked"#));
+
+    let create = format!("{page}/divisions");
+    let fields = "playoff_teams=6&playoff_format=double&third_place=1&low_seeds=losers";
+    assert_eq!(c.post(&create, &c.admin, &format!("name=D1&rank=1&{fields}")).await.0, StatusCode::SEE_OTHER);
+    let config = || async {
+        sqlx::query_as::<_, (Option<i32>, String)>("select playoff_teams, playoff_format from divisions")
+            .fetch_one(&c.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(config().await, (Some(6), "double_low_seeds".into()));
+    let (st, html) = c.post(&create, &c.admin, "name=D2&rank=2&playoff_teams=5&playoff_format=double").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("4, 6 ou 8 équipes") && c.count("divisions").await == 1, "{html}");
+
+    let div: Uuid = sqlx::query_scalar("select id from divisions").fetch_one(&c.db).await.unwrap();
+    let playoffs = format!("{page}/divisions/{div}/playoffs");
+    assert_eq!(c.post(&playoffs, &c.staff, "playoff_teams=4&playoff_format=single").await.0, StatusCode::FORBIDDEN);
+    for (form, expected) in [
+        ("playoff_teams=4&playoff_format=single", (Some(4), "single")),
+        ("playoff_teams=&playoff_format=double", (None, "single")),
+        ("playoff_teams=4&playoff_format=double&low_seeds=losers", (Some(4), "double")),
+        ("playoff_teams=4&playoff_format=single&third_place=1", (Some(4), "single_third_place")),
+    ] {
+        assert_eq!(c.post(&playoffs, &c.admin, form).await.0, StatusCode::SEE_OTHER);
+        assert_eq!(config().await, (expected.0, expected.1.into()), "{form}");
+    }
+
+    for name in ["Alpha", "Bravo", "Charlie", "Delta"] {
+        c.team(div, name).await;
+    }
+    c.post(&format!("{page}/divisions/{div}/generer"), &c.admin, "").await;
+    sqlx::query("update seasons set status = 'running'").execute(&c.db).await.unwrap();
+    let start = format!("{page}/divisions/{div}/demarrer-playoffs");
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("il reste 6 match(s) de phase régulière à terminer") && !html.contains(&start), "{html}");
+    let (st, html) = c.post(&start, &c.admin, "").await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("il reste 6 match(s)"));
+
+    // Alpha > Bravo > Charlie > Delta.
+    sqlx::query(
+        "update matches m set status = 'forfeit', forfeit_loser = case when
+             (select name from teams t join season_teams s on s.team_id = t.id where s.id = m.team_a_id)
+           < (select name from teams t join season_teams s on s.team_id = t.id where s.id = m.team_b_id) then 'B' else 'A' end",
+    )
+    .execute(&c.db)
+    .await
+    .unwrap();
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains(&start) && html.contains("Alpha, Bravo, Charlie, Delta"), "{html}");
+    let (_, public) = c.get(&format!("/divisions/{div}"), "").await;
+    assert!(
+        public.contains("À déterminer") && public.contains("4e au classement") && !public.contains("Classement de la division")
+    );
+    assert_eq!(c.post(&start, &c.staff, "").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&start, &c.admin, "").await.0, StatusCode::SEE_OTHER);
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("démarrés") && !html.contains(&start));
+
+    let (_, public) = c.get(&format!("/divisions/{div}"), "").await;
+    let at = |s: &str| public.find(s).unwrap_or_else(|| panic!("« {s} » absent : {public}"));
+    assert!(
+        at("<h2>Playoffs</h2>") < at("Classement de la division")
+            && at("Classement de la division") < at("Classement de la phase régulière")
+    );
+    assert!(at("Vainqueur match 1") > 0 && at("3e place, à venir") > 0 && at("En course") > 0);
+    assert!(!public.contains("(playoffs)"), "les semaines de playoffs ne sont que dans l'arbre");
+    let semi: Uuid = sqlx::query_scalar("select id from matches where kind = 'playoff' and playoff_position = 0")
+        .fetch_one(&c.db)
+        .await
+        .unwrap();
+    assert!(public.contains(&format!(r#"<a href="/matchs/{semi}">Match 1</a>"#)));
+}

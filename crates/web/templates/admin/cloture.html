@@ -30,6 +30,10 @@
 {% endcall %}
 {% endif %}
 
+{% if running && d.playoffs_not_started %}
+<p class="notice">Les playoffs de cette division n'ont pas démarré. <a href="/admin/saisons/{{ season_id }}#div-{{ d.id }}">Démarrez-les</a> avant de clore la saison, sinon ils n'auront pas lieu.</p>
+{% endif %}
+
 {% for t in d.ties %}
 {% call ui::card(accent=true) %}
 <div role="alert">
@@ -81,7 +85,7 @@
 <p><strong>Ce qui va se passer</strong></p>
 <ul>
   <li>La saison passe en « terminée », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %}.</li>
-  {% for d in divisions %}{% for t in d.ties %}<li>{{ d.name }} : {{ t.names }} partagent le rang {{ t.rank }}.</li>{% endfor %}{% endfor %}
+  {% for d in divisions %}{% if d.playoffs_not_started %}<li><strong>{{ d.name }} : les playoffs, pas encore démarrés, n'auront pas lieu.</strong></li>{% endif %}{% for t in d.ties %}<li>{{ d.name }} : {{ t.names }} partagent le rang {{ t.rank }}.</li>{% endfor %}{% endfor %}
 </ul>
 <p><strong>Encore possible ensuite</strong></p>
 <ul><li>Consulter les classements et les matchs sur les pages publiques.</li></ul>

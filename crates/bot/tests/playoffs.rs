@@ -5,12 +5,14 @@ mod common;
 use common::{Seed, at};
 use splat_bot::jobs::{JobCtx, registry, run_tick};
 use splat_core::Side;
+use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
 use splat_db::playoffs::{advance_playoffs, divisions_in_playoffs, set_division_playoffs, start_playoffs};
 use splat_db::scores::{Outcome, staff_set_result};
 use uuid::Uuid;
 
 /// Pendant la première semaine de playoffs (semaines régulières du 2027-01-04, playoffs à partir de l'index 5).
 const NOW: &str = "2027-02-02T12:00:00Z";
+const CONFIG: PlayoffConfig = PlayoffConfig { teams: 4, format: PlayoffFormat::Single };
 
 /// Division de 4 équipes (un capitaine chacune), saison régulière jouée, demi-finales créées.
 /// Renvoie (division, capitaines par season_team, demi-finales (id, team_a, team_b)).
@@ -31,8 +33,8 @@ async fn setup(s: &Seed) -> (Uuid, Vec<(Uuid, Uuid)>, Vec<(Uuid, Uuid, Uuid)>) {
             s.played_match(div, week, teams[i].0, teams[j].0, "regular", "AAAA", None).await;
         }
     }
-    set_division_playoffs(&s.db, div, Some(4)).await.unwrap();
-    start_playoffs(&s.db, div).await.unwrap();
+    set_division_playoffs(&s.db, div, Some(CONFIG)).await.unwrap();
+    start_playoffs(&s.db, div, at("2027-01-30T12:00:00Z")).await.unwrap();
     let semis = sqlx::query_as("select id, team_a_id, team_b_id from matches where kind = 'playoff' order by playoff_position")
         .fetch_all(&s.db)
         .await

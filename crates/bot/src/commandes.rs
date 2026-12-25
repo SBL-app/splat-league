@@ -144,6 +144,12 @@ pub(crate) fn standings_table(rows: &[standings::StandingLine]) -> String {
     out + "```"
 }
 
+/// Tableau d'une division ; une fois les playoffs commencés, précise d'où viennent les rangs et les autres colonnes.
+pub(crate) fn standings_text(st: &standings::DivisionStandings) -> String {
+    let table = standings_table(&st.rows);
+    if st.outcomes.is_empty() { table } else { table + "Rangs : playoffs. J, V, D, points et différence : phase régulière." }
+}
+
 /// `/classement [division]` : publique. Sans option, division de l'équipe du joueur (saison en cours).
 pub async fn classement_reply(
     db: &Db,
@@ -168,7 +174,7 @@ pub async fn classement_reply(
         },
     };
     let Some(st) = standings::division_standings(db, division_id).await? else { return Ok(Reply::private(UNKNOWN_DIVISION)) };
-    let text = with_link(standings_table(&st.rows), site_url, &format!("/divisions/{division_id}"), "Page de la division");
+    let text = with_link(standings_text(&st), site_url, &format!("/divisions/{division_id}"), "Page de la division");
     Ok(Reply::embed(format!("Classement — {} ({})", st.division.name, st.division.season_name), text, false))
 }
 

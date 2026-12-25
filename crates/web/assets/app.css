@@ -392,3 +392,26 @@ thead th { font-weight: 500; font-size: 0.9375rem; color: var(--color-text-muted
 .stage-image-banner img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
 .stage-image-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--color-bg), transparent); pointer-events: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ==== Bracket : arbre des playoffs. Positions et tailles en rem, calculées par crate::bracket (boîte : 17 × 6,5). ==== */
+.bracket { margin-bottom: var(--space-6); padding-bottom: var(--space-3); overflow-x: auto; }
+.bracket-canvas { position: relative; }
+.bracket-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bracket-lines path { fill: none; stroke: var(--color-field-border); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.bracket-part, .bracket-round { position: absolute; margin: 0; }
+.bracket-round { width: 17rem; font-size: 1.25rem; white-space: nowrap; }
+.bracket-round small { display: block; margin-top: var(--space-1); font: 400 0.875rem/1.2 var(--font-sans); }
+.bracket-matches { list-style: none; margin: 0; padding: 0; }
+.bracket-match { position: absolute; display: grid; grid-template-rows: 1.75rem 1fr 1fr; width: 17rem; height: 6.5rem; background: var(--color-surface); }
+.bracket-match:has(a:hover) { background: var(--color-surface-hover); }
+.bracket-match:focus-within { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+.bracket-match p { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; margin: 0; padding: 0 var(--space-3); white-space: nowrap; }
+.bracket-info { font-size: 0.875rem; color: var(--color-text-muted); }
+.bracket-info a { outline: none; }
+.bracket-info a::after { content: ""; position: absolute; inset: 0; }
+.bracket-team { border-top: 1px solid var(--color-line); }
+.bracket-team strong { font-family: var(--font-display); font-weight: 900; font-size: 1.5rem; line-height: 1; }
+.bracket-name { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-display); font-weight: 800; font-size: 1.25rem; }
+.bracket-tbd { overflow: hidden; text-overflow: ellipsis; color: var(--color-text-muted); }
+.bracket-tbd small { font-size: 0.8125rem; }
+.bracket-team.is-winner { background: var(--citron); color: var(--coulisses); }

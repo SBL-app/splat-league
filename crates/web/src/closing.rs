@@ -30,6 +30,7 @@ struct DivisionView {
     pending: Vec<PendingMatch>,
     ties: Vec<TieView>,
     rows: Vec<RankedLine>,
+    playoffs_not_started: bool,
 }
 
 /// `RankBadge` attend un rang `i32`.
@@ -93,7 +94,8 @@ fn render_page(user: Viewer, r: ClosingReport, error: Option<String>) -> Respons
                         .collect(),
                 })
                 .collect(),
-            rows: d.standings.rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
+            playoffs_not_started: d.playoffs_not_started,
+            rows: d.final_rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         })
         .collect();
     let s = r.season;
