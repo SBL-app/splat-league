@@ -39,11 +39,11 @@
 {% endif %}
 {% if !summary.tournaments.is_empty() %}
 <h2>Tournois</h2>
-<ul class="list card">
+<div class="card"><ul class="list">
   {% for t in summary.tournaments %}
   <li><span><a class="name" href="/saisons/{{ t.id }}">{{ t.name }}</a> <small>{{ t.teams }} équipe{% if t.teams > 1 %}s{% endif %}</small></span> {% call data::season_status_badge(t.status) %}{% endcall %}</li>
   {% endfor %}
-</ul>
+</ul></div>
 {% endif %}
 {% if !summary.finished.is_empty() %}
 <h2>Saisons passées</h2>
