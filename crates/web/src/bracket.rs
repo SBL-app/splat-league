@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use splat_core::playoffs::{Bracket, Part, PlayoffFormat, PlayoffOutcome, Source};
 use splat_db::MatchStatus;
 use splat_db::playoffs::BracketState;
-use splat_db::public::{ScheduleMatch, ScheduleWeek};
+use splat_db::public::{ScheduleMatch, ScheduleWeek, TeamRef};
 use uuid::Uuid;
 
 use crate::public::{fmt_datetime, match_status_label, week_period};
@@ -26,7 +26,7 @@ const ROUND_TITLE: f32 = 3.5;
 
 pub struct TreeTeam {
     /// `None` : pas encore connue.
-    pub name: Option<String>,
+    pub team: Option<TeamRef>,
     /// D'où viendra l'équipe.
     pub hint: String,
     pub score: Option<i32>,
@@ -120,8 +120,8 @@ fn rows(b: &Bracket) -> Vec<f32> {
     rows
 }
 
-/// `names` : nom de chaque inscription (`season_teams.id`) ; `weeks` : semaines de la division, dans l'ordre.
-pub fn tree(state: &BracketState, names: &HashMap<Uuid, String>, weeks: &[ScheduleWeek], tz: &TimeZone) -> Tree {
+/// `by_id` : équipes de la division, par inscription (`season_teams.id`) ; `weeks` : semaines de la division, dans l'ordre.
+pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[ScheduleWeek], tz: &TimeZone) -> Tree {
     let b = &state.bracket;
     let (numbers, rows) = (numbers(b), rows(b));
     let weeks: Vec<&ScheduleWeek> = weeks.iter().filter(|w| w.kind == splat_db::WeekKind::Playoff).collect();
@@ -154,9 +154,9 @@ pub fn tree(state: &BracketState, names: &HashMap<Uuid, String>, weeks: &[Schedu
         let score = m.and_then(|m| m.score);
         let teams = [0, 1].map(|n| {
             let (source, actual) = sides[n];
-            let known = b.team(source, &state.seeds, &state.played).and_then(|id| names.get(&id).cloned());
+            let known = b.team(source, &state.seeds, &state.played).and_then(|id| by_id.get(&id).cloned());
             TreeTeam {
-                name: actual.map(|t| t.name.clone()).or(known),
+                team: actual.cloned().or(known),
                 hint: hint(source, &numbers),
                 score: score.map(|s| if n == 0 { s.a } else { s.b }),
                 winner: score.is_some_and(|s| (s.winner == splat_core::Side::A) == (n == 0)),

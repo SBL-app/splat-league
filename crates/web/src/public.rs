@@ -433,8 +433,13 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
     let any = !players.is_empty();
     let (mut playoffs, mut final_rows) = (None, vec![]);
     if let Some(b) = bracket_state(&state.db, id).await? {
-        let names = rows.iter().map(|l| (l.row.team_id, l.team_name.clone())).collect();
-        playoffs = Some(bracket::tree(&b, &names, &schedule.weeks, &tz));
+        let teams = (rows.iter())
+            .map(|l| {
+                let season_team_id = l.row.team_id;
+                (season_team_id, TeamRef { season_team_id, team_id: l.team_id, name: l.team_name.clone() })
+            })
+            .collect();
+        playoffs = Some(bracket::tree(&b, &teams, &schedule.weeks, &tz));
         let last = division_standings(&state.db, id).await?.ok_or_else(|| not_found("Division"))?;
         final_rows = (last.rows.into_iter().zip(last.outcomes))
             .map(|(l, o)| FinalLine {

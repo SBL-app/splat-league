@@ -2,7 +2,8 @@
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
 {% block title %}{{ standings.division.name }} – {{ standings.division.season_name }}{% endblock %}
-{% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">{% endblock %}
+{% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">
+<script src="/team-hover.js" defer></script>{% endblock %}
 {% block content %}
 {% call ui::page_header(standings.division.name, standings.division.season_name, crumbs) %}{% endcall %}
 {% if let Some(t) = playoffs %}
@@ -14,7 +15,7 @@
   <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Parcours</th></tr></thead>
   <tbody>
     {% for l in final_rows %}
-    <tr><td>{% call data::rank_badge(l.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.outcome }}</td></tr>
+    <tr data-team="{{ l.team_id }}"><td>{% call data::rank_badge(l.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.outcome }}</td></tr>
     {% endfor %}
   </tbody>
 {% endcall %}
@@ -29,7 +30,7 @@
   </thead>
   <tbody>
     {% for r in rows %}{% let l = r.line %}
-    <tr>
+    <tr data-team="{{ l.team_id }}">
       <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td>{% if let Some(h) = l.historical %}<td>{{ h.draws }}</td>{% endif %}<td>{{ l.row.losses }}</td>{% if let Some(h) = l.historical %}<td>{{ h.forfeits }}</td>{% endif %}
       <td><strong>{{ l.row.points }}</strong></td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>

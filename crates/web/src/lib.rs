@@ -159,6 +159,10 @@ pub fn router(state: AppState) -> Router {
             "/admin-seeding.js",
             get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-seeding.js")) }),
         )
+        .route(
+            "/team-hover.js",
+            get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/team-hover.js")) }),
+        )
         .route("/fonts/{family}/{file}", get(font))
         .route("/img/{file}", get(image))
         .route("/img/stages/{file}", get(stage_image))

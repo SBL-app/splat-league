@@ -13,8 +13,8 @@
       <li class="bracket-match" style="left:{{ m.left }}rem;top:{{ m.top }}rem">
         <p class="bracket-info">{% if let Some(id) = m.id %}<a href="/matchs/{{ id }}">Match {{ m.number }}</a>{% else %}<span>Match {{ m.number }}</span>{% endif %} <span>{{ m.info }}</span></p>
         {% for e in m.teams %}
-        <p class="bracket-team{% if e.winner %} is-winner{% endif %}">
-          {% if let Some(n) = e.name %}<span class="bracket-name" title="{{ n }}">{{ n }}</span>{% else %}<span class="bracket-tbd">À déterminer <small>{{ e.hint }}</small></span>{% endif %}
+        <p class="bracket-team{% if e.winner %} is-winner{% endif %}"{% if let Some(t) = e.team %} data-team="{{ t.team_id }}"{% endif %}>
+          {% if let Some(t) = e.team %}<span class="bracket-name" title="{{ t.name }}">{{ t.name }}</span>{% else %}<span class="bracket-tbd">À déterminer <small>{{ e.hint }}</small></span>{% endif %}
           {% if let Some(s) = e.score %}<strong>{{ s }}{% if e.winner %}<span class="sr-only"> (vainqueur)</span>{% endif %}</strong>{% endif %}
         </p>
         {% endfor %}
