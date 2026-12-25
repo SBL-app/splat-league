@@ -2,10 +2,26 @@
 {% import "components/layout.html" as ui %}
 {% import "components/data.html" as data %}
 {% block title %}{{ standings.division.name }} – {{ standings.division.season_name }}{% endblock %}
-{% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">{% endblock %}
+{% block head %}<meta name="description" content="Classement, calendrier et résultats de {{ standings.division.name }} ({{ standings.division.season_name }}).">
+<script src="/team-hover.js" defer></script>{% endblock %}
 {% block content %}
 {% call ui::page_header(standings.division.name, standings.division.season_name, crumbs) %}{% endcall %}
-{% call data::table(caption="Classement", class="table-num") %}
+{% if let Some(t) = playoffs %}
+<h2>Playoffs</h2>
+<p>{{ t.summary }}</p>
+{% include "public/bracket.html" %}
+{% if !final_rows.is_empty() %}
+{% call data::table(caption="Classement de la division") %}
+  <thead><tr><th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Parcours</th></tr></thead>
+  <tbody>
+    {% for l in final_rows %}
+    <tr data-team="{{ l.team_id }}"><td>{% call data::rank_badge(l.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team }}</a></td><td>{{ l.outcome }}</td></tr>
+    {% endfor %}
+  </tbody>
+{% endcall %}
+{% endif %}
+{% endif %}
+{% call data::table(caption=regular_caption, class="table-num") %}
   <thead>
     <tr>
       <th scope="col">Rang</th><th scope="col">Équipe</th><th scope="col">Joués</th><th scope="col">Victoires</th>{% if historical %}<th scope="col">Nuls</th>{% endif %}<th scope="col">Défaites</th>{% if historical %}<th scope="col">Forfaits</th>{% endif %}<th scope="col">Points</th>
@@ -14,14 +30,14 @@
   </thead>
   <tbody>
     {% for r in rows %}{% let l = r.line %}
-    <tr>
+    <tr data-team="{{ l.team_id }}">
       <td>{% call data::rank_badge(r.rank) %}{% endcall %}</td><td><a class="name" href="/equipes/{{ l.team_id }}">{{ l.team_name }}</a></td><td>{{ l.row.played }}</td><td>{{ l.row.wins }}</td>{% if let Some(h) = l.historical %}<td>{{ h.draws }}</td>{% endif %}<td>{{ l.row.losses }}</td>{% if let Some(h) = l.historical %}<td>{{ h.forfeits }}</td>{% endif %}
       <td><strong>{{ l.row.points }}</strong></td><td>{{ l.row.games_won }}</td><td>{{ l.row.games_lost }}</td><td>{{ l.row.game_diff }}</td>
     </tr>
     {% endfor %}
   </tbody>
 {% endcall %}
-<h2>Calendrier et résultats</h2>
+<h2>Calendrier et résultats{% if playoffs.is_some() %} de la phase régulière{% endif %}</h2>
 {% if weeks.is_empty() %}{% call ui::empty_state() %}Calendrier pas encore publié.{% endcall %}{% endif %}
 {% let empty_week = "Aucun match." %}
 {% include "public/schedule.html" %}

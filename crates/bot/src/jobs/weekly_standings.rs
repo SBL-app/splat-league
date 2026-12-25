@@ -7,7 +7,7 @@ use splat_db::{Db, WeekKind, standings};
 use uuid::Uuid;
 
 use super::JobCtx;
-use crate::commandes::standings_table;
+use crate::commandes::standings_text;
 use crate::messages::{Message, Messenger, SerenityMessenger};
 
 pub async fn run(ctx: JobCtx) -> anyhow::Result<()> {
@@ -62,7 +62,7 @@ async fn post_division<M: Messenger>(
         return Ok(false);
     };
     let Some(st) = standings::division_standings(db, division_id).await? else { return Ok(false) };
-    let mut text = format!("**{}**\n{}", title(latest), standings_table(&st.rows));
+    let mut text = format!("**{}**\n{}", title(latest), standings_text(&st));
     if !site_url.is_empty() {
         text += &format!("\n{site_url}/divisions/{division_id}");
     }

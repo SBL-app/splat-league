@@ -142,6 +142,46 @@
       {% endfor %}
     </ul>
   </div>
+  <div class="division-admin-playoffs">
+    <h4>Playoffs</h4>
+    {% match d.playoffs_state %}
+    {% when PlayoffsView::Started %}
+    <p>{{ d.playoffs.teams }} équipes, élimination {% if d.playoffs.double %}double{% else %}simple{% endif %} : démarrés. <a href="/divisions/{{ div }}">Voir l'arbre</a>{% if overview.season.status == splat_db::SeasonStatus::Running %} · <a href="/admin/saisons/{{ sid }}/semaines">Configurer les cartes</a>{% endif %}</p>
+    {% when _ %}
+    {% if overview.season.status == splat_db::SeasonStatus::Finished %}<p>Pas de playoffs.</p>{% else %}
+    <form method="post" action="/admin/saisons/{{ sid }}/divisions/{{ div }}/playoffs" class="inline-form">
+      {% let p = d.playoffs %}{% include "admin/playoff_fields.html" %}
+      {% call ui::button(variant="secondary") %}Enregistrer les playoffs{% endcall %}
+    </form>
+    {% endif %}
+    {% endmatch %}
+    {% if overview.season.status == splat_db::SeasonStatus::Running %}
+    {% match d.playoffs_state %}
+    {% when PlayoffsView::Ready { qualified, weeks, first_week } %}
+    {% let popover = format!("playoffs-{}", div) %}
+    {% let url = format!("/admin/saisons/{}/divisions/{}/demarrer-playoffs", sid, div) %}
+    {% call ui::confirm(id=popover.as_str(), label="Démarrer les playoffs", action=url) %}
+    <p><strong>Ce qui va se passer</strong></p>
+    <ul>
+      <li>Qualifiées de {{ d.o.division.name }}, dans l'ordre : {{ qualified.join(", ") }}.</li>
+      <li>{{ weeks }} semaines de playoffs sont créées. La première va {{ first_week }}.</li>
+      <li>Les matchs suivants se créent dès que leurs équipes sont connues.</li>
+    </ul>
+    <p><strong>Encore possible ensuite</strong></p>
+    <ul><li>Configurer les cartes de chaque semaine de playoffs.</li></ul>
+    <p><strong>Plus possible</strong></p>
+    <ul>
+      <li>Changer le nombre d'équipes ou le format.</li>
+      <li>Changer les équipes qualifiées, même en corrigeant un match de la phase régulière.</li>
+    </ul>
+    {% endcall %}
+    {% when PlayoffsView::Blocked { reason, tie } %}
+    {% call ui::button(type="button", disabled=true) %}Démarrer les playoffs{% endcall %}
+    <p class="field-hint">Impossible pour l'instant : {{ reason }}.{% if *tie %} <a href="/admin/saisons/{{ sid }}/cloture">Créer un match de départage</a>{% endif %}</p>
+    {% when _ %}
+    {% endmatch %}
+    {% endif %}
+  </div>
   {% if let Some(e) = d.error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
   <div class="division-admin-foot actions">
     {% if d.o.has_schedule %}
@@ -159,6 +199,7 @@
 <form method="post" action="/admin/saisons/{{ sid }}/divisions" class="division-new inline-form">
   <label>Nouvelle division <input name="name" placeholder="Nom" required></label>
   <label>Rang <input name="rank" type="number" min="1" value="{{ divisions.len() + 1 }}" required></label>
+  {% let p = new_playoffs %}{% include "admin/playoff_fields.html" %}
   <button class="btn btn-secondary" type="submit">{% call ic::icon("plus") %}{% endcall %} Créer la division</button>
 </form>
 {% endblock %}

@@ -53,7 +53,7 @@ impl Acces {
 }
 
 /// Routes GET sans données de saison : fichiers statiques, connexion, supervision.
-const HORS_SUJET: [&str; 10] = [
+const HORS_SUJET: [&str; 11] = [
     "/auth/discord",
     "/auth/discord/callback",
     "/healthz",
@@ -61,6 +61,7 @@ const HORS_SUJET: [&str; 10] = [
     "/admin-season.css",
     "/admin-seeding.css",
     "/admin-seeding.js",
+    "/team-hover.js",
     "/favicon.ico",
     "/sw.js",
     "/img/{file}",

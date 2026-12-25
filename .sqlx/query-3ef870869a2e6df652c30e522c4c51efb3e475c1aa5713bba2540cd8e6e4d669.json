@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select organization_id, division_id, kind as \"kind: _\", playoff_round, forfeit_loser,\n                  historical_score_a, historical_score_b,\n                  week_id, team_a_id, team_b_id, status as \"status: _\", reported_by, validation_deadline as \"validation_deadline: _\"\n           from matches m where id = $1 and match_visible(m) for update",
+  "query": "select organization_id, division_id, kind as \"kind: _\", playoff_round, playoff_position, forfeit_loser,\n                  historical_score_a, historical_score_b,\n                  week_id, team_a_id, team_b_id, status as \"status: _\", reported_by, validation_deadline as \"validation_deadline: _\"\n           from matches m where id = $1 and match_visible(m) for update",
   "describe": {
     "columns": [
       {
@@ -61,6 +61,17 @@
       },
       {
         "ordinal": 4,
+        "name": "playoff_position",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "matches",
+            "name": "playoff_position"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "forfeit_loser",
         "type_info": "Text",
         "origin": {
@@ -71,7 +82,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "historical_score_a",
         "type_info": "Int4",
         "origin": {
@@ -82,7 +93,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "historical_score_b",
         "type_info": "Int4",
         "origin": {
@@ -93,7 +104,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "week_id",
         "type_info": "Uuid",
         "origin": {
@@ -104,7 +115,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "team_a_id",
         "type_info": "Uuid",
         "origin": {
@@ -115,7 +126,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "team_b_id",
         "type_info": "Uuid",
         "origin": {
@@ -126,7 +137,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "status: _",
         "type_info": {
           "Custom": {
@@ -154,7 +165,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "reported_by",
         "type_info": "Uuid",
         "origin": {
@@ -165,7 +176,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "validation_deadline: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -189,6 +200,7 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       false,
@@ -197,5 +209,5 @@
       true
     ]
   },
-  "hash": "43d29b7cc24a154703c276387cf5ed321b79cc854a473688ef046e0e8095d0ae"
+  "hash": "3ef870869a2e6df652c30e522c4c51efb3e475c1aa5713bba2540cd8e6e4d669"
 }

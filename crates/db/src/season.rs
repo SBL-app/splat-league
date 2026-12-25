@@ -26,6 +26,7 @@ pub async fn generate_division_schedule(db: &Db, division_id: Uuid) -> Result<(u
     let teams = sqlx::query_scalar!("select id from season_teams where division_id = $1 order by created_at, id", division_id)
         .fetch_all(&mut *tx)
         .await?;
+    crate::playoffs::check_size(division.playoffs(), teams.len())?;
     let rounds = generate_round_robin(&teams).map_err(|_| Error::NotEnoughTeams(teams.len()))?;
     let bounds = build_season_weeks(&season.first_monday_str(), rounds.len() as i32, season.catchup_weeks, &org.timezone)
         .map_err(|e| Error::InvalidSetting(e.to_string()))?;

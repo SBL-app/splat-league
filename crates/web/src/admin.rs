@@ -7,13 +7,15 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use splat_core::playoffs::{PLAYOFF_SIZES, PlayoffConfig, PlayoffFormat};
 use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
+use splat_db::playoffs::{self, PlayoffsStatus};
 use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::teams;
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
-use splat_db::{DivisionKind, Error, League, SeasonStatus, UserRef, WeekKind, season};
+use splat_db::{DivisionKind, Error, League, PlayoffsError, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
@@ -261,7 +263,71 @@ struct DivisionView {
     staff: Vec<UserRef>,
     results: Vec<UserRef>,
     query: String,
+    playoffs: PlayoffFields,
+    playoffs_state: PlayoffsView,
     error: Option<String>,
+}
+
+/// Réglages des playoffs, tels que saisis ou enregistrés.
+struct PlayoffFields {
+    /// Distingue les champs d'une division à l'autre.
+    key: String,
+    /// 0 : sans playoffs.
+    teams: usize,
+    sizes: [usize; 3],
+    double: bool,
+    third_place: bool,
+    low_seeds: bool,
+}
+
+impl PlayoffFields {
+    /// Sans réglage : pas de playoffs, élimination double et match pour la 3e place présélectionnés.
+    fn new(key: impl Into<String>, config: Option<PlayoffConfig>) -> Self {
+        let format = config.map(|c| c.format);
+        PlayoffFields {
+            key: key.into(),
+            teams: config.map_or(0, |c| c.teams),
+            sizes: PLAYOFF_SIZES,
+            double: format.is_none_or(PlayoffFormat::is_double),
+            third_place: format != Some(PlayoffFormat::Single),
+            low_seeds: format == Some(PlayoffFormat::DoubleLowSeeds),
+        }
+    }
+}
+
+/// Avancement des playoffs d'une division.
+enum PlayoffsView {
+    /// Saison terminée sans playoffs, ou pas de playoffs réglés.
+    None,
+    Started,
+    Ready {
+        /// Qualifiées dans l'ordre.
+        qualified: Vec<String>,
+        weeks: usize,
+        first_week: String,
+    },
+    /// Raison, et si un match de départage la lève.
+    Blocked {
+        reason: String,
+        tie: bool,
+    },
+}
+
+async fn playoffs_view(state: &AppState, d: &DivisionOverview, tz: &jiff::tz::TimeZone) -> Result<PlayoffsView, AppError> {
+    if d.division.playoffs().is_none() {
+        return Ok(PlayoffsView::None);
+    }
+    Ok(match playoffs::playoffs_status(&state.db, d.division.id, jiff::Timestamp::now()).await? {
+        PlayoffsStatus::Started => PlayoffsView::Started,
+        PlayoffsStatus::Ready(p) => PlayoffsView::Ready {
+            qualified: p.qualified.into_iter().map(|q| q.1).collect(),
+            weeks: p.weeks.len(),
+            first_week: p.weeks.first().map_or_else(String::new, |w| {
+                crate::public::week_period(&splat_db::ts(w.starts_at), &splat_db::ts(w.ends_at), tz)
+            }),
+        },
+        PlayoffsStatus::Blocked(e) => PlayoffsView::Blocked { reason: e.to_string(), tie: e == PlayoffsError::UnresolvedTie },
+    })
 }
 
 #[derive(Template)]
@@ -270,6 +336,8 @@ struct SeasonPage {
     user: Option<Viewer>,
     overview: SeasonOverview,
     divisions: Vec<DivisionView>,
+    /// Champs de la division à créer.
+    new_playoffs: PlayoffFields,
     transitions: Vec<(&'static str, &'static str)>,
     /// Démarrage, irréversible donc confirmé : `Some(prête)` pendant les inscriptions.
     start: Option<bool>,
@@ -380,6 +448,7 @@ async fn season_page(
     let org_id = overview.season.organization_id;
     let query = search.q.unwrap_or_default().trim().to_string();
     let searched = search.division.and_then(|d| d.parse::<Uuid>().ok());
+    let tz = jiff::tz::TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
     let mut divisions = vec![];
     for o in &overview.divisions {
         let staff = admin::list_division_staff(&state.db, o.division.id).await?;
@@ -395,6 +464,8 @@ async fn season_page(
             staff,
             results,
             query: shown,
+            playoffs: PlayoffFields::new(o.division.id.to_string(), o.division.playoffs()),
+            playoffs_state: playoffs_view(state, o, &tz).await?,
             error: error.as_ref().filter(|e| e.1 == Some(o.division.id)).map(|e| e.0.clone()),
         });
     }
@@ -409,11 +480,14 @@ async fn season_page(
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     let preseason = preseason_view(state, &overview).await?;
-    let tz = jiff::tz::TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
     let today = jiff::Timestamp::now().to_zoned_datetime(tz).date().to_string();
     let first = preseason.config.as_ref().map(|c| c.first_monday.as_str());
     let steps = season_steps(overview.season.status, first, &today);
-    Ok(page(status, &SeasonPage { user: Some(user), overview, divisions, transitions, start, preseason, steps, error }))
+    let new_playoffs = PlayoffFields::new("new", None);
+    Ok(page(
+        status,
+        &SeasonPage { user: Some(user), overview, divisions, new_playoffs, transitions, start, preseason, steps, error },
+    ))
 }
 
 pub async fn season(
@@ -465,11 +539,43 @@ pub async fn status_post(
     outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, admin::set_season_status(&state.db, sid, to).await).await
 }
 
+/// Champs de `admin/playoff_fields.html`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PlayoffForm {
+    /// Vide : sans playoffs.
+    playoff_teams: String,
+    playoff_format: String,
+    /// Case à cocher : présente seulement si cochée. Élimination simple.
+    third_place: Option<String>,
+    /// `losers` : la 5e et la 6e commencent dans l'arbre perdant. Élimination double à 6.
+    low_seeds: String,
+}
+
+impl PlayoffForm {
+    fn config(&self) -> Result<Option<PlayoffConfig>, String> {
+        if self.playoff_teams.is_empty() {
+            return Ok(None);
+        }
+        let teams = self.playoff_teams.parse().map_err(|_| PlayoffsError::InvalidSize.to_string())?;
+        let format = match (self.playoff_format.as_str(), teams) {
+            ("single", _) if self.third_place.is_some() => PlayoffFormat::SingleThirdPlace,
+            ("single", _) => PlayoffFormat::Single,
+            ("double", 6) if self.low_seeds == "losers" => PlayoffFormat::DoubleLowSeeds,
+            ("double", _) => PlayoffFormat::Double,
+            _ => return Err("Choisissez le format des playoffs.".into()),
+        };
+        Ok(Some(PlayoffConfig { teams, format }))
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct DivisionCreateForm {
     name: String,
     rank: String,
+    #[serde(flatten)]
+    playoffs: PlayoffForm,
 }
 
 pub async fn division_create(
@@ -481,16 +587,20 @@ pub async fn division_create(
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
     let sid = overview(&state, &id).await?.season.id;
-    let Ok(rank) = f.rank.trim().parse::<i32>() else {
-        let e = Some(("Le rang doit être un entier ≥ 1.".to_string(), None));
-        return season_page(&state, viewer_of(&state, user.clone()).await?, &id, SeasonQuery::default(), e).await;
+    let parsed = f.rank.trim().parse::<i32>().map_err(|_| "Le rang doit être un entier ≥ 1.".to_string());
+    let (rank, playoffs) = match parsed.and_then(|r| Ok((r, f.playoffs.config()?))) {
+        Ok(v) => v,
+        Err(msg) => {
+            let e = Some((msg, None));
+            return season_page(&state, viewer_of(&state, user.clone()).await?, &id, SeasonQuery::default(), e).await;
+        }
     };
     outcome(
         &state,
         viewer_of(&state, user.clone()).await?,
         &id,
         None,
-        admin::create_division(&state.db, sid, &f.name, rank).await,
+        admin::create_division_with_playoffs(&state.db, sid, &f.name, rank, playoffs).await,
     )
     .await
 }
@@ -502,9 +612,12 @@ pub struct DivisionForm {
     rank: Option<String>,
     op: Option<String>,
     user_id: Option<String>,
+    #[serde(flatten)]
+    playoffs: PlayoffForm,
 }
 
-/// POST /admin/saisons/{id}/divisions/{division}/{action} : modifier, supprimer, generer, effacer, referents.
+/// POST /admin/saisons/{id}/divisions/{division}/{action} : modifier, supprimer, generer, effacer, playoffs,
+/// demarrer-playoffs, referents.
 pub async fn division_action(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -538,6 +651,14 @@ pub async fn division_action(
         "supprimer" => outcome(&state, user, &id, Some(did), admin::delete_division(db, did).await).await,
         "generer" => outcome(&state, user, &id, Some(did), season::generate_division_schedule(db, did).await).await,
         "effacer" => outcome(&state, user, &id, Some(did), admin::clear_division_schedule(db, did).await).await,
+        "playoffs" => match f.playoffs.config() {
+            Ok(config) => outcome(&state, user, &id, Some(did), playoffs::set_division_playoffs(db, did, config).await).await,
+            Err(msg) => season_page(&state, user, &id, Default::default(), invalid(&msg)).await,
+        },
+        "demarrer-playoffs" => {
+            let r = playoffs::start_playoffs(db, did, jiff::Timestamp::now()).await;
+            outcome(&state, user, &id, Some(did), r).await
+        }
         "referents" => {
             let Some(uid) = f.user_id.as_deref().and_then(|u| u.parse::<Uuid>().ok()) else {
                 return Err(AppError::status(StatusCode::BAD_REQUEST, "Utilisateur invalide"));

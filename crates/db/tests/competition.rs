@@ -1,8 +1,9 @@
 //! Calendrier, configuration des semaines, classement, playoffs.
 mod common;
 
-use common::Seed;
+use common::{Seed, at};
 use splat_core::Mode;
+use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
 use splat_core::splatoon::STAGES;
 use splat_db::playoffs::*;
 use splat_db::season::generate_division_schedule;
@@ -141,17 +142,27 @@ async fn finished_division(s: &Seed) -> (Uuid, Vec<Uuid>) {
     (div, st)
 }
 
+/// Dernière semaine de la phase régulière.
+const NOW: &str = "2027-01-08T12:00:00Z";
+
+fn single(teams: usize) -> PlayoffConfig {
+    PlayoffConfig { teams, format: PlayoffFormat::Single }
+}
+
 #[sqlx::test]
 async fn playoffs(db: PgPool) {
     let s = Seed::new(db).await;
     let (div, st) = finished_division(&s).await;
-    assert!(matches!(start_playoffs(&s.db, div).await, Err(Error::Playoffs(PlayoffsError::Disabled))));
-    assert!(matches!(set_division_playoffs(&s.db, div, Some(3)).await, Err(Error::Playoffs(PlayoffsError::InvalidSize))));
-    assert!(matches!(set_division_playoffs(&s.db, div, Some(8)).await, Err(Error::Playoffs(PlayoffsError::NotEnoughTeams))));
-    set_division_playoffs(&s.db, div, Some(4)).await.unwrap();
+    assert!(matches!(start_playoffs(&s.db, div, at(NOW)).await, Err(Error::Playoffs(PlayoffsError::Disabled))));
+    assert!(matches!(set_division_playoffs(&s.db, div, Some(single(3))).await, Err(Error::Playoffs(PlayoffsError::InvalidSize))));
+    assert!(matches!(
+        set_division_playoffs(&s.db, div, Some(single(8))).await,
+        Err(Error::Playoffs(PlayoffsError::NotEnoughTeams))
+    ));
+    set_division_playoffs(&s.db, div, Some(single(4))).await.unwrap();
 
-    assert_eq!(start_playoffs(&s.db, div).await.unwrap(), (2, 2));
-    assert!(matches!(start_playoffs(&s.db, div).await, Err(Error::Playoffs(PlayoffsError::AlreadyStarted))));
+    assert_eq!(start_playoffs(&s.db, div, at(NOW)).await.unwrap(), (2, 2));
+    assert!(matches!(start_playoffs(&s.db, div, at(NOW)).await, Err(Error::Playoffs(PlayoffsError::AlreadyStarted))));
     assert!(matches!(set_division_playoffs(&s.db, div, None).await, Err(Error::Playoffs(PlayoffsError::AlreadyStarted))));
     let indexes: Vec<i32> =
         sqlx::query_scalar("select index from weeks where kind = 'playoff' order by index").fetch_all(&s.db).await.unwrap();
@@ -188,7 +199,7 @@ async fn playoffs(db: PgPool) {
 async fn playoffs_refus(db: PgPool) {
     let s = Seed::new(db).await;
     let (div, st) = finished_division(&s).await;
-    set_division_playoffs(&s.db, div, Some(2)).await.unwrap();
+    set_division_playoffs(&s.db, div, Some(single(4))).await.unwrap();
     let week: Uuid = sqlx::query_scalar("select id from weeks where index = 2").fetch_one(&s.db).await.unwrap();
     sqlx::query(
         "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id) values ($1, $2, $3, $3, $4, $5)",
@@ -201,7 +212,7 @@ async fn playoffs_refus(db: PgPool) {
     .execute(&s.db)
     .await
     .unwrap();
-    assert!(matches!(start_playoffs(&s.db, div).await, Err(Error::Playoffs(PlayoffsError::RegularSeasonNotOver))));
+    assert!(matches!(start_playoffs(&s.db, div, at(NOW)).await, Err(Error::Playoffs(PlayoffsError::RegularSeasonNotOver(1)))));
     assert_eq!(s.count("select count(*) from weeks where kind = 'playoff'").await, 0);
 }
 
@@ -211,8 +222,8 @@ async fn playoffs_sur_scores_historiques(db: PgPool) {
     let (div, st) = finished_division(&s).await;
     sqlx::query("delete from games").execute(&s.db).await.unwrap();
     sqlx::query("update matches set historical_score_a = 4, historical_score_b = 0").execute(&s.db).await.unwrap();
-    set_division_playoffs(&s.db, div, Some(4)).await.unwrap();
-    assert_eq!(start_playoffs(&s.db, div).await.unwrap(), (2, 2));
+    set_division_playoffs(&s.db, div, Some(single(4))).await.unwrap();
+    assert_eq!(start_playoffs(&s.db, div, at(NOW)).await.unwrap(), (2, 2));
     let pairs: Vec<(Uuid, Uuid)> =
         sqlx::query_as("select team_a_id, team_b_id from matches where kind = 'playoff' order by playoff_position")
             .fetch_all(&s.db)

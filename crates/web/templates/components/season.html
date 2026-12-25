@@ -15,10 +15,10 @@
 {# DivisionRow — d : public::DivisionTeams. #}
 {% macro division_row(d) %}
 <div class="division-row">
-  <div class="division-head">
+  <a class="division-head" href="/divisions/{{ d.id }}">
     <span class="division-rank division-rank-{{ d.rank }}" aria-hidden="true">{{ d.rank }}</span>
-    <div><a href="/divisions/{{ d.id }}">{{ d.name }}</a> <small>{{ d.count() }}</small></div>
-  </div>
+    <span><span class="division-name">{{ d.name }}</span> <small>{{ d.count() }}</small></span>
+  </a>
   <div class="plates">
     {% for t in d.teams %}<a class="plate" href="/equipes/{{ t.team_id }}">{{ t.name }}</a>{% endfor %}
   </div>
@@ -38,9 +38,9 @@
 {% macro match_row(r, connected) %}
 {% let unscheduled = r.status == splat_db::MatchStatus::Unscheduled %}
 <div class="match-row">
-  <a class="plate" href="/equipes/{{ r.team_a_id }}">{{ r.team_a }}</a>
+  <a class="plate" href="/equipes/{{ r.team_a_id }}" data-team="{{ r.team_a_id }}">{{ r.team_a }}</a>
   <span class="match-score-plate">{{ r.score }}</span>
-  <a class="plate" href="/equipes/{{ r.team_b_id }}">{{ r.team_b }}</a>
+  <a class="plate" href="/equipes/{{ r.team_b_id }}" data-team="{{ r.team_b_id }}">{{ r.team_b }}</a>
   <a class="plate" href="/matchs/{{ r.id }}">{% if unscheduled && connected %}{% call ic::icon("clock") %}{% endcall %}Planifier{% else %}Détail{% endif %}</a>
   {% if !unscheduled || r.postponed || r.free %}
   <p class="match-row-meta">

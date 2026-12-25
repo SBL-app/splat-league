@@ -11,17 +11,16 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use splat_core::preseason::pairing::{Intention, ProposalError, ProposalInput, WeekProposal, propose_week};
 use splat_core::roster::ROSTER_MIN;
-use splat_core::standings::{PlayedMatch, compute_standings};
 use splat_core::time::build_season_weeks;
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use crate::admin::load_organization;
 use crate::bot_events::enqueue_bot_event;
-use crate::match_scores::{division_matches, scores};
 use crate::seeding::{Standing, current_standing, team_names};
+use crate::standings::final_standings_on;
 use crate::week_config::week_config_on;
-use crate::{Db, Error, MatchIntent, MatchKind, MatchOrigin, MatchStatus, Result, SeasonStatus, SqlDate, ts};
+use crate::{Db, Error, MatchIntent, MatchOrigin, MatchStatus, Result, SeasonStatus, SqlDate, ts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CreatedPreseason {
@@ -168,33 +167,12 @@ pub(crate) async fn previous_placements(
         .fetch_all(&mut *conn)
         .await?;
     for d in divs {
-        let members =
-            sqlx::query!("select id, team_id from season_teams where division_id = $1", d.id).fetch_all(&mut *conn).await?;
-        let ms: Vec<_> = division_matches(&mut *conn, d.id)
-            .await?
-            .into_iter()
-            .filter(|m| matches!(m.kind, MatchKind::Regular | MatchKind::Tiebreak) && m.is_concluded())
-            .collect();
-        let sc = scores(&mut *conn, &ms).await?;
-        let played: Vec<_> = ms
-            .iter()
-            .map(|m| PlayedMatch {
-                kind: m.kind.to_core(),
-                team_a: m.team_a_id,
-                team_b: m.team_b_id,
-                score_a: sc[&m.id].a,
-                score_b: sc[&m.id].b,
-            })
-            .collect();
-        let ids: Vec<Uuid> = members.iter().map(|m| m.id).collect();
-        let rows = compute_standings(&ids, &played).map_err(|e| Error::Import(e.to_string()))?;
-        for r in rows {
-            if let Some(m) = members.iter().find(|m| m.id == r.team_id) {
-                previous.insert(
-                    m.team_id,
-                    PreviousPlacement { division_name: d.name.clone(), division_rank: d.rank, rank: r.rank as i32 },
-                );
-            }
+        let rows = final_standings_on(&mut *conn, d.id).await?.map(|s| s.rows).unwrap_or_default();
+        for l in rows {
+            previous.insert(
+                l.team_id,
+                PreviousPlacement { division_name: d.name.clone(), division_rank: d.rank, rank: l.row.rank as i32 },
+            );
         }
     }
     Ok(previous)

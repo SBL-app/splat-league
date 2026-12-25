@@ -6,6 +6,7 @@ pub mod admin;
 mod admin_queue;
 mod admin_seeding;
 pub mod auth;
+pub mod bracket;
 mod challenges;
 mod closing;
 pub mod config;
@@ -157,6 +158,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin-seeding.js",
             get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/admin-seeding.js")) }),
+        )
+        .route(
+            "/team-hover.js",
+            get(|| async { ([("content-type", "text/javascript; charset=utf-8")], include_str!("../assets/team-hover.js")) }),
         )
         .route("/fonts/{family}/{file}", get(font))
         .route("/img/{file}", get(image))

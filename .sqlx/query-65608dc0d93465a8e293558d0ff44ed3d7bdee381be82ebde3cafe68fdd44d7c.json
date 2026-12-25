@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id from season_teams where division_id = $1 order by id",
+  "query": "select id from weeks where division_id = $1 and kind = 'playoff' order by index",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "season_teams",
+            "table": "weeks",
             "name": "id"
           }
         }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "fc65ac22afa110c55b3d194a76c7e3c7cb163c7f8ca60839403bd86059024712"
+  "hash": "65608dc0d93465a8e293558d0ff44ed3d7bdee381be82ebde3cafe68fdd44d7c"
 }

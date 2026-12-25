@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select w.id from weeks w join divisions d on d.id = w.division_id\n         where w.index = $2 and w.id <> $1 and d.kind = 'division'\n           and d.season_id = (select season_id from divisions where id = $3) order by d.rank",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3b0969963a68715f3654924963d381213f4e706eb94f665b947c1eade6642ace"
+}

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use splat_core::playoffs::PlayoffConfig;
 use splat_core::time::{is_valid_timezone, parse_monday};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -62,7 +63,7 @@ pub(crate) async fn load_division(conn: &mut PgConnection, id: Uuid) -> Result<D
     sqlx::query_as!(
         Division,
         r#"select id, organization_id, season_id, rank, name, discord_category_id, results_channel_id,
-                  weekly_channel_id, chat_channel_id, playoff_teams, created_at as "created_at: _"
+                  weekly_channel_id, chat_channel_id, playoff_teams, playoff_format, created_at as "created_at: _"
            from divisions where id = $1"#,
         id
     )
@@ -402,12 +403,24 @@ fn check_rank(rank: i32) -> Result<()> {
 }
 
 pub async fn create_division(db: &Db, season_id: Uuid, name: &str, rank: i32) -> Result<Division> {
+    create_division_with_playoffs(db, season_id, name, rank, None).await
+}
+
+pub async fn create_division_with_playoffs(
+    db: &Db,
+    season_id: Uuid,
+    name: &str,
+    rank: i32,
+    playoffs: Option<PlayoffConfig>,
+) -> Result<Division> {
     check_rank(rank)?;
     non_blank(name)?;
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
-    let division = create_division_on(&mut tx, &season, name, rank).await?;
+    let id = create_division_on(&mut tx, &season, name, rank).await?.id;
+    crate::playoffs::write_config(&mut tx, id, playoffs).await?;
+    let division = load_division(&mut tx, id).await?;
     tx.commit().await?;
     Ok(division)
 }

@@ -370,6 +370,11 @@ async fn playoff_seed(c: &Ctx) -> (Uuid, Uuid, Uuid) {
         .execute(&c.db)
         .await
         .unwrap();
+    sqlx::query("update divisions set playoff_teams = 4, playoff_format = 'single' where id = $1")
+        .bind(div)
+        .execute(&c.db)
+        .await
+        .unwrap();
     // Autre paire d'équipes pour la deuxième demi-finale.
     let season: Uuid =
         sqlx::query_scalar("select season_id from divisions where id = $1").bind(div).fetch_one(&c.db).await.unwrap();

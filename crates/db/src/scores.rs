@@ -17,6 +17,7 @@ struct Head {
     division_id: Uuid,
     kind: MatchKind,
     playoff_round: Option<i32>,
+    playoff_position: Option<i32>,
     forfeit_loser: Option<String>,
     historical_score_a: Option<i32>,
     historical_score_b: Option<i32>,
@@ -32,7 +33,7 @@ struct Head {
 async fn lock_match(conn: &mut PgConnection, match_id: Uuid) -> Result<Head> {
     sqlx::query_as!(
         Head,
-        r#"select organization_id, division_id, kind as "kind: _", playoff_round, forfeit_loser,
+        r#"select organization_id, division_id, kind as "kind: _", playoff_round, playoff_position, forfeit_loser,
                   historical_score_a, historical_score_b,
                   week_id, team_a_id, team_b_id, status as "status: _", reported_by, validation_deadline as "validation_deadline: _"
            from matches m where id = $1 and match_visible(m) for update"#,
@@ -262,19 +263,16 @@ async fn lock_playoff_division(conn: &mut PgConnection, match_id: Uuid) -> Resul
     Ok(())
 }
 
-/// Playoffs : une fois le tour suivant créé, on ne change plus le vainqueur du tour courant (tableau incohérent).
+/// Playoffs : une fois créé un match qui dépend de celui-ci, dans l'un ou l'autre tableau, son vainqueur ne change plus.
 async fn guard_next_playoff_round(conn: &mut PgConnection, match_id: Uuid, m: &Head, new_winner: Side) -> Result<()> {
-    let (MatchKind::Playoff, Some(round)) = (m.kind, m.playoff_round) else { return Ok(()) };
-    let next = sqlx::query_scalar!(
-        r#"select count(*) as "n!" from matches where division_id = $1 and kind = 'playoff' and playoff_round > $2"#,
-        m.division_id,
-        round
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    if next > 0 && current_winner(conn, match_id, m).await? != Some(new_winner) {
+    let (MatchKind::Playoff, Some(round), Some(position)) = (m.kind, m.playoff_round, m.playoff_position) else {
+        return Ok(());
+    };
+    if current_winner(conn, match_id, m).await? != Some(new_winner)
+        && crate::playoffs::has_next_match(conn, m.division_id, round, position).await?
+    {
         return Err(Error::InvalidTransition(
-            "le tour suivant des playoffs existe déjà : le vainqueur ne peut plus changer".into(),
+            "le match du tour suivant des playoffs existe déjà : le vainqueur ne peut plus changer".into(),
         ));
     }
     Ok(())

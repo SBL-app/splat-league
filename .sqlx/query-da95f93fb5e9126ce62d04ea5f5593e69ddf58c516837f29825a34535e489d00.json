@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update divisions set playoff_teams = $2 where id = $1",
+  "query": "update season_teams set playoff_seed = $2 where id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "7bcc04525b5a6d62b74a505631bb4d44bd1efe10761713b171c4ca3ba5d0956e"
+  "hash": "da95f93fb5e9126ce62d04ea5f5593e69ddf58c516837f29825a34535e489d00"
 }

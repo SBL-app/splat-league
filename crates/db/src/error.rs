@@ -206,7 +206,7 @@ pub enum Error {
     #[error("ce défi n'est plus en attente")]
     ChallengeNotPending,
 
-    #[error("playoffs : {0:?}")]
+    #[error(transparent)]
     Playoffs(PlayoffsError),
     #[error("import : {0}")]
     Import(String),
@@ -214,15 +214,23 @@ pub enum Error {
     Crypto,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PlayoffsError {
+    #[error("les playoffs se jouent à 4, 6 ou 8 équipes")]
     InvalidSize,
+    #[error("la division n'a pas assez d'équipes pour ces playoffs")]
     NotEnoughTeams,
+    #[error("une égalité à la limite de qualification n'est pas tranchée : un match de départage est nécessaire")]
     UnresolvedTie,
+    #[error("la saison n'est pas en cours")]
     SeasonNotRunning,
+    #[error("cette division n'a pas de playoffs")]
     Disabled,
+    #[error("les playoffs de cette division ont déjà démarré")]
     AlreadyStarted,
-    RegularSeasonNotOver,
+    /// Matchs restants.
+    #[error("il reste {0} match(s) de phase régulière à terminer")]
+    RegularSeasonNotOver(usize),
 }
 
 impl From<splat_core::playoffs::PlayoffError> for Error {

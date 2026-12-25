@@ -36,7 +36,6 @@ Durée indicative : une demi-journée, plus l'installation.
   la saison de recette, si bien que pour le site et pour le bot le temps a passé. Les colonnes concernées sont listées
   dans `crates/recette/src/lib.rs` : `DECALEES` (décalées à la seconde), `RECALEES` (les premiers lundis de `seasons`,
   recalés par semaines entières) et `EXCLUES`. Un test vérifie que chaque colonne de date du schéma figure dans l'une des trois.
-  Les semaines de playoffs sont calculées depuis `first_monday` : voir 8.13.
 - **Joueurs fictifs** : leurs snowflakes Discord sont inférieurs à 2^22, `1000011` par exemple. Un tel identifiant
   correspond à un horodatage nul, donc à aucun compte réel. Le bot échoue à les inviter dans les fils ou à leur écrire en
   privé. Ces échecs sont journalisés et ne bloquent rien, et la recette le vérifie.
@@ -407,23 +406,19 @@ Reprenez la liste des écarts acceptés de #55. Pour chacun, notez s'il est **li
 
 ### 8.13 Facultatif : playoffs
 
-Les playoffs ne figurent pas dans la liste de #95, cette étape est donc facultative. Elle a toutefois une contrainte
-propre à la recette. `start_playoffs` (`crates/db/src/playoffs.rs`) place les semaines de playoffs à partir de
-`seasons.first_monday`, et non après la dernière semaine existante. `avancer` recale `first_monday` par semaines
-entières. Si le décalage cumulé n'est pas un multiple de 7 jours (c'est le cas dès qu'on a utilisé `--semaine` ou
-`--heures`), des playoffs lancées telles quelles seraient décalées d'autant par rapport au calendrier. `avancer` le
-signale à chaque appel (« Attention : … décalage cumulé non multiple de 7 jours »).
+Règles : `SPEC.md` §6 et §10. Les semaines de playoffs suivent la dernière semaine de la division et commencent un vrai
+lundi, quel que soit le décalage cumulé d'`avancer`.
 
-1. **[Site]** Avant la fin de la saison régulière, activez les playoffs de la D1 (top 2 ou 4), sans égalité à la
-   limite du top N.
-2. Une fois tous les matchs de la D1 terminés, rattrapage compris : **[Outil]** `recette avancer --realigner oui`.
-   Le décalage peut aller jusqu'à 7 jours, mais plus aucun match de la D1 n'est en jeu à ce moment.
-   **Constater** : plus aucun avertissement.
-3. **[Site]** Lancez les playoffs de la D1. **Constater** : la semaine « Playoffs » commence juste après la fin du
-   rattrapage (page de la division, `recette matchs`).
-4. **[Outil]** `recette avancer --semaine <index de la semaine de playoffs>`, puis jouez les matchs. Si votre équipe
+1. **[Site]** À la création de la D1, ou plus tard dans **Admin → Saisons → la saison**, choisissez le nombre d'équipes
+   (4, 6 ou 8) et le format. **Constater** : l'arbre s'affiche déjà sur la page de la division, places à déterminer.
+2. Tant qu'il reste un match de phase régulière, ou une égalité à la limite de qualification, le bouton « Démarrer les
+   playoffs » est inactif et la page dit pourquoi.
+3. **[Site]** Tous les matchs de la D1 terminés, démarrez les playoffs. **Constater** : les dates annoncées dans la
+   fenêtre de confirmation, puis les premiers matchs dans l'arbre.
+4. **[Site]** Configurez les cartes des semaines de playoffs (« Semaines »).
+5. **[Outil]** `recette avancer --semaine <index de la semaine de playoffs>`, puis jouez les matchs. Si votre équipe
    est qualifiée, faites les étapes 8.5 et 8.6 ; sinon, `recette jouer`. **Constater** : annonce « Playoffs », fils,
-   tour suivant créé jusqu'à la finale.
+   matchs suivants créés jusqu'à la finale, classement de la division qui suit les playoffs (site et `/classement`).
 
 ## 9. Pré-saison pas à pas (#219)
 
