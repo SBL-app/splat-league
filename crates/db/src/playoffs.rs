@@ -31,6 +31,14 @@ impl BracketState {
     pub fn started(&self) -> bool {
         self.match_ids.iter().any(Option::is_some)
     }
+
+    /// Tour en cours : (numéro, matchs conclus, matchs du tour) ; `None` avant le démarrage et une fois tout joué.
+    pub fn progress(&self) -> Option<(i32, usize, usize)> {
+        let round = self.bracket.current_round(&self.played).filter(|_| self.started())?;
+        let slots = || (0..self.played.len()).filter(|&i| self.bracket.slots[i].round == round);
+        let done = slots().filter(|&i| self.played[i].as_ref().is_some_and(|m| m.winner.is_some())).count();
+        Some((round, done, slots().count()))
+    }
 }
 
 /// `None` si la division n'a pas de playoffs.
@@ -235,10 +243,21 @@ pub(crate) async fn create_weeks_and_matches(conn: &mut PgConnection, division_i
 }
 
 /// Crée les matchs manquants dont les deux équipes sont connues, chacun dans la semaine de son tour. Dans un tournoi, les
-/// matchs s'enchaînent : chacun est planifié d'office, à l'heure de début ou, ensuite, dès sa création.
+/// tours s'enchaînent : les matchs d'un tour se créent ensemble, une fois tous ceux du tour précédent conclus, et sont
+/// planifiés d'office, à l'heure de début ou, ensuite, dès leur création.
 async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Result<usize> {
     let Some(state) = bracket_state_on(&mut *conn, division_id).await? else { return Ok(0) };
-    let new = state.bracket.to_create(&state.seeds, &state.played);
+    let tournament = sqlx::query_scalar!(
+        r#"select s.kind = 'tournament' as "t!" from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
+        division_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut new = state.bracket.to_create(&state.seeds, &state.played);
+    if tournament {
+        let current = state.bracket.current_round(&state.played);
+        new.retain(|(i, _)| Some(state.bracket.slots[*i].round) == current);
+    }
     if new.is_empty() {
         return Ok(0);
     }

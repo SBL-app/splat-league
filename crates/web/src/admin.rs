@@ -7,14 +7,14 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
-use splat_core::playoffs::{Bracket, PLAYOFF_SIZES, Part, PlayoffConfig, PlayoffFormat, TOURNAMENT_MIN};
+use splat_core::playoffs::{Bracket, PLAYOFF_SIZES, PickbanFrom, PlayoffConfig, PlayoffFormat, TOURNAMENT_MIN};
 use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
 use splat_db::playoffs::{self, PlayoffsStatus};
 use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::teams;
-use splat_db::tournament::{self, TournamentSetup};
+use splat_db::tournament::{self, TournamentSettings, TournamentSetup};
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
 use splat_db::{DivisionKind, Error, League, PlayoffsError, SeasonKind, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
@@ -384,6 +384,10 @@ struct SetupView {
     playing: usize,
     exempt: usize,
     min: usize,
+    /// Choix de la phase : (code, libellé, retenu).
+    pickban: Vec<(&'static str, &'static str, bool)>,
+    /// Matchs du premier tour en pick/ban.
+    pickban_title: Option<String>,
     /// `None` s'il n'y a pas assez d'équipes pour démarrer.
     rounds: Option<i32>,
     /// Début effectif d'un démarrage maintenant.
@@ -414,6 +418,8 @@ impl SetupView {
             names,
             exempt: s.exempt,
             min: TOURNAMENT_MIN,
+            pickban: PickbanFrom::ALL.map(|p| (p.code(), p.label(), s.pickban_from == Some(p))).to_vec(),
+            pickban_title: s.pickban_title(),
             rounds: s.rounds,
             starts: crate::public::fmt_datetime(&splat_db::ts(s.starts_at), tz),
             starts_input: input_value(saved, tz),
@@ -426,6 +432,8 @@ impl SetupView {
 #[template(path = "admin/tournament.html")]
 struct TournamentPage {
     user: Option<Viewer>,
+    /// Tour en cours, une fois démarré.
+    progress: Option<String>,
     overview: SeasonOverview,
     /// Division unique, qui porte l'arbre.
     d: DivisionView,
@@ -578,7 +586,12 @@ async fn season_page(
         let setup = tournament::tournament_setup(&state.db, overview.season.id, jiff::Timestamp::now()).await?;
         let setup = setup.map(|s| SetupView::new(s, starts_at.to_jiff(), &tz));
         let steps = season_steps(overview.season.status, None, "");
-        return Ok(page(status, &TournamentPage { user: Some(user), overview, d, starts, setup, transitions, steps, error }));
+        let bracket = playoffs::bracket_state(&state.db, d.o.division.id).await?;
+        let progress = bracket.as_ref().and_then(crate::bracket::progress);
+        return Ok(page(
+            status,
+            &TournamentPage { user: Some(user), progress, overview, d, starts, setup, transitions, steps, error },
+        ));
     }
     let preseason = preseason_view(state, &overview).await?;
     let today = jiff::Timestamp::now().to_zoned_datetime(tz).date().to_string();
@@ -676,14 +689,18 @@ pub async fn tournament_post(
         let e = Some((MISSING_START.to_string(), None));
         return season_page(&state, user, &id, SeasonQuery::default(), e).await;
     };
+    let pickban_from = match get("pickban_from").unwrap_or_default() {
+        "" => None,
+        code => Some(PickbanFrom::parse(code).ok_or_else(|| AppError::status(StatusCode::BAD_REQUEST, "Phase inconnue"))?),
+    };
+    let settings = TournamentSettings { starts_at, format, pickban_from };
     let seeds: Result<Vec<(Uuid, usize)>, std::num::ParseIntError> =
         fields.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).map(|(id, v)| Ok((id, v.trim().parse()?))).collect();
     let Ok(seeds) = seeds else {
         let e = Some(("Les places sont des nombres entiers.".to_string(), None));
         return season_page(&state, user, &id, SeasonQuery::default(), e).await;
     };
-    outcome(&state, user, &id, None, tournament::save_tournament_setup(&state.db, sid, starts_at, format, &reorder(&seeds)).await)
-        .await
+    outcome(&state, user, &id, None, tournament::save_tournament_setup(&state.db, sid, settings, &reorder(&seeds)).await).await
 }
 
 /// Champs de `admin/playoff_fields.html`.
@@ -914,7 +931,8 @@ struct WeekRow {
     state: &'static str,
     /// Semaine régulière à venir, non configurée.
     warn: bool,
-    /// Tournoi : matchs du tour (« Demi-finales ; arbre perdant : tour 1 »).
+    pickban: bool,
+    /// Tournoi : matchs du tour (« Demi-finales · Arbre perdant : tour 1 »).
     matches: String,
 }
 
@@ -953,6 +971,7 @@ pub async fn semaines(
                 WeekConfigState::Missing => "à faire",
             },
             warn: w.kind == WeekKind::Regular && w.state != WeekConfigState::Configured && w.ends_at.to_jiff() > now,
+            pickban: matches!(w.config, Some(WeekConfig::Pickban { .. })),
             matches: round_matches(bracket.as_ref(), w.index),
         })
         .collect();
@@ -970,18 +989,7 @@ async fn tournament_bracket(state: &AppState, overview: &SeasonOverview) -> Resu
 }
 
 fn round_matches(bracket: Option<&Bracket>, round: i32) -> String {
-    let Some(b) = bracket else { return String::new() };
-    let mut titles: Vec<String> = vec![];
-    for (i, s) in b.slots.iter().enumerate().filter(|(_, s)| s.round == round) {
-        let title = match b.title(i) {
-            t if s.part == Part::Losers && t.starts_with("Tour") => format!("Arbre perdant : {}", t.to_lowercase()),
-            t => t,
-        };
-        if !titles.contains(&title) {
-            titles.push(title);
-        }
-    }
-    titles.join(" · ")
+    bracket.map(|b| b.round_title(round)).unwrap_or_default()
 }
 
 fn week_kind_label(k: WeekKind, season: SeasonKind) -> &'static str {
@@ -1205,6 +1213,7 @@ async fn semaine_page(
         kind: week_kind_label(current.kind, overview.season.kind),
         state: "",
         warn: false,
+        pickban: form.pickban,
         matches: round_matches(tournament_bracket(state, &overview).await?.as_ref(), index),
     };
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };

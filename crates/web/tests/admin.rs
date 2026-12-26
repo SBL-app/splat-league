@@ -896,7 +896,7 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
     let seeds = |last: &str| {
         let places = ["1", "2", "3", "4", last, "6"];
         let fields: Vec<String> = teams.iter().zip(places).map(|(t, p)| format!("{t}={p}")).collect();
-        format!("starts_at=2099-01-11T10:30&playoff_format=single&{}", fields.join("&"))
+        format!("starts_at=2099-01-11T10:30&playoff_format=single&pickban_from=final&{}", fields.join("&"))
     };
     let save = format!("{page}/tournoi");
     assert_eq!(c.post(&save, &c.staff, &seeds("1")).await.0, StatusCode::FORBIDDEN);
@@ -912,11 +912,17 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
 
     assert_eq!(c.post(&format!("{page}/statut"), &c.staff, "to=running").await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.post(&format!("{page}/statut"), &c.admin, "to=running").await.0, StatusCode::SEE_OTHER);
-    assert_eq!((c.count("weeks").await, c.count("matches").await), (3, 2), "Charlie-Delta et Alpha-Bravo");
+    assert_eq!((c.count("weeks").await, c.count("matches").await), (3, 1), "Charlie-Delta ; Alpha-Bravo attend la fin du tour");
     let (_, html) = c.get(&page, &c.admin).await;
     assert!(html.contains("5 équipes, élimination simple") && !html.contains(&save), "{html}");
     let (_, html) = c.get(&format!("{page}/semaines"), &c.admin).await;
-    assert!(html.contains("Configuration des matchs") && html.contains("Demi-finales") && html.contains("configurée"), "{html}");
+    assert!(
+        html.contains("Configuration des matchs")
+            && html.contains("Demi-finales")
+            && html.contains("configurée")
+            && html.matches("<td>Pick/ban</td>").count() == 1,
+        "{html}"
+    );
     let (_, html) = c.get(&format!("{page}/cloture"), &c.admin).await;
     assert!(html.contains("Clore le tournoi") && !html.contains("Clore la saison"), "{html}");
 
@@ -924,6 +930,10 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
     assert_eq!(st, StatusCode::SEE_OTHER);
     let (_, html) = c.get(&bracket, "").await;
     assert!(html.contains("Début : dim. 11/01 à 10:30.") && !html.contains("du dim."), "{html}");
+    assert!(html.contains("attend le tour 1") && !html.contains("Tour 1 en cours"), "pas commencé : {html}");
+    sqlx::query("update weeks set starts_at = now()").execute(&c.db).await.unwrap();
+    let (_, html) = c.get(&bracket, "").await;
+    assert!(html.contains("Tour 1 en cours (Premier tour). Matchs joués : 0 sur 1."), "{html}");
     assert!(html.contains("Arbre du tournoi") && html.contains("Coupe</h1>") && html.contains("Vainqueur match 1"), "{html}");
     assert!(!html.contains("Playoffs") && !html.contains("phase régulière") && !html.contains("Foxtrot"), "{html}");
     let m: Uuid = sqlx::query_scalar("select id from matches where playoff_round = 1").fetch_one(&c.db).await.unwrap();

@@ -43,7 +43,7 @@ pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Sea
     sqlx::query_as!(
         Season,
         r#"select id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
-                  starts_at as "starts_at: _", catchup_weeks, created_at as "created_at: _"
+                  starts_at as "starts_at: _", pickban_from, catchup_weeks, created_at as "created_at: _"
            from seasons where id = $1"#,
         id
     )
@@ -223,7 +223,7 @@ pub async fn create_season(
                                 preseason_rounds, preseason_first_monday, preseason_required)
            values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
            returning id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
-                     starts_at as "starts_at: _", catchup_weeks, created_at as "created_at: _""#,
+                     starts_at as "starts_at: _", pickban_from, catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,

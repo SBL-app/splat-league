@@ -401,4 +401,25 @@ async fn tournoi_match_suivant_annonce_aussitot(db: PgPool) {
     assert_eq!(fake.log.lock().unwrap().threads.len(), opened + 1);
     let posts = fake.log.lock().unwrap().posts.clone();
     assert!(posts.iter().any(|p| p.1.contains("Tour 1") && !p.1.contains("emaine")), "{posts:?}");
+    // Tour suivant : « vous pouvez commencer », capitaines mentionnés dans leur fil.
+    sqlx::query("update roster_entries set is_captain = true where user_id = (select id from users where discord_id = '11')")
+        .execute(&w.db)
+        .await
+        .unwrap();
+    sqlx::query("update weeks set starts_at = '2027-01-04T13:00:00Z' where id = $1")
+        .bind(w.weeks[1])
+        .execute(&w.db)
+        .await
+        .unwrap();
+    sqlx::query("update matches set week_id = $1, discord_thread_id = null where id = $2")
+        .bind(w.weeks[1])
+        .bind(w.m)
+        .execute(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(tour("2027-01-04T15:00:00Z").await, 1);
+    let posts = fake.log.lock().unwrap().posts.clone();
+    let ready = |p: &&(String, String)| p.1.contains("Tour 2") && p.1.contains("vous pouvez commencer");
+    assert!(posts.iter().filter(ready).any(|p| p.0 != "800" && p.1.starts_with("<@11>")), "{posts:?}");
+    assert!(posts.iter().filter(ready).any(|p| p.0 == "800"), "annonce dans le salon : {posts:?}");
 }

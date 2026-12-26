@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select w.id as week_id, w.division_id, w.index,\n                  w.kind as \"kind: _\", s.kind = 'tournament' as \"tournament!\", w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone, w.map_mode as \"map_mode: _\",\n                  (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id\n                   join teams t on t.id = st.team_id where b.week_id = w.id limit 1) as rest,\n                  (select a.message_id from week_announcements a where a.week_id = w.id and a.match_id is null) as rest_message_id\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where case when $2::uuid is not null then w.id = $2 else w.ends_at >= $1\n             and case d.kind when 'division' then s.status = 'running'\n                                  and w.starts_at - case when s.kind = 'tournament' then interval '1 hour' else interval '0' end <= $1\n                             else s.status in ('registration', 'running') and w.published_at is not null end\n             and ((w.announced_at is null and s.kind = 'season')\n                  or exists (select 1 from matches m where m.week_id = w.id and match_visible(m)\n                               and m.preseason_origin is distinct from 'free'\n                               and (m.discord_thread_id is null\n                                    or not exists (select 1 from week_announcements a where a.week_id = w.id and a.match_id = m.id)))) end\n           order by w.starts_at, w.division_id, w.index",
+  "query": "select w.id as week_id, w.division_id, w.index,\n                  w.kind as \"kind: _\", s.kind = 'tournament' as \"tournament!\",\n                  null::text as round_title, w.starts_at as \"starts_at: Ts\",\n                  w.ends_at as \"ends_at: Ts\", d.weekly_channel_id,\n                  (w.announced_at is not null) as \"announced!\", o.timezone, w.map_mode as \"map_mode: _\",\n                  (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id\n                   join teams t on t.id = st.team_id where b.week_id = w.id limit 1) as rest,\n                  (select a.message_id from week_announcements a where a.week_id = w.id and a.match_id is null) as rest_message_id\n           from weeks w\n           join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           join organizations o on o.id = w.organization_id\n           where case when $2::uuid is not null then w.id = $2 else w.ends_at >= $1\n             and case d.kind when 'division' then s.status = 'running'\n                                  and w.starts_at - case when s.kind = 'tournament' then interval '1 hour' else interval '0' end <= $1\n                             else s.status in ('registration', 'running') and w.published_at is not null end\n             and ((w.announced_at is null and s.kind = 'season')\n                  or exists (select 1 from matches m where m.week_id = w.id and match_visible(m)\n                               and m.preseason_origin is distinct from 'free'\n                               and (m.discord_thread_id is null\n                                    or not exists (select 1 from week_announcements a where a.week_id = w.id and a.match_id = m.id)))) end\n           order by w.starts_at, w.division_id, w.index",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,12 @@
       },
       {
         "ordinal": 5,
+        "name": "round_title",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "starts_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
@@ -78,7 +84,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "ends_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
@@ -89,7 +95,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "weekly_channel_id",
         "type_info": "Text",
         "origin": {
@@ -100,13 +106,13 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "announced!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "timezone",
         "type_info": "Text",
         "origin": {
@@ -117,7 +123,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "map_mode: _",
         "type_info": {
           "Custom": {
@@ -138,13 +144,13 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "rest",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "rest_message_id",
         "type_info": "Text",
         "origin": "Expression"
@@ -162,6 +168,7 @@
       false,
       false,
       null,
+      null,
       false,
       false,
       true,
@@ -172,5 +179,5 @@
       null
     ]
   },
-  "hash": "2d882f1aea04a6863d35154b36bafc5fe2a510c1b8f1f0efdfe8fc59e691621e"
+  "hash": "54587414c47ce36d954ba32531a8a64d097e4a9cf46f7ed201767fa5774720ac"
 }

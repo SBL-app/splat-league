@@ -3,7 +3,7 @@
 {% call ui::card(class="match-slots") %}
 <h2>Planification</h2>
 {% if sec.tournament %}
-<p>Les matchs du tournoi s'enchaînent : jouez dès que les deux équipes sont prêtes, puis saisissez le score sans attendre.</p>
+<p>Le tour est ouvert : vous pouvez jouer. Le suivant commence quand tous les matchs de celui-ci sont joués, alors saisissez le score sans attendre.</p>
 {% else %}
 <p>{% if sec.free %}Match libre, à jouer pendant la pré-saison{% else %}Semaine du match{% endif %} : {{ sec.week }} (heure de l'organisation).</p>
 {% if sec.slots.is_empty() %}

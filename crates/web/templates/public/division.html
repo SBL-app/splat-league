@@ -13,6 +13,7 @@
 {% if let Some(t) = playoffs %}
 <h2>{% if tournament %}Arbre{% else %}Playoffs{% endif %}</h2>
 <p>{{ t.summary }}</p>
+{% if let Some(p) = progress %}<p class="notice" role="status">{{ p }}</p>{% endif %}
 {% include "public/bracket.html" %}
 {% if !final_rows.is_empty() %}
 {% call data::table(caption=final_caption) %}

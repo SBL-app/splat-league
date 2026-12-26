@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,\n                                preseason_rounds, preseason_first_monday, preseason_required)\n           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)\n           returning id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                     starts_at as \"starts_at: _\", catchup_weeks, created_at as \"created_at: _\"",
+  "query": "select id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                  starts_at as \"starts_at: _\", pickban_from, catchup_weeks, created_at as \"created_at: _\"\n           from seasons where id = $1",
   "describe": {
     "columns": [
       {
@@ -115,6 +115,17 @@
       },
       {
         "ordinal": 8,
+        "name": "pickban_from",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "pickban_from"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "catchup_weeks",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "created_at: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -138,12 +149,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Date",
-        "Int4",
-        "Int4"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -155,9 +161,10 @@
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "5a691101ae4a4deaea909809b8c2975c8330e24440d7baa028da1e8a68ff84b5"
+  "hash": "bea379296170a390605c73e6b4faf0dc574d078c47075acfc5b9e1d9287415b1"
 }

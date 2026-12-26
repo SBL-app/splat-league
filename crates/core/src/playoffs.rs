@@ -53,6 +53,46 @@ impl PlayoffFormat {
     }
 }
 
+/// Phase d'un tournoi à partir de laquelle les matchs se jouent en pick/ban.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickbanFrom {
+    All,
+    Eighths,
+    Quarters,
+    Semis,
+    /// Dernier tour seulement.
+    Final,
+}
+
+impl PickbanFrom {
+    pub const ALL: [PickbanFrom; 5] =
+        [PickbanFrom::Final, PickbanFrom::Semis, PickbanFrom::Quarters, PickbanFrom::Eighths, PickbanFrom::All];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            PickbanFrom::All => "all",
+            PickbanFrom::Eighths => "eighths",
+            PickbanFrom::Quarters => "quarters",
+            PickbanFrom::Semis => "semis",
+            PickbanFrom::Final => "final",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PickbanFrom::All => "Tous les matchs",
+            PickbanFrom::Eighths => "À partir des huitièmes de finale",
+            PickbanFrom::Quarters => "À partir des quarts de finale",
+            PickbanFrom::Semis => "À partir des demi-finales",
+            PickbanFrom::Final => "Finale seulement",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.code() == code)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayoffConfig {
     pub teams: usize,
@@ -229,6 +269,45 @@ impl Bracket {
 
     pub fn is_double(&self) -> bool {
         self.double
+    }
+
+    /// Premier tour en pick/ban. En élimination double, l'arbre perdant suit le tour de l'arbre gagnant ; une phase que le
+    /// tableau n'a pas revient à tous les matchs.
+    pub fn pickban_round(&self, from: PickbanFrom) -> i32 {
+        // Tour où l'arbre gagnant se réduit à un match : la finale, ou celle de l'arbre gagnant.
+        let last = if self.double {
+            self.slots.iter().filter(|s| s.part == Part::Main).map(|s| s.round).max().unwrap_or(1)
+        } else {
+            self.rounds()
+        };
+        match from {
+            PickbanFrom::Final => self.rounds(),
+            PickbanFrom::Semis => (last - 1).max(1),
+            PickbanFrom::Quarters => (last - 2).max(1),
+            PickbanFrom::Eighths => (last - 3).max(1),
+            PickbanFrom::All => 1,
+        }
+    }
+
+    /// Premier tour dont un match n'est pas conclu ; `None` une fois tout joué.
+    pub fn current_round<T>(&self, played: &[Option<PlayoffMatch<T>>]) -> Option<i32> {
+        let open = |i: usize| played.get(i).and_then(Option::as_ref).is_none_or(|m| m.winner.is_none());
+        (0..self.slots.len()).filter(|&i| open(i)).map(|i| self.slots[i].round).min()
+    }
+
+    /// Matchs d'un tour, les deux arbres confondus : « Demi-finales · Arbre perdant : tour 1 ».
+    pub fn round_title(&self, round: i32) -> String {
+        let mut titles: Vec<String> = vec![];
+        for (i, s) in self.slots.iter().enumerate().filter(|(_, s)| s.round == round) {
+            let title = match self.title(i) {
+                t if s.part == Part::Losers && t.starts_with("Tour") => format!("Arbre perdant : {}", t.to_lowercase()),
+                t => t,
+            };
+            if !titles.contains(&title) {
+                titles.push(title);
+            }
+        }
+        titles.join(" · ")
     }
 
     pub fn find(&self, round: i32, position: i32) -> Option<usize> {
@@ -569,6 +648,29 @@ mod tests {
         let double = titles(8, Double);
         assert_eq!([&double[0], &double[4], &double[6]], ["Quarts de finale", "Demi-finales", "Finale de l'arbre gagnant"]);
         assert_eq!(double[7..], ["Tour 1", "Tour 1", "Tour 2", "Tour 2", "Tour 3", "Finale de l'arbre perdant", "Grande finale"]);
+    }
+
+    #[test]
+    fn pick_ban_par_phase_et_tour_courant() {
+        let rounds = |n, f| PickbanFrom::ALL.map(|p| bracket(n, f).pickban_round(p));
+        assert_eq!(rounds(16, Single), [4, 3, 2, 1, 1]);
+        assert_eq!(rounds(5, Single), [3, 2, 1, 1, 1]);
+        assert_eq!(rounds(3, Single), [2, 1, 1, 1, 1]);
+        assert_eq!(rounds(8, Double), [6, 2, 1, 1, 1], "demi-finales de l'arbre gagnant au 2e tour");
+        assert!(PickbanFrom::ALL.iter().all(|p| PickbanFrom::parse(p.code()) == Some(*p)));
+
+        let b = bracket(4, Single);
+        let m = |home, away, winner| Some(PlayoffMatch { pairing: Pairing { home, away }, winner });
+        assert_eq!(b.current_round::<i32>(&[None, None, None]), Some(1));
+        assert_eq!(
+            b.current_round(&[m(1, 4, Some(Side::A)), m(2, 3, None), None]),
+            Some(1),
+            "l'autre demi-finale se joue encore"
+        );
+        let semis = [m(1, 4, Some(Side::A)), m(2, 3, Some(Side::A))];
+        assert_eq!(b.current_round(&[semis[0].clone(), semis[1].clone(), None]), Some(2));
+        assert_eq!(b.current_round(&[semis[0].clone(), semis[1].clone(), m(1, 2, Some(Side::B))]), None);
+        assert_eq!(bracket(8, Double).round_title(2), "Demi-finales · Arbre perdant : tour 1");
     }
 
     #[test]

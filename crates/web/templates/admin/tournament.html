@@ -30,12 +30,13 @@
   {% if s.exempt > 0 %}<li>Exemptées du premier tour : {{ s.names[..s.exempt].join(", ") }}.</li>{% endif %}
   {% if s.playing < s.rows.len() %}<li><strong>{{ s.rows.len() - s.playing }} équipe(s) de moins de 4 joueurs ne participeront pas.</strong></li>{% endif %}
   <li>{{ rounds }} tours, joués à la suite. Début : {{ s.starts }}.</li>
-  <li>Les cartes de chaque tour sont tirées au hasard. Tu peux les changer dans « Configuration des matchs ».</li>
+  <li>Un tour commence quand tous les matchs du précédent sont joués.</li>
+  <li>{% if let Some(p) = s.pickban_title %}Pick/ban à partir de : {{ p }}. Avant, cartes{% else %}Cartes{% endif %} imposées, tirées au hasard. Tu peux tout changer dans « Configuration des matchs ».</li>
   <li>Les inscriptions d'équipes sont closes.</li>
-  <li>Le bot ouvre les fils Discord une heure avant le début, puis dès qu'un match est connu.</li>
+  <li>Le bot ouvre les fils du premier tour une heure avant le début, puis ceux de chaque tour dès qu'il peut commencer.</li>
 </ul>
 <p><strong>Encore possible ensuite</strong></p>
-<ul><li>Changer les cartes d'un tour tant qu'aucun de ses matchs n'a commencé.</li></ul>
+<ul><li>Changer les cartes ou le pick/ban d'un tour tant qu'aucun de ses matchs n'a commencé.</li></ul>
 <p><strong>Plus possible</strong></p>
 <ul>
   <li>Revenir aux inscriptions ou au brouillon.</li>
@@ -59,6 +60,10 @@
         <option value="single"{% if !s.format.double %} selected{% endif %}>Élimination simple</option>
       </select></label>
       <label class="check playoff-single"><input type="checkbox" name="third_place" value="1"{% if s.format.third_place %} checked{% endif %}> Match pour la 3e place</label>
+      <label>Pick/ban <select name="pickban_from">
+        <option value="">Jamais : cartes imposées</option>
+        {% for (code, label, selected) in s.pickban %}<option value="{{ code }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
     </div>
     <div class="tournament-seeds">
     {% if s.rows.is_empty() %}<p>Aucune équipe inscrite pour l'instant.</p>{% else %}
@@ -81,6 +86,7 @@
   </form>
 </section>
 {% else %}
+{% if let Some(p) = progress %}<p class="notice" role="status">{{ p }}</p>{% endif %}
 <p>{{ d.o.team_count }} équipes, élimination {% if d.playoffs.double %}double{% else %}simple{% endif %}. <a href="/divisions/{{ div }}">Voir l'arbre</a>{% if overview.season.status == splat_db::SeasonStatus::Running %} · <a href="/admin/saisons/{{ sid }}/semaines">Configurer les matchs</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clore le tournoi</a>{% endif %}</p>
 {% endif %}
 

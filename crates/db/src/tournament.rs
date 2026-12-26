@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp};
-use splat_core::playoffs::{Bracket, PlayoffConfig, PlayoffFormat};
+use splat_core::playoffs::{Bracket, PickbanFrom, PlayoffConfig, PlayoffFormat};
 use splat_core::roster::meets_roster_minimum;
 use splat_core::time::WeekBounds;
 use sqlx::PgConnection;
@@ -91,6 +91,8 @@ pub struct TournamentSetup {
     pub teams: Vec<TournamentTeam>,
     /// Heure de début, ou maintenant si elle est passée.
     pub starts_at: Timestamp,
+    /// Phase à partir de laquelle on joue en pick/ban ; `None` : jamais.
+    pub pickban_from: Option<PickbanFrom>,
     /// Nombre de tours ; `None` s'il n'y a pas assez d'équipes pour démarrer.
     pub rounds: Option<i32>,
     /// Équipes exemptées du premier tour (les premières de la liste).
@@ -100,6 +102,12 @@ pub struct TournamentSetup {
 impl TournamentSetup {
     pub fn eligible(&self) -> impl Iterator<Item = &TournamentTeam> {
         self.teams.iter().filter(|t| t.eligible())
+    }
+
+    /// Matchs du premier tour en pick/ban, si le tournoi peut démarrer.
+    pub fn pickban_title(&self) -> Option<String> {
+        let bracket = Bracket::new(self.config()).ok()?;
+        Some(bracket.round_title(bracket.pickban_round(self.pickban_from?)))
     }
 
     fn config(&self) -> PlayoffConfig {
@@ -137,6 +145,7 @@ async fn setup_on(conn: &mut PgConnection, season: &Season, now: Timestamp) -> R
         format: PlayoffFormat::parse(&division.playoff_format).unwrap_or(PlayoffFormat::Double),
         teams: teams.into_iter().map(|t| t.1).collect(),
         starts_at: season.starts_at.map_or(now, |t| t.to_jiff().max(now)),
+        pickban_from: season.pickban_from.as_deref().and_then(PickbanFrom::parse),
         rounds: None,
         exempt: 0,
     };
@@ -166,14 +175,18 @@ fn ensure_not_started(season: &Season) -> Result<()> {
     }
 }
 
-/// Heure de début, format et têtes de série, la meilleure d'abord. Une équipe absente d'`order` (inscrite entre-temps) passe à la suite.
-pub async fn save_tournament_setup(
-    db: &Db,
-    season_id: Uuid,
-    starts_at: Timestamp,
-    format: PlayoffFormat,
-    order: &[Uuid],
-) -> Result<()> {
+/// Réglages d'un tournoi, modifiables jusqu'au démarrage.
+#[derive(Debug, Clone, Copy)]
+pub struct TournamentSettings {
+    pub starts_at: Timestamp,
+    pub format: PlayoffFormat,
+    /// `None` : cartes imposées partout.
+    pub pickban_from: Option<PickbanFrom>,
+}
+
+/// Réglages et têtes de série, la meilleure d'abord. Une équipe absente d'`order` (inscrite entre-temps) passe à la suite.
+pub async fn save_tournament_setup(db: &Db, season_id: Uuid, settings: TournamentSettings, order: &[Uuid]) -> Result<()> {
+    let TournamentSettings { starts_at, format, pickban_from } = settings;
     if order.iter().collect::<HashSet<_>>().len() != order.len() {
         return Err(Error::InvalidSetting("une équipe figure deux fois dans les têtes de série".into()));
     }
@@ -193,15 +206,21 @@ pub async fn save_tournament_setup(
         .await?;
     write_format(&mut tx, division, format).await?;
     let day = local_day(&mut tx, season.organization_id, starts_at).await?;
-    sqlx::query!("update seasons set starts_at = $2, first_monday = $3 where id = $1", season_id, ts(starts_at) as _, day as _)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "update seasons set starts_at = $2, first_monday = $3, pickban_from = $4 where id = $1",
+        season_id,
+        ts(starts_at) as _,
+        day as _,
+        pickban_from.map(PickbanFrom::code)
+    )
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Démarrage par un admin, pendant les inscriptions : les ferme, fige les têtes de série et crée les tours, avec des
-/// cartes tirées au hasard, et les matchs dont les équipes sont connues. Une équipe de moins de 4 joueurs ne participe pas.
+/// Démarrage par un admin, pendant les inscriptions : les ferme, fige les têtes de série et crée les tours, déjà
+/// configurés ([`draw_week_config`]), et les matchs du premier. Une équipe de moins de 4 joueurs ne participe pas.
 /// Renvoie (tours, matchs).
 pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Result<(usize, usize)> {
     let mut tx = db.begin().await?;
@@ -230,8 +249,12 @@ pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Resul
     .await?;
     write_config(&mut tx, setup.division_id, Some(setup.config())).await?;
     let created = create_weeks_and_matches(&mut tx, setup.division_id, &weeks).await?;
-    for id in sqlx::query_scalar!("select id from weeks where division_id = $1", setup.division_id).fetch_all(&mut *tx).await? {
-        draw_week_config(&mut tx, id).await?;
+    let bracket = Bracket::new(setup.config())?;
+    let pickban = setup.pickban_from.map(|p| bracket.pickban_round(p));
+    let rounds =
+        sqlx::query!("select id, index from weeks where division_id = $1", setup.division_id).fetch_all(&mut *tx).await?;
+    for r in rounds {
+        draw_week_config(&mut tx, r.id, pickban.is_some_and(|first| r.index >= first)).await?;
     }
     sqlx::query!("update seasons set status = 'running' where id = $1", season_id).execute(&mut *tx).await?;
     tx.commit().await?;

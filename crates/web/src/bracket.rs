@@ -81,6 +81,14 @@ fn summary(state: &BracketState) -> String {
     format!("{} équipes, {rule}.", state.config.teams)
 }
 
+/// « Tour 2 en cours (Demi-finales). Matchs joués : 1 sur 2. »
+pub fn progress(state: &BracketState) -> Option<String> {
+    let (round, done, total) = state.progress()?;
+    let title = state.bracket.round_title(round);
+    let next = if round < state.bracket.rounds() { " Le tour suivant commence quand tous sont joués." } else { "" };
+    Some(format!("Tour {round} en cours ({title}). Matchs joués : {done} sur {total}.{next}"))
+}
+
 /// Numéro affiché de chaque case : par tour, puis par position.
 fn numbers(b: &Bracket) -> Vec<usize> {
     let rank = |i: usize| (b.slots[i].round, b.slots[i].position);
@@ -179,6 +187,8 @@ pub fn tree(
             }
         });
         let when = match m {
+            // Équipes connues : le match attend la fin du tour précédent.
+            None if tournament && teams.iter().all(|t| t.team.is_some()) => format!("attend le tour {}", s.round - 1),
             None => "à venir".into(),
             Some(m) if m.status == MatchStatus::Forfeit => match_status_label(m.status).into(),
             Some(m) => m.scheduled_at.map_or_else(|| match_status_label(m.status).into(), |t| fmt_datetime(&t, tz)),

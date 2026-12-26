@@ -396,6 +396,8 @@ struct Division {
     user: Option<Viewer>,
     /// Un tableau seul : ni phase régulière, ni calendrier.
     tournament: bool,
+    /// Tour en cours d'un tournoi commencé.
+    progress: Option<String>,
     crumbs: Vec<BreadcrumbItem>,
     standings: DivisionStandings,
     rows: Vec<RankedLine>,
@@ -459,7 +461,10 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
     let any = !players.is_empty();
     let tournament = schedule.season_kind == SeasonKind::Tournament;
     let (mut playoffs, mut final_rows) = (None, vec![]);
+    let mut progress = None;
     if let Some(b) = bracket_state(&state.db, id).await? {
+        let begun = schedule.weeks.first().is_some_and(|w| w.starts_at.to_jiff() <= Timestamp::now());
+        progress = bracket::progress(&b).filter(|_| tournament && begun);
         let teams = (rows.iter())
             .map(|l| {
                 let season_team_id = l.row.team_id;
@@ -499,6 +504,7 @@ pub async fn division(State(state): State<AppState>, jar: CookieJar, Path(id): P
             BreadcrumbItem::current(if tournament { &standings.division.season_name } else { &standings.division.name }),
         ],
         tournament,
+        progress,
         historical: rows.iter().any(|l| l.historical.is_some()),
         rows: rows.into_iter().map(|line| RankedLine { rank: line.row.rank as i32, line }).collect(),
         standings,

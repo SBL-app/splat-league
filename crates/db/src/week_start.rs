@@ -16,6 +16,8 @@ pub struct WeekToAnnounce {
     pub kind: WeekKind,
     /// Tour d'un tournoi, dont `starts_at` est l'heure de début.
     pub tournament: bool,
+    /// Matchs du tour (« Demi-finales »), renseigné par le bot.
+    pub round_title: Option<String>,
     pub starts_at: Ts,
     pub ends_at: Ts,
     pub weekly_channel_id: Option<String>,
@@ -44,7 +46,8 @@ async fn announcements(db: &Db, now: jiff::Timestamp, only: Option<Uuid>) -> Res
     Ok(sqlx::query_as!(
         WeekToAnnounce,
         r#"select w.id as week_id, w.division_id, w.index,
-                  w.kind as "kind: _", s.kind = 'tournament' as "tournament!", w.starts_at as "starts_at: Ts",
+                  w.kind as "kind: _", s.kind = 'tournament' as "tournament!",
+                  null::text as round_title, w.starts_at as "starts_at: Ts",
                   w.ends_at as "ends_at: Ts", d.weekly_channel_id,
                   (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _",
                   (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id

@@ -94,6 +94,8 @@ pub struct Season {
     pub first_monday: SqlDate,
     /// Tournoi seulement : jour et heure de début.
     pub starts_at: Option<Ts>,
+    /// Tournoi seulement : `PickbanFrom::code`.
+    pub pickban_from: Option<String>,
     pub catchup_weeks: i32,
     pub created_at: Ts,
 }

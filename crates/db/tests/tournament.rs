@@ -3,7 +3,7 @@ mod common;
 
 use common::{Seed, at};
 use splat_core::Side;
-use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
+use splat_core::playoffs::{PickbanFrom, PlayoffConfig, PlayoffFormat};
 use splat_db::admin::{create_division, create_season, delete_division, set_season_status};
 use splat_db::closing::{finish_season, season_closing_report};
 use splat_db::notices::match_notice;
@@ -17,6 +17,7 @@ use splat_db::seeding::first_seeding;
 use splat_db::standings::division_standings;
 use splat_db::teams::{create_invite, my_teams, register_team_for_season};
 use splat_db::tournament::*;
+use splat_db::week_config::{validate_week_config, week_config};
 use splat_db::week_start::weeks_to_announce;
 use splat_db::{Error, SeasonKind, SeasonStatus};
 use sqlx::PgPool;
@@ -37,6 +38,10 @@ async fn registered(s: &Seed, n: usize) -> (Uuid, Vec<Uuid>) {
         st.push(s.team_with_players(t.id, &format!("T{i}"), None, 4).await.0);
     }
     (t.id, st)
+}
+
+fn settings(format: PlayoffFormat) -> TournamentSettings {
+    TournamentSettings { starts_at: at(START), format, pickban_from: None }
 }
 
 async fn division(s: &Seed, tournament: Uuid) -> Uuid {
@@ -73,7 +78,7 @@ async fn deroulement_complet(db: PgPool) {
             .execute(&s.db)
             .await
             .unwrap();
-        save_tournament_setup(&s.db, t, at(START), format, &st).await.unwrap();
+        save_tournament_setup(&s.db, t, settings(format), &st).await.unwrap();
         let plan = setup(&s, t).await;
         assert_eq!((plan.eligible().count(), plan.exempt), (n, n.next_power_of_two() - n));
         let (weeks, _) = start_tournament(&s.db, t, at(NOW)).await.unwrap();
@@ -145,11 +150,11 @@ async fn tetes_de_serie(db: PgPool) {
     assert_eq!((plan.eligible().count(), plan.rounds.is_none(), plan.format), (2, true, PlayoffFormat::Double));
     assert!(matches!(start_tournament(&s.db, t, at(NOW)).await, Err(Error::TournamentSize(2))));
 
-    save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[st[1], cc, st[0]]).await.unwrap();
+    save_tournament_setup(&s.db, t, settings(PlayoffFormat::Single), &[st[1], cc, st[0]]).await.unwrap();
     let plan = setup(&s, t).await;
     assert_eq!((names(&plan), plan.format), (vec!["T2", "C", "T1", "B"], PlayoffFormat::Single));
-    assert!(save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[bb, bb]).await.is_err());
-    let unknown = save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[Uuid::nil()]).await;
+    assert!(save_tournament_setup(&s.db, t, settings(PlayoffFormat::Single), &[bb, bb]).await.is_err());
+    let unknown = save_tournament_setup(&s.db, t, settings(PlayoffFormat::Single), &[Uuid::nil()]).await;
     assert!(matches!(unknown, Err(Error::UnknownSeasonTeam(_))));
 
     // La saison suivante part de la dernière saison, pas de la coupe.
@@ -177,7 +182,7 @@ async fn joue_en_une_journee(db: PgPool) {
     // Heure passée : début au démarrage.
     let late = tournament_setup(&s.db, t, at("2027-03-06T15:00:00Z")).await.unwrap().unwrap();
     assert_eq!(late.starts_at, at("2027-03-06T15:00:00Z"));
-    save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &st).await.unwrap();
+    save_tournament_setup(&s.db, t, settings(PlayoffFormat::Single), &st).await.unwrap();
     start_tournament(&s.db, t, at(NOW)).await.unwrap();
 
     let due = |now: &'static str| {
@@ -246,4 +251,31 @@ async fn pendant_une_saison(db: PgPool) {
     assert_eq!(home_summary(&s.db, s.org, at(NOW)).await.unwrap().running.unwrap().name, "S1");
     let page = team_page(&s.db, team).await.unwrap().unwrap();
     assert_eq!(page.seasons.iter().map(|x| x.season.kind).collect::<Vec<_>>(), [SeasonKind::Tournament, SeasonKind::Season]);
+}
+
+/// Les matchs d'un tour se créent ensemble, une fois tous ceux du précédent joués ; pick/ban à partir de la phase choisie.
+#[sqlx::test]
+async fn un_tour_attend_la_fin_du_precedent(db: PgPool) {
+    let s = Seed::new(db).await;
+    let staff = s.user("staff").await;
+    let (t, st) = registered(&s, 6).await;
+    let div = division(&s, t).await;
+    let choice = TournamentSettings { pickban_from: Some(PickbanFrom::Semis), ..settings(PlayoffFormat::Single) };
+    save_tournament_setup(&s.db, t, choice, &st).await.unwrap();
+    assert_eq!(setup(&s, t).await.pickban_title().as_deref(), Some("Demi-finales"));
+    assert_eq!(start_tournament(&s.db, t, at(NOW)).await.unwrap(), (3, 2));
+    let modes: Vec<String> =
+        sqlx::query_scalar("select map_mode::text from weeks order by index").fetch_all(&s.db).await.unwrap();
+    assert_eq!(modes, ["imposed", "pickban", "pickban"]);
+    for week in sqlx::query_scalar::<_, Uuid>("select id from weeks").fetch_all(&s.db).await.unwrap() {
+        validate_week_config(&week_config(&s.db, week).await.unwrap().unwrap()).unwrap();
+    }
+
+    let progress = || async { bracket_state(&s.db, div).await.unwrap().unwrap().progress() };
+    let first: Vec<Uuid> = sqlx::query_scalar("select id from matches order by playoff_position").fetch_all(&s.db).await.unwrap();
+    staff_set_result(&s.db, first[0], staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
+    // T1 connaît déjà son adversaire, mais l'autre match du premier tour se joue encore.
+    assert_eq!((advance_playoffs(&s.db, div).await.unwrap(), progress().await), (0, Some((1, 1, 2))));
+    staff_set_result(&s.db, first[1], staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
+    assert_eq!((advance_playoffs(&s.db, div).await.unwrap(), progress().await), (2, Some((2, 0, 2))), "les deux demi-finales");
 }

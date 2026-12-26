@@ -10,8 +10,9 @@ use splat_db::import::{FetchedBattle, ImportOutcome, apply_import, load_import_c
 use splat_db::nintendo::unlink_nintendo;
 use uuid::Uuid;
 
-/// Période du worker : un cycle toutes les 5 minutes.
-pub const CYCLE: SignedDuration = SignedDuration::from_mins(5);
+/// Période du worker : un cycle par minute, donc une lecture par minute et par match. Pas moins : les outils existants s'y
+/// tiennent, et les conditions de nxapi demandent une fréquence limitée (`docs/production/import-splatnet.md`).
+pub const CYCLE: SignedDuration = SignedDuration::from_mins(1);
 
 pub trait SplatNetClient {
     /// Parties privées du joueur lié jouées depuis `since` (parmi les 50 dernières côté SplatNet), normalisées + JSON brut.
