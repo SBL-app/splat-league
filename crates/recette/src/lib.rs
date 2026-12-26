@@ -16,8 +16,8 @@ use splat_core::pickban::{Action, Phase, available_stages};
 use splat_db::admin::{self, OrganizationSettingsPatch};
 use splat_db::bot_events::Origin;
 use splat_db::{
-    Db, DivisionKind, MapMode, MatchStatus, PostponementStatus, SeasonStatus, SlotStatus, Ts, WeekKind, moves, pickban, players,
-    postponements, preseason_challenges, scores, slots, standings, teams,
+    Db, DivisionKind, MapMode, MatchStatus, PostponementStatus, SeasonKind, SeasonStatus, SlotStatus, Ts, WeekKind, moves,
+    pickban, players, postponements, preseason_challenges, scores, slots, standings, teams,
 };
 use uuid::Uuid;
 
@@ -198,33 +198,61 @@ async fn peupler(db: &Db, org: Uuid, a: &Amorce, now: Timestamp) -> Result<()> {
 pub async fn nouvelle_saison(r: &Recette, semaines: i32, now: Timestamp) -> Result<(String, Vec<String>)> {
     verifier_duree(semaines)?;
     let ligue = sqlx::query!(
-        r#"select l.id, (select count(*) from seasons s where s.league_id = l.id) as "saisons!"
+        r#"select l.id, (select count(*) from seasons s where s.league_id = l.id and s.kind = 'season') as "saisons!"
            from leagues l where l.organization_id = $1 order by l.created_at limit 1"#,
         r.org
     )
     .fetch_optional(&r.db)
     .await?
     .context("aucune ligue")?;
-    // Dernière inscription de chaque équipe, lue avant de créer la saison.
+    let nom = format!("Saison de recette {}", ligue.saisons + 1);
+    let season = creer_saison(&r.db, ligue.id, &nom, None, Some(semaines), now).await?;
+    Ok((nom, inscrire_fictives(r, season, usize::MAX, now).await?))
+}
+
+/// Réinscrit dans `season` au plus `max` équipes fictives (ordre alphabétique) avec leur roster actuel. Une équipe déjà
+/// inscrite est ignorée. Renvoie les noms des équipes inscrites.
+async fn inscrire_fictives(r: &Recette, season: Uuid, max: usize, now: Timestamp) -> Result<Vec<String>> {
+    // Dernière inscription de chaque équipe.
     let equipes = sqlx::query!(
-        "select distinct on (t.id) t.id, t.name, st.id as season_team_id
-         from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id
-         where t.organization_id = $1 order by t.id, s.first_monday desc, st.created_at desc",
-        r.org
+        r#"select id as "id!", name as "name!", season_team_id as "season_team_id!" from (
+             select distinct on (t.id) t.id, t.name, st.id as season_team_id
+             from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id
+             where t.organization_id = $1
+               and not exists (select 1 from season_teams x where x.team_id = t.id and x.season_id = $2)
+             order by t.id, s.first_monday desc, st.created_at desc) d
+           order by name"#,
+        r.org,
+        season
     )
     .fetch_all(&r.db)
     .await?;
-    let nom = format!("Saison de recette {}", ligue.saisons + 1);
-    let season = creer_saison(&r.db, ligue.id, &nom, None, Some(semaines), now).await?;
     let mut inscrites = vec![];
     for e in equipes {
+        if inscrites.len() == max {
+            break;
+        }
         // Équipe du propriétaire ou sans capitaine : pas à l'outil d'agir.
         let Ok(capitaine) = capitaine_fictif(r, e.season_team_id).await else { continue };
         teams::register_team_for_season(&r.db, e.id, season, capitaine, true, None, now).await.with_context(|| e.name.clone())?;
         inscrites.push(e.name);
     }
-    inscrites.sort();
-    Ok((nom, inscrites))
+    Ok(inscrites)
+}
+
+/// Inscrit au plus `max` équipes fictives au tournoi ouvert aux inscriptions (créé sur le site ; le plus récent s'il y en
+/// a plusieurs). Renvoie son nom et celui des équipes inscrites.
+pub async fn inscrire_tournoi(r: &Recette, max: Option<usize>, now: Timestamp) -> Result<(String, Vec<String>)> {
+    let tournoi = sqlx::query!(
+        "select id, name from seasons where organization_id = $1 and kind = 'tournament' and status = 'registration'
+         order by created_at desc limit 1",
+        r.org
+    )
+    .fetch_optional(&r.db)
+    .await?
+    .context("aucun tournoi ouvert aux inscriptions : créez-le sur le site et ouvrez ses inscriptions")?;
+    let equipes = inscrire_fictives(r, tournoi.id, max.unwrap_or(usize::MAX), now).await?;
+    Ok((tournoi.name, equipes))
 }
 
 // ---------------------------------------------------------------- avancer
@@ -379,7 +407,7 @@ pub async fn avancer(r: &Recette, secondes: i64) -> Result<(u64, Vec<Desalignee>
 }
 
 /// Décalage qui amène dans la semaine `index` des divisions (saison en cours) ou de la pré-saison. Erreur si aucune n'est à
-/// venir.
+/// venir. Les tours d'un tournoi ne sont pas des semaines : ils ne comptent pas.
 ///
 /// Divisions : la semaine a commencé une minute plus tôt. Pré-saison : nombre entier de semaines, donc même jour et même
 /// heure qu'aujourd'hui dans la semaine visée. Les semaines restent ainsi calées sur de vrais lundis, et la durée de la
@@ -388,7 +416,7 @@ pub async fn secondes_jusqu_a_semaine(r: &Recette, kind: DivisionKind, index: i3
     let debut = sqlx::query_scalar!(
         r#"select min(w.starts_at) as "debut: Ts" from weeks w join divisions d on d.id = w.division_id
            join seasons s on s.id = d.season_id
-           where w.organization_id = $1 and d.kind = $3 and w.index = $2 and w.starts_at > $4
+           where w.organization_id = $1 and s.kind = 'season' and d.kind = $3 and w.index = $2 and w.starts_at > $4
              and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))"#,
         r.org,
         index,
@@ -517,7 +545,7 @@ fn numerotees(vainqueurs: &[Side]) -> Vec<(i32, Side)> {
 /// Matchs des saisons en cours et matchs visibles de pré-saison (publiés ou libres), une ligne par match.
 pub async fn lister_matchs(r: &Recette) -> Result<Vec<String>> {
     let rows = sqlx::query!(
-        r#"select m.id, s.name as saison, d.rank, w.index, m.preseason_origin is not distinct from 'free' as "libre!", w.kind as "kind: WeekKind", w.map_mode as "map_mode: MapMode",
+        r#"select m.id, s.name as saison, s.kind = 'tournament' as "tournoi!", d.rank, w.index, m.preseason_origin is not distinct from 'free' as "libre!", w.kind as "kind: WeekKind", w.map_mode as "map_mode: MapMode",
                   m.status as "status: MatchStatus", m.scheduled_at as "scheduled_at: Ts", ta.name as a, tb.name as b
            from matches m join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
            join weeks w on w.id = m.week_id
@@ -537,6 +565,7 @@ pub async fn lister_matchs(r: &Recette) -> Result<Vec<String>> {
             let phase = match (m.kind, m.libre) {
                 (WeekKind::Preseason, true) => "Pré-saison (libre)".into(),
                 (WeekKind::Preseason, false) => "Pré-saison (proposé)".into(),
+                _ if m.tournoi => format!("Tournoi/{:?}", m.map_mode),
                 (kind, _) => format!("D{} {kind:?}/{:?}", m.rank, m.map_mode),
             };
             format!("{} {phase} S{}  {} vs {}  [{:?}] {heure}  {}", m.saison, m.index, m.a, m.b, m.status, m.id)
@@ -630,7 +659,10 @@ pub async fn repondre_transfert(r: &Recette, pseudo: &str, accepter: bool, now: 
 pub async fn quitter_equipe(r: &Recette, pseudo: &str, now: Timestamp) -> Result<()> {
     let user = joueur_fictif(r, pseudo).await?;
     let (mine, _) = teams::my_teams(&r.db, user, r.org).await?;
-    let equipe = mine.iter().find(|t| t.season_status == SeasonStatus::Running).context("aucune équipe en saison en cours")?;
+    let equipe = mine
+        .iter()
+        .find(|t| t.season_status == SeasonStatus::Running && t.season_kind == SeasonKind::Season)
+        .context("aucune équipe en saison en cours")?;
     moves::request_leave(&r.db, equipe.season_team_id, user, user, now).await?;
     Ok(())
 }

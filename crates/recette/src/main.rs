@@ -13,6 +13,7 @@ use uuid::Uuid;
 const USAGE: &str = "usage : splat-recette <commande> [--option valeur]…
   amorcer --guild-id <id> --admin-role-id <id> --staff-role-id <id> [--premier-lundi AAAA-MM-JJ] [--pre-saison <semaines>]
   nouvelle-saison --pre-saison <semaines>              (base déjà amorcée : nouvelle saison, équipes fictives réinscrites)
+  inscrire-tournoi [--equipes N]                       (équipes fictives, au tournoi ouvert aux inscriptions)
   avancer (--heures N | --jours N | --semaine N | --semaine-pre-saison N | --realigner oui)
   matchs
   jouer --match <id> --score A-B                       (deux équipes fictives : tout le match)
@@ -122,6 +123,10 @@ async fn run() -> Result<()> {
         "nouvelle-saison" => {
             let (nom, equipes) = r::nouvelle_saison(&rec, req("pre-saison")?.parse()?, now).await?;
             println!("« {nom} » ouverte aux inscriptions. Équipes réinscrites : {}.", equipes.join(", "));
+        }
+        "inscrire-tournoi" => {
+            let (nom, equipes) = r::inscrire_tournoi(&rec, get("equipes").map(str::parse).transpose()?, now).await?;
+            println!("« {nom} » : {} équipe(s) inscrite(s) : {}.", equipes.len(), equipes.join(", "));
         }
         "defier" => r::defier(&rec, req("equipe")?, req("adversaire")?, now).await?,
         "repondre-defi" => {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select l.id, (select count(*) from seasons s where s.league_id = l.id) as \"saisons!\"\n           from leagues l where l.organization_id = $1 order by l.created_at limit 1",
+  "query": "select l.id, (select count(*) from seasons s where s.league_id = l.id and s.kind = 'season') as \"saisons!\"\n           from leagues l where l.organization_id = $1 order by l.created_at limit 1",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       null
     ]
   },
-  "hash": "6f41fe728f2abf6a3b8bf2e0035e7cdd57f32760663dd3b872ad83f8c6a90869"
+  "hash": "5e94320c3d5f8abd7ee5da52c974d3d2bc53daba036026f57c18fb12aec43fa3"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.id, s.name as saison, d.rank, w.index, m.preseason_origin is not distinct from 'free' as \"libre!\", w.kind as \"kind: WeekKind\", w.map_mode as \"map_mode: MapMode\",\n                  m.status as \"status: MatchStatus\", m.scheduled_at as \"scheduled_at: Ts\", ta.name as a, tb.name as b\n           from matches m join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id\n           join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.organization_id = $1 and match_visible(m)\n             and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))\n           order by s.first_monday, d.rank, w.index, ta.name, m.created_at",
+  "query": "select m.id, s.name as saison, s.kind = 'tournament' as \"tournoi!\", d.rank, w.index, m.preseason_origin is not distinct from 'free' as \"libre!\", w.kind as \"kind: WeekKind\", w.map_mode as \"map_mode: MapMode\",\n                  m.status as \"status: MatchStatus\", m.scheduled_at as \"scheduled_at: Ts\", ta.name as a, tb.name as b\n           from matches m join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id\n           join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.organization_id = $1 and match_visible(m)\n             and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))\n           order by s.first_monday, d.rank, w.index, ta.name, m.created_at",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,12 @@
       },
       {
         "ordinal": 2,
+        "name": "tournoi!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
         "name": "rank",
         "type_info": "Int4",
         "origin": {
@@ -37,7 +43,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "index",
         "type_info": "Int4",
         "origin": {
@@ -48,13 +54,13 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "libre!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "kind: WeekKind",
         "type_info": {
           "Custom": {
@@ -78,7 +84,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "map_mode: MapMode",
         "type_info": {
           "Custom": {
@@ -99,7 +105,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "status: MatchStatus",
         "type_info": {
           "Custom": {
@@ -127,7 +133,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "scheduled_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
@@ -138,7 +144,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "a",
         "type_info": "Text",
         "origin": {
@@ -149,7 +155,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "b",
         "type_info": "Text",
         "origin": {
@@ -168,6 +174,7 @@
     "nullable": [
       false,
       false,
+      null,
       false,
       false,
       null,
@@ -179,5 +186,5 @@
       false
     ]
   },
-  "hash": "8b4dce46125d7c6a11fe8a2b37611a9506a6c4f2ec8a764ecea573a390081348"
+  "hash": "6af7d552b69eb7de91417f33a817a9b1903d1af84d67e7931ba2b9917e7a757b"
 }
