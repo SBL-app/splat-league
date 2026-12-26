@@ -24,7 +24,8 @@ Aucune permission Discord supplémentaire n'est requise par ce mécanisme ; les 
 
 `create_division` enfile `division.created` et `update_division` (nom modifié) `division.renamed`, `{ "division_id" }`,
 dans la même transaction. `division.created` crée la catégorie `<saison> — <division>` (100 caractères au plus) puis
-`#résultats`, `#matchs-de-la-semaine` et `#discussion`, et enregistre leurs identifiants dans `divisions` au fur et à mesure.
+`#résultats`, `#matchs-de-la-semaine` (`#matchs-du-tournoi` pour un tournoi) et `#discussion`,
+et enregistre leurs identifiants dans `divisions` au fur et à mesure.
 Un rejeu ne recrée que ce qui manque ou a été supprimé à la main. `division.renamed` renomme la catégorie.
 **La suppression d'une division ne touche à rien côté Discord** (on ne détruit pas l'historique des discussions).
 Les salons héritent des permissions du serveur (visibles par tous). Code : `crates/bot/src/divisions.rs`
@@ -71,6 +72,9 @@ manquées : seule la plus récente est postée, les anciennes sont marquées san
 après l'envoi réussi. Aucune permission supplémentaire (« Envoyer des messages » dans `#résultats`).
 
 ## Début de semaine et fils de match (#86)
+
+Les tours d'un tournoi passent par une boucle à part de 5 s (`jobs::tournament_registry`) : matchs suivants créés, puis fils
+ouverts aussitôt.
 
 Tâche `week-start` (`crates/bot/src/jobs/week_start.rs`, boucle de 60 s, après `week-deadline`) : pour chaque semaine
 en cours dont `weeks.announced_at` est nul, division (pas la pré-saison) d'une saison `running` :

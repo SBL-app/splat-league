@@ -28,10 +28,11 @@ async fn main() -> anyhow::Result<()> {
                 // Le client est prêt : les tâches planifiées peuvent démarrer.
                 let (db, http) = (data.db.clone(), Some(ctx.http.clone()));
                 let slow = splat_bot::jobs::run(db.clone(), http.clone(), splat_bot::jobs::registry(), stop_rx.clone());
-                let fast =
-                    splat_bot::jobs::run_every(splat_bot::jobs::FAST_PERIOD, db, http, splat_bot::jobs::fast_registry(), stop_rx);
+                use splat_bot::jobs::{FAST_PERIOD, fast_registry, run_every, tournament_registry};
+                let fast = run_every(FAST_PERIOD, db.clone(), http.clone(), fast_registry(), stop_rx.clone());
+                let tournaments = run_every(FAST_PERIOD, db, http, tournament_registry(), stop_rx);
                 *jobs_slot.lock().unwrap() = Some(tokio::spawn(async move {
-                    tokio::join!(slow, fast);
+                    tokio::join!(slow, fast, tournaments);
                 }));
                 Ok(data)
             })

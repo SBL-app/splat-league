@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use splat_bot::divisions::GuildChannels;
-use splat_bot::jobs::week_start::{ThreadGateway, announce_due, sync_members};
+use splat_bot::jobs::week_start::{ThreadGateway, announce_due, announce_tournaments, sync_members};
 use splat_bot::messages::{Message, Messenger, ThreadMessenger};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -369,4 +369,36 @@ async fn semaine_annoncee_avant_la_table_des_annonces(db: PgPool) {
     let backfill = &sql[sql.find("INSERT INTO").unwrap()..];
     sqlx::query(backfill).execute(&w.db).await.unwrap();
     assert_eq!(announce(&w, &Fake::default(), "2027-01-04T08:00:00Z").await, 0);
+}
+
+/// Tournoi (#266) : ses tours sont annoncés à part, le fil du match suivant s'ouvre dès sa création.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn tournoi_match_suivant_annonce_aussitot(db: PgPool) {
+    let w = world(db).await;
+    sqlx::query("update seasons set kind = 'tournament', starts_at = '2027-01-04T13:00:00Z'").execute(&w.db).await.unwrap();
+    sqlx::query("update weeks set starts_at = '2027-01-04T13:00:00Z'").execute(&w.db).await.unwrap();
+    let fake = Fake::default();
+    let tour = |now: &'static str| {
+        let (db, fake) = (w.db.clone(), fake.clone());
+        async move { announce_tournaments(&db, &fake, &NoChannels, "https://ligue.test", at(now)).await.unwrap() }
+    };
+    assert_eq!(tour("2027-01-04T11:59:00Z").await, 0, "plus d'une heure avant");
+    assert_eq!(announce(&w, &fake, "2027-01-04T12:30:00Z").await, 0, "jamais annoncé par la tâche des semaines");
+    assert!(tour("2027-01-04T12:00:00Z").await >= 1);
+    let opened = fake.log.lock().unwrap().threads.len();
+    assert!(opened > 0 && fake.log.lock().unwrap().threads.iter().all(|t| t.1.ends_with("— tour 1")));
+    assert_eq!(tour("2027-01-04T12:01:00Z").await, 0, "déjà fait");
+    // Un match créé pendant le tournoi : son fil au passage suivant, sans délai d'une heure.
+    sqlx::query(
+        "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, status, scheduled_at)
+         select organization_id, division_id, week_id, week_id, team_a_id, team_b_id, 'scheduled', '2027-01-04T14:00:00Z'
+         from matches limit 1",
+    )
+    .execute(&w.db)
+    .await
+    .unwrap();
+    assert_eq!(tour("2027-01-04T14:00:05Z").await, 1);
+    assert_eq!(fake.log.lock().unwrap().threads.len(), opened + 1);
+    let posts = fake.log.lock().unwrap().posts.clone();
+    assert!(posts.iter().any(|p| p.1.contains("Tour 1") && !p.1.contains("emaine")), "{posts:?}");
 }

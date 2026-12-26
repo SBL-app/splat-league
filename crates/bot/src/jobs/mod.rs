@@ -78,6 +78,12 @@ pub fn fast_registry() -> Vec<Job> {
     vec![Job::new("pickban-timeouts", crate::pickban::run_timeouts)]
 }
 
+/// Tournois, où le match suivant se joue tout de suite : crée les matchs dont les équipes viennent d'être connues, puis
+/// ouvre leurs fils. Boucle à part de [`FAST_PERIOD`] : ouvrir des fils est lent et retarderait les délais de pick/ban.
+pub fn tournament_registry() -> Vec<Job> {
+    vec![Job::new("tournament-advance", playoffs::run), Job::new("tournament-start", week_start::run_tournaments)]
+}
+
 /// Un tour : chaque tâche tourne dans sa propre tâche tokio, donc une erreur ou une panique
 /// est journalisée sans empêcher les suivantes. Renvoie les noms des tâches en échec.
 pub async fn run_tick(jobs: &[Job], ctx: &JobCtx) -> Vec<&'static str> {

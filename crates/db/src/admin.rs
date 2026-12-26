@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::preseason::check_rounds;
-use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
+use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonKind, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -500,6 +500,7 @@ pub async fn update_division(db: &Db, division_id: Uuid, name: Option<&str>, ran
 pub struct DivisionDiscordTarget {
     pub division: Division,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub guild_id: String,
 }
 
@@ -511,9 +512,9 @@ pub async fn division_discord_target(db: &Db, division_id: Uuid) -> Result<Optio
         Err(Error::DivisionNotFound) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let season_name = load_season(&mut conn, division.season_id).await?.name;
+    let season = load_season(&mut conn, division.season_id).await?;
     let guild_id = load_organization(&mut conn, division.organization_id).await?.discord_guild_id;
-    Ok(Some(DivisionDiscordTarget { division, season_name, guild_id }))
+    Ok(Some(DivisionDiscordTarget { division, season_name: season.name, season_kind: season.kind, guild_id }))
 }
 
 /// Enregistre un identifiant de salon ; `column` est l'une des quatre colonnes Discord de `divisions`.

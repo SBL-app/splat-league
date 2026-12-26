@@ -42,6 +42,12 @@ pub async fn run(ctx: JobCtx) -> anyhow::Result<()> {
     announce_due(&ctx.db, &SerenityMessenger(http), &channels, &site_url(), ctx.now).await.map(|_| ())
 }
 
+pub async fn run_tournaments(ctx: JobCtx) -> anyhow::Result<()> {
+    let Some(http) = ctx.http.clone() else { return Ok(()) };
+    let channels = SerenityChannels(http.clone());
+    announce_tournaments(&ctx.db, &SerenityMessenger(http), &channels, &site_url(), ctx.now).await.map(|_| ())
+}
+
 /// Heure (depuis l'époque) du dernier passage de `thread-members` : un passage par heure, le premier au démarrage.
 static LAST_SYNC_HOUR: AtomicI64 = AtomicI64::new(-1);
 
@@ -60,7 +66,7 @@ pub async fn run_members(ctx: JobCtx) -> anyhow::Result<()> {
     result.map(|_| ())
 }
 
-/// Annonce chaque semaine due. Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.
+/// Annonce chaque semaine due, tournois exclus ([`announce_tournaments`]). Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.
 pub async fn announce_due<G: ThreadGateway, C: GuildChannels>(
     db: &Db,
     gw: &G,
@@ -68,8 +74,31 @@ pub async fn announce_due<G: ThreadGateway, C: GuildChannels>(
     site_url: &str,
     now: jiff::Timestamp,
 ) -> anyhow::Result<usize> {
+    announce(db, gw, channels, site_url, now, false).await
+}
+
+/// Comme [`announce_due`], pour les tours de tournoi : à part, sur une boucle rapide, car le match suivant se joue tout de
+/// suite. Les deux ne traitent jamais la même semaine, donc aucun fil en double.
+pub async fn announce_tournaments<G: ThreadGateway, C: GuildChannels>(
+    db: &Db,
+    gw: &G,
+    channels: &C,
+    site_url: &str,
+    now: jiff::Timestamp,
+) -> anyhow::Result<usize> {
+    announce(db, gw, channels, site_url, now, true).await
+}
+
+async fn announce<G: ThreadGateway, C: GuildChannels>(
+    db: &Db,
+    gw: &G,
+    channels: &C,
+    site_url: &str,
+    now: jiff::Timestamp,
+    tournaments: bool,
+) -> anyhow::Result<usize> {
     let (mut done, mut failed) = (0, 0);
-    for mut w in weeks_to_announce(db, now).await? {
+    for mut w in weeks_to_announce(db, now).await?.into_iter().filter(|w| w.tournament == tournaments) {
         let announced = async {
             if w.kind == WeekKind::Preseason {
                 // Conteneur créé sans `division.created` : salons créés au premier besoin (#226).
@@ -114,7 +143,7 @@ async fn announce_week<G: ThreadGateway>(
     now: jiff::Timestamp,
 ) -> anyhow::Result<bool> {
     let Some(channel) = &w.weekly_channel_id else {
-        tracing::info!("division {} sans salon #matchs-de-la-semaine : annonce différée", w.division_id);
+        tracing::info!("division {} sans salon des matchs : annonce différée", w.division_id);
         return Ok(false);
     };
     let tz = TimeZone::get(&w.timezone).unwrap_or(TimeZone::UTC);
