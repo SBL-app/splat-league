@@ -3,12 +3,12 @@
 {% block title %}Réinscrire {{ team_name }} – Splat League{% endblock %}
 {% block content %}
 {% call ui::page_header(title="Réinscrire mon équipe", subtitle=team_name.as_str()) %}{% endcall %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 {% if seasons.is_empty() %}
 {% call ui::empty_state() %}Aucune saison n'est ouverte aux inscriptions pour le moment.{% endcall %}
 {% else %}
 {% call ui::card() %}
 {% if let Some(link) = name_link %}<p class="notice" role="status">Déclare d'abord ton pseudo en jeu : <a href="{{ link }}">déclarer mon pseudo</a>.</p>{% endif %}
-{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
 <form method="post" action="/mon-equipe/reinscription/{{ team_id }}" class="team-form">
   {% call ui::field(label="Saison ou tournoi", for_id="season_id") %}
   <select id="season_id" name="season_id" required>

@@ -279,3 +279,66 @@ async fn un_tour_attend_la_fin_du_precedent(db: PgPool) {
     staff_set_result(&s.db, first[1], staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
     assert_eq!((advance_playoffs(&s.db, div).await.unwrap(), progress().await), (2, Some((2, 0, 2))), "les deux demi-finales");
 }
+
+/// Le roster et les capitaines d'un tournoi lui sont propres : l'inscription à la saison suivante repart de la saison.
+#[sqlx::test]
+async fn reinscription_a_une_saison_apres_un_tournoi(db: PgPool) {
+    let s = Seed::new(db).await;
+    let s1 = s.season("S1", "finished", "2026-09-07").await;
+    let (st, players) = s.team_with_players(s1, "Alpha", None, 6).await;
+    let team: Uuid =
+        sqlx::query_scalar("select team_id from season_teams where id = $1").bind(st).fetch_one(&s.db).await.unwrap();
+    sqlx::query("update roster_entries set is_captain = true where user_id = $1").bind(players[1]).execute(&s.db).await.unwrap();
+    let (t, _) = registered(&s, 0).await;
+    register_team_for_season(&s.db, team, t, players[0], false, None, at(NOW)).await.unwrap();
+    let s2 = s.season("S2", "registration", "2027-06-07").await;
+    let offered = my_teams(&s.db, players[1], s.org).await.unwrap().1;
+    assert_eq!(offered.iter().map(|o| o.last_season_id).collect::<Vec<_>>(), [s1], "capitaine de S1, absent du tournoi");
+    let r = register_team_for_season(&s.db, team, s2, players[1], true, None, at(NOW)).await.unwrap();
+    let size: i64 = sqlx::query_scalar("select count(*) from roster_entries where season_team_id = $1")
+        .bind(r.season_team_id)
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    assert_eq!(size, 6);
+}
+
+/// Un tour ouvert plus de 7 jours après le début se joue et s'annonce normalement.
+#[sqlx::test]
+async fn tournoi_etale_sur_plus_d_une_semaine(db: PgPool) {
+    let s = Seed::new(db).await;
+    let staff = s.user("staff").await;
+    let (t, st) = registered(&s, 4).await;
+    save_tournament_setup(&s.db, t, settings(PlayoffFormat::Single), &st).await.unwrap();
+    start_tournament(&s.db, t, at(NOW)).await.unwrap();
+    sqlx::query("update weeks set starts_at = now() - interval '8 days', ends_at = now() - interval '1 day'")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    for m in sqlx::query_scalar::<_, Uuid>("select id from matches").fetch_all(&s.db).await.unwrap() {
+        staff_set_result(&s.db, m, staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
+    }
+    assert_eq!(advance_playoffs(&s.db, division(&s, t).await).await.unwrap(), 1);
+    let now = jiff::Timestamp::now();
+    assert!(splat_db::postponements::matches_past_deadline(&s.db, now).await.unwrap().is_empty());
+    assert!(weeks_to_announce(&s.db, now).await.unwrap().iter().any(|w| w.index == 2), "la finale est annoncée");
+}
+
+/// « Repasser en brouillon » pendant le démarrage attend sa fin, puis est refusé.
+#[sqlx::test]
+async fn brouillon_pendant_le_demarrage(db: PgPool) {
+    let s = Seed::new(db).await;
+    let (t, _) = registered(&s, 4).await;
+    let mut starting = s.db.begin().await.unwrap();
+    sqlx::query("select id from seasons where id = $1 for no key update").bind(t).execute(&mut *starting).await.unwrap();
+    let db = s.db.clone();
+    let draft = tokio::spawn(async move { set_season_status(&db, t, SeasonStatus::Draft).await });
+    while s.count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'").await
+        == 0
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    sqlx::query("update seasons set status = 'running' where id = $1").bind(t).execute(&mut *starting).await.unwrap();
+    starting.commit().await.unwrap();
+    assert!(matches!(draft.await.unwrap(), Err(Error::InvalidTransition(_))));
+}

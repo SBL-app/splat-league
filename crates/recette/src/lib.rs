@@ -220,7 +220,8 @@ async fn inscrire_fictives(r: &Recette, season: Uuid, max: usize, now: Timestamp
              from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id
              where t.organization_id = $1
                and not exists (select 1 from season_teams x where x.team_id = t.id and x.season_id = $2)
-             order by t.id, s.first_monday desc, st.created_at desc) d
+             order by t.id, (s.kind = 'season' and (select kind from seasons where id = $2) = 'season') desc,
+                      s.first_monday desc, st.created_at desc) d
            order by name"#,
         r.org,
         season

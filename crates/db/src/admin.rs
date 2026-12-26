@@ -299,6 +299,8 @@ const ALLOWED: [(SeasonStatus, SeasonStatus); 3] = [
 
 pub async fn set_season_status(db: &Db, season_id: Uuid, to: SeasonStatus) -> Result<Season> {
     let mut tx = db.begin().await?;
+    // Exclut un démarrage de tournoi simultané, qui prend le même verrou.
+    lock_season_registration(&mut tx, season_id).await?;
     let mut season = load_season(&mut tx, season_id).await?;
     if !ALLOWED.contains(&(season.status, to)) {
         return Err(Error::InvalidTransition(format!("{:?} -> {to:?}", season.status)));

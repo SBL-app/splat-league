@@ -942,6 +942,18 @@ async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
         html.contains("Tour 1") && html.contains("dim. 11/01 à 10:30") && !html.contains("Semaine") && !html.contains("Tableau,"),
         "{html}"
     );
+    // Consigne aux équipes et au staff : avant l'heure, pendant, puis plus rien une fois le match joué.
+    let shown = |sql: &'static str| {
+        let (c, url) = (&c, format!("/matchs/{m}"));
+        async move {
+            sqlx::query(sql).execute(&c.db).await.unwrap();
+            let (_, html) = c.get(&url, &c.staff).await;
+            (html.contains("Ne le jouez pas avant"), html.contains("vous pouvez jouer"))
+        }
+    };
+    assert_eq!(shown("select 1").await, (true, false));
+    assert_eq!(shown("update matches set scheduled_at = now()").await, (false, true));
+    assert_eq!(shown("update matches set status = 'validated'").await, (false, false));
     let (_, html) = c.get("/", "").await;
     assert!(html.contains("<h2>Tournois</h2>") && html.contains("5 équipes") && !html.contains("Voir la saison"), "{html}");
     assert!(c.get("/saisons", "").await.1.contains("Tournoi</span>"));

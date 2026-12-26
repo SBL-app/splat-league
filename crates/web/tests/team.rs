@@ -483,3 +483,22 @@ async fn inscription_exceptionnelle_apres_la_fermeture(db: PgPool) {
     let html = c.get(&page, admin).await.1;
     assert!(html.contains("Lien utilisé le") && !html.contains(token));
 }
+
+/// Engagée dans une saison en cours, une équipe ne se voit proposer que le tournoi, pas la saison suivante.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn inscription_ailleurs_pendant_une_saison(db: PgPool) {
+    let c = setup(db).await;
+    let s1 = c.season("Saison 1", "2027-01-04", "registration").await;
+    c.post("/mon-equipe/nouvelle", Some(ALICE), &format!("season_id={s1}&name=Alpha")).await;
+    sqlx::query("update seasons set status = 'running'").execute(&c.db).await.unwrap();
+    c.season("Saison 2", "2027-06-07", "registration").await;
+    let cup = c.season("Coupe", "2027-03-06", "registration").await;
+    sqlx::query("update seasons set kind = 'tournament', starts_at = '2027-03-06T13:00:00Z' where id = $1")
+        .bind(cup)
+        .execute(&c.db)
+        .await
+        .unwrap();
+    let team: Uuid = sqlx::query_scalar("select id from teams").fetch_one(&c.db).await.unwrap();
+    let (st, html) = c.get(&format!("/mon-equipe/reinscription/{team}"), Some(ALICE)).await;
+    assert!(st == StatusCode::OK && html.contains("Coupe (tournoi)") && !html.contains("Saison 2"), "{html}");
+}

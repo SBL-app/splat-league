@@ -48,6 +48,8 @@ pub struct SlotsSection {
     pub(crate) free: bool,
     /// Tournoi : heure fixée d'office, les matchs s'enchaînent.
     pub(crate) tournament: bool,
+    /// Tournoi, match à jouer mais pas encore commencé : heure de début.
+    pub(crate) starts: Option<String>,
     pub(crate) week: String,
     pub(crate) min: String,
     pub(crate) max: String,
@@ -95,6 +97,11 @@ pub async fn section(
     if side.is_none() && !staff {
         return Ok(None);
     }
+    let tournament = m.season.kind == SeasonKind::Tournament;
+    // Tournoi : ni créneau ni report, rien à dire d'un match terminé.
+    if tournament && !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress) {
+        return Ok(None);
+    }
     let my_team = side.map(|s| if s == Side::A { m.team_a.team_id } else { m.team_b.team_id });
     let unscheduled = m.status == MatchStatus::Unscheduled;
     let slots = match_slots(&state.db, m.id)
@@ -121,7 +128,8 @@ pub async fn section(
         can_propose: side.is_some() && unscheduled,
         can_set: staff && matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled),
         free: m.free,
-        tournament: m.season.kind == SeasonKind::Tournament,
+        tournament,
+        starts: m.scheduled_at.as_ref().filter(|t| t.to_jiff() > Timestamp::now()).map(|t| fmt_datetime(t, tz)),
         week: format!("du {} au {}", fmt_date(&m.week.starts_at, tz), fmt_date(&m.deadline, tz)),
         min: input_value(start, tz),
         max: input_value(end, tz),

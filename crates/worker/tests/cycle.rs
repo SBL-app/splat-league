@@ -240,6 +240,8 @@ async fn fenetre_rien_avant_l_heure_ni_apres_2h30(db: PgPool) {
 #[sqlx::test(migrator = "splat_db::MIGRATOR")]
 async fn import_partiel_puis_complet(db: PgPool) {
     let s = seed(&db).await;
+    assert_eq!(cycle(&db, &Fake::new(vec![]), 1).await, vec![(s.match_id, Import(Pending))]);
+    assert_eq!(status(&db, s.match_id).await, "scheduled", "aucune manche : le match n'a pas commencé");
     let fake = Fake::new(vec![battle(5, "s1", Side::A), battle(12, "s9", Side::B), battle(20, "s2", Side::B)]);
 
     assert_eq!(cycle(&db, &fake, 25).await, vec![(s.match_id, Import(Pending))]);
@@ -485,7 +487,7 @@ async fn secours_staff_rollback_aucun_evenement(db: PgPool) {
     fail_on_bot_event_commit(&db).await;
     let ids = ["bt-5", "bt-15", "bt-25", "bt-35"].map(String::from);
     assert!(select_battles_by_staff(&db, s.match_id, s.staff, &ids).await.is_err());
-    assert_eq!(status(&db, s.match_id).await, "in_progress");
+    assert_eq!(status(&db, s.match_id).await, "scheduled");
     assert!(events(&db).await.is_empty());
 }
 

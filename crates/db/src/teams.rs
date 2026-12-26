@@ -320,11 +320,14 @@ pub enum SkipReason {
     RosterFull,
 }
 
-async fn last_season_team_id(conn: &mut PgConnection, team_id: Uuid) -> Result<Option<Uuid>> {
+/// Inscription dont repart une inscription à une saison ou à un tournoi (`target`) : la plus récente. Pour une saison, un
+/// tournoi ne compte que si l'équipe n'a jamais joué de saison : son roster est propre à lui.
+async fn last_season_team_id(conn: &mut PgConnection, team_id: Uuid, target: SeasonKind) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select st.id from season_teams st join seasons s on s.id = st.season_id where st.team_id = $1
-         order by s.first_monday desc, st.created_at desc limit 1",
-        team_id
+         order by ($2 and s.kind = 'season') desc, s.first_monday desc, st.created_at desc limit 1",
+        team_id,
+        target == SeasonKind::Season
     )
     .fetch_optional(conn)
     .await?)
@@ -357,7 +360,7 @@ pub async fn register_team_for_season(
         return Err(Error::TeamNotFound);
     }
     check_registration(&mut tx, &season, link, now).await?;
-    let last_id = last_season_team_id(&mut tx, team_id).await?.ok_or(Error::NotCaptain)?;
+    let last_id = last_season_team_id(&mut tx, team_id, season.kind).await?.ok_or(Error::NotCaptain)?;
     assert_captain(&mut tx, by_user_id, last_id).await?;
     let already = sqlx::query_scalar!(
         "select exists (select 1 from season_teams where season_id = $1 and team_id = $2)",
@@ -540,16 +543,20 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
     for team_id in captained {
         let entries: Vec<&MyTeam> = current.iter().filter(|c| c.team_id == team_id).collect();
         let in_season = entries.iter().any(|e| e.season_kind == SeasonKind::Season);
-        let available =
-            open.iter().any(|o| !entries.iter().any(|e| e.season_id == o.id) && (o.kind == SeasonKind::Tournament || !in_season));
+        let offered = |kind| open.iter().any(|o: &_| o.kind == kind && !entries.iter().any(|e| e.season_id == o.id));
         // Déjà inscrite dans une saison ouverte/en cours : pas réinscriptible à une autre saison.
-        if !entries.is_empty() && !available {
-            continue;
+        let season = entries.is_empty() || (!in_season && offered(SeasonKind::Season));
+        let mut last_id = None;
+        for (kind, possible) in [(SeasonKind::Season, season), (SeasonKind::Tournament, offered(SeasonKind::Tournament))] {
+            if last_id.is_none()
+                && possible
+                && let Some(id) = last_season_team_id(&mut conn, team_id, kind).await?
+                && is_captain(&mut conn, user_id, id).await?
+            {
+                last_id = Some(id);
+            }
         }
-        let Some(last_id) = last_season_team_id(&mut conn, team_id).await? else { continue };
-        if !is_captain(&mut conn, user_id, last_id).await? {
-            continue;
-        }
+        let Some(last_id) = last_id else { continue };
         let last = sqlx::query!(
             "select st.season_id, t.name from season_teams st join teams t on t.id = st.team_id where st.id = $1",
             last_id

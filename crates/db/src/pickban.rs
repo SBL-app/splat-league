@@ -145,10 +145,15 @@ pub async fn start_pickban_match(db: &Db, match_id: Uuid, by_user_id: Uuid, _now
         return Err(Error::NotCaptain);
     }
     config_for_week(&mut tx, m.week_id).await?;
-    if m.status != MatchStatus::Scheduled {
+    // L'import peut faire passer le match « en cours » avant que le pick/ban soit lancé.
+    let never_started =
+        sqlx::query_scalar!(r#"select discord_pickban_message_id is null as "x!" from matches where id = $1"#, match_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if m.status != MatchStatus::Scheduled && !(m.status == MatchStatus::InProgress && never_started) {
         return Err(Error::InvalidTransition("seul un match planifié peut commencer son pick/ban".into()));
     }
-    // Statut `scheduled` : aucun score validé, les manches stockées sont celles d'un déroulé abandonné.
+    // Match pas encore lancé : aucun score validé, les manches stockées sont celles d'un déroulé abandonné.
     sqlx::query!("delete from pickban_actions where match_id = $1", match_id).execute(&mut *tx).await?;
     sqlx::query!("delete from games where match_id = $1", match_id).execute(&mut *tx).await?;
     // Le message de déroulé d'un déroulé abandonné ne vaut plus : '' = lancé, message à poster.

@@ -22,7 +22,8 @@ use crate::{Db, Error, Result, Season, SeasonKind, SeasonStatus, SqlDate, ts};
 /// Nom de la division unique d'un tournoi.
 const DIVISION_NAME: &str = "Tableau";
 
-/// Au-delà, un match pas encore joué est signalé au staff et le bot n'annonce plus rien.
+/// Durée d'un tour, comptée du début du tournoi ou, ensuite, de l'ouverture du tour ([`crate::playoffs`]). Au-delà, un match
+/// pas encore joué est signalé au staff et le bot n'annonce plus rien.
 const MAX_DURATION: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Jour de `at` dans le fuseau de l'organisation.

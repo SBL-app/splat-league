@@ -281,6 +281,12 @@ async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Res
         )
         .execute(&mut *conn)
         .await?;
+        if tournament {
+            // Un tournoi peut s'étaler : chaque tour a sept jours à partir de son ouverture.
+            sqlx::query!("update weeks set ends_at = greatest(ends_at, now() + interval '7 days') where id = $1", week)
+                .execute(&mut *conn)
+                .await?;
+        }
     }
     Ok(new.len())
 }

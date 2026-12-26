@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select discord_pickban_message_id is null as \"x!\" from matches where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "x!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fc8d63762889c4884bbf52ff51981b111fef81e30c5a261156b98bf4c90e9fc7"
+}
