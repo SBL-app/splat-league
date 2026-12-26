@@ -161,7 +161,7 @@ async fn tetes_de_serie(db: PgPool) {
     assert_eq!(board.unplaced[0].previous_division.as_ref().unwrap().division_name, "D2");
 }
 
-/// Fils ouverts une heure avant le début, puis dès qu'un match se crée ; score validé d'office après 15 minutes.
+/// Fils ouverts une heure avant le début, puis dès qu'un match se crée ; score validé d'office après 5 minutes.
 #[sqlx::test]
 async fn joue_en_une_journee(db: PgPool) {
     let s = Seed::new(db).await;
@@ -193,8 +193,8 @@ async fn joue_en_une_journee(db: PgPool) {
     for n in 1..=4 {
         s.game(semis[0], n, "SZ", "scorch-gorge", "A").await;
     }
-    assert!(auto_validate_scores(&s.db, at("2027-03-06T13:54:00Z")).await.unwrap().is_empty());
-    assert_eq!(auto_validate_scores(&s.db, at("2027-03-06T13:55:00Z")).await.unwrap(), [semis[0]]);
+    assert!(auto_validate_scores(&s.db, at("2027-03-06T13:44:00Z")).await.unwrap().is_empty());
+    assert_eq!(auto_validate_scores(&s.db, at("2027-03-06T13:45:00Z")).await.unwrap(), [semis[0]]);
     let staff = s.user("staff").await;
     staff_set_result(&s.db, semis[1], staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
     assert_eq!(advance_playoffs(&s.db, division(&s, t).await).await.unwrap(), 1);

@@ -8,7 +8,7 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 pub const DEFAULT_TIMEZONE: &str = "Europe/Paris";
 pub const SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_hours(24);
 /// Tournoi : les tours s'enchaînent, un score sans réponse ne doit pas bloquer le suivant.
-pub const TOURNAMENT_SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_mins(15);
+pub const TOURNAMENT_SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_mins(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeekBounds {
