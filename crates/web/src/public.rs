@@ -15,8 +15,8 @@ use splat_db::legacy_claims::list_claims;
 use splat_db::playoffs::bracket_state;
 use splat_db::public::{
     DivisionSchedule, HomeSummary, MatchPage, PlayerPage, RosterPlayer, ScheduleMatch, SeasonPage, TeamEntry, TeamName, TeamPage,
-    TeamRef, division_schedule, home_summary, match_page, player_page, rosters, season_page, season_weeks, team_page,
-    teams_by_division, teams_directory,
+    TeamRef, TournamentLine, division_schedule, home_summary, match_page, player_page, rosters, season_page, season_weeks,
+    team_page, teams_by_division, teams_directory,
 };
 use splat_db::standings::{
     DivisionStandings, SeasonWithDivisions, StandingLine, division_standings, list_seasons_with_divisions, regular_standings,
@@ -206,6 +206,8 @@ struct Home {
     user: Option<Viewer>,
     organization: String,
     summary: HomeSummary,
+    /// Tournois et leur heure de début.
+    tournaments: Vec<(TournamentLine, String)>,
     running: Option<SeasonCard>,
     /// Prochain match de la première division : (titre, semaine, match).
     next_match: Option<(String, String, ScheduleRow)>,
@@ -216,8 +218,10 @@ struct Home {
 pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<String>, AppError> {
     let org = current_organization(&state).await?;
     let now = Timestamp::now();
-    let summary = home_summary(&state.db, org.id, now).await?;
+    let mut summary = home_summary(&state.db, org.id, now).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
+    let tournaments = std::mem::take(&mut summary.tournaments);
+    let tournaments = tournaments.into_iter().map(|t| (fmt_datetime(&t.starts_at, &tz), t)).map(|(at, t)| (t, at)).collect();
     let closes_at = summary.registration.as_ref().and_then(|s| s.closes_at);
     let closes = closes_at.map(|at| (at <= now, fmt_datetime(&splat_db::ts(at), &tz)));
     let running = match &summary.running {
@@ -233,7 +237,7 @@ pub async fn home(State(state): State<AppState>, jar: CookieJar) -> Result<Html<
         None => None,
     };
     let user = username(&state, &jar).await?;
-    Ok(render(&Home { user, organization: org.name, summary, running, next_match, closes }))
+    Ok(render(&Home { user, organization: org.name, summary, tournaments, running, next_match, closes }))
 }
 
 /// Premier match sans résultat d'une semaine non terminée.
@@ -298,6 +302,8 @@ struct Season {
     crumbs: Vec<BreadcrumbItem>,
     name: String,
     status_label: &'static str,
+    /// Début d'un tournoi.
+    starts: Option<String>,
     divisions: Vec<DivisionView>,
     weeks: Vec<WeekView>,
     registered_teams: Option<Vec<TeamName>>,
@@ -308,7 +314,7 @@ struct Season {
 pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Path<String>) -> Result<Response, AppError> {
     let id = parse_id(&id, "Saison")?;
     let (_, tz) = timezone(&state).await?;
-    let SeasonPage { name, kind, status, mut divisions, weeks, registered_teams, preseason, .. } =
+    let SeasonPage { name, kind, status, mut divisions, weeks, registered_teams, preseason, starts_at, .. } =
         season_page(&state.db, id).await?.filter(|s| s.status != SeasonStatus::Draft).ok_or_else(|| not_found("Saison"))?;
     if kind == SeasonKind::Tournament
         && let Some(d) = divisions.pop()
@@ -337,6 +343,7 @@ pub async fn season(State(state): State<AppState>, jar: CookieJar, Path(id): Pat
         crumbs: vec![home_crumb(), BreadcrumbItem::link("Saisons", "/saisons"), BreadcrumbItem::current(name.clone())],
         name,
         status_label: status.label(),
+        starts: starts_at.map(|t| fmt_datetime(&t, &tz)),
         divisions,
         weeks,
         registered_teams: if status == SeasonStatus::Registration { registered_teams } else { None },
@@ -607,10 +614,10 @@ pub(crate) async fn match_page_html(
         team_id: t.team_id,
         players: r.to_vec(),
     };
-    // Une semaine de tournoi n'est pas « de playoffs ».
     let tournament = m.season.kind == SeasonKind::Tournament;
-    let kind = |k| if tournament { WeekKind::Regular } else { k };
-    let week = |w: &splat_db::public::WeekRef| week_label(w.index, kind(w.kind));
+    let week = |w: &splat_db::public::WeekRef| {
+        if tournament { format!("Tour {}", w.index) } else { week_label(w.index, w.kind) }
+    };
     let viewer = get_user(state, jar).await?;
     let slots = match_slots::section(state, viewer.as_ref(), &m, &tz, flash).await?;
     let postpone = match_postpone::section(state, viewer.as_ref(), &m, postpone_error).await?;

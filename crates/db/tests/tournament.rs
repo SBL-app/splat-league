@@ -11,22 +11,25 @@ use splat_db::placement::placement_board;
 use splat_db::playoffs::{advance_playoffs, bracket_state, set_division_playoffs};
 use splat_db::preseason::{PreseasonConfig, set_preseason_config};
 use splat_db::public::{home_summary, team_page};
-use splat_db::scores::{Outcome, staff_set_result};
+use splat_db::scores::{Outcome, auto_validate_scores, mark_awaiting_validation, staff_set_result};
 use splat_db::season::generate_division_schedule;
 use splat_db::seeding::first_seeding;
 use splat_db::standings::division_standings;
 use splat_db::teams::{create_invite, my_teams, register_team_for_season};
 use splat_db::tournament::*;
-use splat_db::{Error, SeasonKind, SeasonStatus, WeekKind};
+use splat_db::week_start::weeks_to_announce;
+use splat_db::{Error, SeasonKind, SeasonStatus};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 const NOW: &str = "2027-02-24T12:00:00Z";
 const MONDAY: &str = "2027-03-01";
+/// Samedi 6 mars 2027 à 14:00, à Paris.
+const START: &str = "2027-03-06T13:00:00Z";
 
 /// Tournoi en inscription, avec ses équipes T1…Tn de 4 joueurs. Renvoie (tournoi, inscriptions).
 async fn registered(s: &Seed, n: usize) -> (Uuid, Vec<Uuid>) {
-    let t = create_tournament(&s.db, s.league, "Coupe", MONDAY).await.unwrap();
+    let t = create_tournament(&s.db, s.league, "Coupe", at(START)).await.unwrap();
     assert_eq!((t.kind, t.status), (SeasonKind::Tournament, SeasonStatus::Draft));
     set_season_status(&s.db, t.id, SeasonStatus::Registration).await.unwrap();
     let mut st = vec![];
@@ -70,19 +73,19 @@ async fn deroulement_complet(db: PgPool) {
             .execute(&s.db)
             .await
             .unwrap();
-        save_tournament_setup(&s.db, t, format, &st).await.unwrap();
+        save_tournament_setup(&s.db, t, at(START), format, &st).await.unwrap();
         let plan = setup(&s, t).await;
         assert_eq!((plan.eligible().count(), plan.exempt), (n, n.next_power_of_two() - n));
         let (weeks, _) = start_tournament(&s.db, t, at(NOW)).await.unwrap();
-        assert_eq!(plan.weeks.unwrap().len(), weeks);
+        assert_eq!(plan.rounds, Some(weeks as i32));
         assert!(tournament_setup(&s.db, t, at(NOW)).await.unwrap().is_none());
         assert!(matches!(start_tournament(&s.db, t, at(NOW)).await, Err(Error::SeasonNotEditable(SeasonStatus::Running))));
         assert!(matches!(finish_season(&s.db, t, at(NOW)).await, Err(Error::SeasonNotFinished(_))));
-        let first: String = sqlx::query_scalar("select min(starts_at)::text from weeks").fetch_one(&s.db).await.unwrap();
-        assert!(first.starts_with("2027-02-28 23:00:00"), "premier lundi à Paris : {first}");
+        assert_eq!(s.count("select count(distinct starts_at) from weeks").await, 1, "les tours s'enchaînent");
+        assert_eq!(s.count("select count(*) from week_games").await, weeks as i64 * 7, "cartes tirées pour chaque tour");
         loop {
             let open: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-                "select id, team_a_id, team_b_id from matches where status = 'unscheduled' order by playoff_round, playoff_position",
+                "select id, team_a_id, team_b_id from matches where status = 'scheduled' and scheduled_at = '2027-03-06T13:00:00Z' order by playoff_round, playoff_position",
             )
             .fetch_all(&s.db)
             .await
@@ -92,7 +95,6 @@ async fn deroulement_complet(db: PgPool) {
             }
             for (m, a, b) in open {
                 let rank = |id| st.iter().position(|x| *x == id).unwrap();
-                sqlx::query("update matches set status = 'scheduled' where id = $1").bind(m).execute(&s.db).await.unwrap();
                 let loser = if rank(a) < rank(b) { Side::B } else { Side::A };
                 staff_set_result(&s.db, m, staff, Outcome::Forfeit(loser), None, at(NOW)).await.unwrap();
                 advance_playoffs(&s.db, div).await.unwrap();
@@ -132,7 +134,7 @@ async fn tetes_de_serie(db: PgPool) {
     let (b, c) = (s.team("B").await, s.team("C").await);
     s.season_team(old, b, Some(d1)).await;
     s.season_team(old, c, Some(d2)).await;
-    let cup = create_tournament(&s.db, s.league, "Vieille coupe", "2026-12-07").await.unwrap().id;
+    let cup = create_tournament(&s.db, s.league, "Vieille coupe", at("2026-12-07T13:00:00Z")).await.unwrap().id;
     s.set_status(cup, "finished").await;
     s.season_team(cup, c, Some(division(&s, cup).await)).await;
 
@@ -140,14 +142,14 @@ async fn tetes_de_serie(db: PgPool) {
     let (cc, bb) = (s.season_team(t, c, None).await, s.season_team(t, b, None).await);
     let plan = setup(&s, t).await;
     assert_eq!(names(&plan), ["B", "C", "T1", "T2"]);
-    assert_eq!((plan.eligible().count(), plan.weeks.is_none(), plan.format), (2, true, PlayoffFormat::Double));
+    assert_eq!((plan.eligible().count(), plan.rounds.is_none(), plan.format), (2, true, PlayoffFormat::Double));
     assert!(matches!(start_tournament(&s.db, t, at(NOW)).await, Err(Error::TournamentSize(2))));
 
-    save_tournament_setup(&s.db, t, PlayoffFormat::Single, &[st[1], cc, st[0]]).await.unwrap();
+    save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[st[1], cc, st[0]]).await.unwrap();
     let plan = setup(&s, t).await;
     assert_eq!((names(&plan), plan.format), (vec!["T2", "C", "T1", "B"], PlayoffFormat::Single));
-    assert!(save_tournament_setup(&s.db, t, PlayoffFormat::Single, &[bb, bb]).await.is_err());
-    let unknown = save_tournament_setup(&s.db, t, PlayoffFormat::Single, &[Uuid::nil()]).await;
+    assert!(save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[bb, bb]).await.is_err());
+    let unknown = save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &[Uuid::nil()]).await;
     assert!(matches!(unknown, Err(Error::UnknownSeasonTeam(_))));
 
     // La saison suivante part de la dernière saison, pas de la coupe.
@@ -159,31 +161,45 @@ async fn tetes_de_serie(db: PgPool) {
     assert_eq!(board.unplaced[0].previous_division.as_ref().unwrap().division_name, "D2");
 }
 
-/// N'importe quel jour convient, passé compris ; démarré après sa date de début, il commence le jour même.
+/// Fils ouverts une heure avant le début, puis dès qu'un match se crée ; score validé d'office après 15 minutes.
 #[sqlx::test]
-async fn demarrage_tardif_et_affichage(db: PgPool) {
+async fn joue_en_une_journee(db: PgPool) {
     let s = Seed::new(db).await;
-    // 2027-03-06 : un samedi.
-    for (date, valid) in [("2027-03-06", true), ("2020-01-01", true), ("samedi", false), ("2027-02-30", false)] {
-        assert_eq!(create_tournament(&s.db, s.league, "Essai", date).await.is_ok(), valid, "{date}");
-    }
-    let (t, st) = registered(&s, 5).await;
-    sqlx::query("update seasons set first_monday = '2027-03-06' where id = $1").bind(t).execute(&s.db).await.unwrap();
+    let (t, st) = registered(&s, 4).await;
+    let day: String = sqlx::query_scalar("select first_monday::text from seasons").fetch_one(&s.db).await.unwrap();
+    assert_eq!(day, "2027-03-06");
     let captain: Uuid = sqlx::query_scalar("select user_id from roster_entries where season_team_id = $1 and is_captain")
         .bind(st[0])
         .fetch_one(&s.db)
         .await
         .unwrap();
     create_invite(&s.db, st[0], captain, at(NOW)).await.expect("inscriptions possibles hors lundi");
-    let first = |now: &'static str| {
+    // Heure passée : début au démarrage.
+    let late = tournament_setup(&s.db, t, at("2027-03-06T15:00:00Z")).await.unwrap().unwrap();
+    assert_eq!(late.starts_at, at("2027-03-06T15:00:00Z"));
+    save_tournament_setup(&s.db, t, at(START), PlayoffFormat::Single, &st).await.unwrap();
+    start_tournament(&s.db, t, at(NOW)).await.unwrap();
+
+    let due = |now: &'static str| {
         let db = s.db.clone();
-        async move { tournament_setup(&db, t, at(now)).await.unwrap().unwrap().weeks.unwrap()[0].starts_at.to_string() }
+        async move { weeks_to_announce(&db, at(now)).await.unwrap().iter().map(|w| (w.index, w.tournament)).collect::<Vec<_>>() }
     };
-    assert_eq!(first(NOW).await, "2027-03-05T23:00:00Z", "samedi 6 mars à Paris");
-    assert_eq!(first("2027-03-10T12:00:00Z").await, "2027-03-09T23:00:00Z", "mercredi 10 mars, jour du démarrage");
-    start_tournament(&s.db, t, at("2027-03-10T12:00:00Z")).await.unwrap();
-    let m: Uuid = sqlx::query_scalar("select id from matches limit 1").fetch_one(&s.db).await.unwrap();
-    assert_eq!(match_notice(&s.db, m).await.unwrap().unwrap().week_kind, WeekKind::Regular, "« semaine 1 », pas « playoffs »");
+    assert_eq!(due("2027-03-06T11:59:00Z").await, []);
+    assert_eq!(due("2027-03-06T12:00:00Z").await, [(1, true)], "la finale, sans match, n'est pas annoncée");
+    let semis: Vec<Uuid> = sqlx::query_scalar("select id from matches order by playoff_position").fetch_all(&s.db).await.unwrap();
+    let mut conn = s.db.acquire().await.unwrap();
+    mark_awaiting_validation(&mut conn, semis[0], captain, at("2027-03-06T13:40:00Z")).await.unwrap();
+    drop(conn);
+    for n in 1..=4 {
+        s.game(semis[0], n, "SZ", "scorch-gorge", "A").await;
+    }
+    assert!(auto_validate_scores(&s.db, at("2027-03-06T13:54:00Z")).await.unwrap().is_empty());
+    assert_eq!(auto_validate_scores(&s.db, at("2027-03-06T13:55:00Z")).await.unwrap(), [semis[0]]);
+    let staff = s.user("staff").await;
+    staff_set_result(&s.db, semis[1], staff, Outcome::Forfeit(Side::B), None, at(NOW)).await.unwrap();
+    assert_eq!(advance_playoffs(&s.db, division(&s, t).await).await.unwrap(), 1);
+    assert_eq!(due("2027-03-06T14:00:00Z").await, [(1, true), (2, true)], "finale annoncée aussitôt créée");
+    assert!(match_notice(&s.db, semis[0]).await.unwrap().unwrap().tournament);
 }
 
 #[sqlx::test]

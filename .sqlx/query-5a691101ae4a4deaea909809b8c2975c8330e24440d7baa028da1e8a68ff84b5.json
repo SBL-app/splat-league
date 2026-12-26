@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,\n                                preseason_rounds, preseason_first_monday, preseason_required, kind)\n           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null, $7)\n           returning id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                     catchup_weeks, created_at as \"created_at: _\"",
+  "query": "insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,\n                                preseason_rounds, preseason_first_monday, preseason_required)\n           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)\n           returning id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                     starts_at as \"starts_at: _\", catchup_weeks, created_at as \"created_at: _\"",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 7,
+        "name": "starts_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "catchup_weeks",
         "type_info": "Int4",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at: _",
         "type_info": "Timestamptz",
         "origin": {
@@ -132,18 +143,7 @@
         "Text",
         "Date",
         "Int4",
-        "Int4",
-        {
-          "Custom": {
-            "name": "season_kind",
-            "kind": {
-              "Enum": [
-                "season",
-                "tournament"
-              ]
-            }
-          }
-        }
+        "Int4"
       ]
     },
     "nullable": [
@@ -154,9 +154,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "734709aa2ce9fd08083c07f33ffb0d375036834a84bf7ca4f2ea1e139d57a32c"
+  "hash": "5a691101ae4a4deaea909809b8c2975c8330e24440d7baa028da1e8a68ff84b5"
 }

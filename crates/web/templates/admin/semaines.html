@@ -5,12 +5,32 @@
 {% import "components/admin.html" as nav %}
 {% block content %}
 {% let sid = overview.season.id %}
+{% if overview.season.kind == splat_db::SeasonKind::Tournament %}
+{% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Matchs") %}
+{% call ui::page_header("Configuration des matchs", overview.season.name.as_str(), crumbs) %}{% endcall %}
+{% call nav::season_tabs(sid, "Configuration des matchs", true) %}{% endcall %}
+{% if let Some(n) = saved %}<p class="notice" role="status">Configuration du tour {{ n }} enregistrée.</p>{% endif %}
+{% if weeks.is_empty() %}{% call ui::empty_state() %}Les tours sont créés au démarrage du tournoi, avec des cartes tirées au hasard que tu pourras changer ici.{% endcall %}{% else %}
+<p>Modes et cartes des matchs de chaque tour. Un tour se fige dès qu'un de ses matchs a commencé.</p>
+{% call data::table("Tours du tournoi") %}
+  <thead><tr><th scope="col">Tour</th><th scope="col">Matchs</th><th scope="col">Configuration</th></tr></thead>
+  <tbody>
+    {% for w in weeks %}
+    <tr>
+      <th scope="row"><a href="/admin/saisons/{{ sid }}/semaines/{{ w.index }}">Tour {{ w.index }}</a></th>
+      <td>{{ w.matches }}</td>
+      <td>{{ w.state }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+{% endcall %}
+{% endif %}
+{% else %}
 {% let crumbs = crate::ui::season_crumbs(sid, overview.season.name.as_str(), "Semaines") %}
 {% call ui::page_header("Configuration des semaines", overview.season.name.as_str(), crumbs) %}{% endcall %}
-{% let tournament = overview.season.kind == splat_db::SeasonKind::Tournament %}
-{% call nav::season_tabs(sid, "Configuration des semaines", tournament) %}{% endcall %}
+{% call nav::season_tabs(sid, "Configuration des semaines") %}{% endcall %}
 {% if let Some(n) = saved %}<p class="notice" role="status">Configuration de la semaine {{ n }} enregistrée.</p>{% endif %}
-{% if weeks.is_empty() %}{% call ui::empty_state() %}{% if tournament %}Aucune semaine : elles sont créées au démarrage du tournoi.{% else %}Aucune semaine : générez d'abord le calendrier d'une division.{% endif %}{% endcall %}{% endif %}
+{% if weeks.is_empty() %}{% call ui::empty_state() %}Aucune semaine : générez d'abord le calendrier d'une division.{% endcall %}{% endif %}
 {% for w in weeks %}{% if w.warn %}<p role="alert" class="error">La semaine {{ w.index }} (régulière, à venir) n'est pas entièrement configurée.</p>{% endif %}{% endfor %}
 {% if !weeks.is_empty() %}
 {% call data::table("Semaines de la saison") %}
@@ -26,5 +46,6 @@
     {% endfor %}
   </tbody>
 {% endcall %}
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -234,7 +234,8 @@ pub(crate) async fn create_weeks_and_matches(conn: &mut PgConnection, division_i
     create_known_matches(conn, division_id).await
 }
 
-/// Crée les matchs manquants dont les deux équipes sont connues, chacun dans la semaine de son tour.
+/// Crée les matchs manquants dont les deux équipes sont connues, chacun dans la semaine de son tour. Dans un tournoi, les
+/// matchs s'enchaînent : chacun est planifié d'office, à l'heure de début ou, ensuite, dès sa création.
 async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Result<usize> {
     let Some(state) = bracket_state_on(&mut *conn, division_id).await? else { return Ok(0) };
     let new = state.bracket.to_create(&state.seeds, &state.played);
@@ -248,8 +249,11 @@ async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Res
             weeks.get(slot.round as usize - 1).ok_or_else(|| Error::InvalidSetting("semaine de playoffs manquante".into()))?;
         sqlx::query!(
             "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind,
-                                  playoff_round, playoff_position)
-             select organization_id, division_id, id, id, $2, $3, 'playoff', $4, $5 from weeks where id = $1",
+                                  playoff_round, playoff_position, status, scheduled_at)
+             select w.organization_id, w.division_id, w.id, w.id, $2, $3, 'playoff', $4, $5,
+                    case when s.kind = 'tournament' then 'scheduled' else 'unscheduled' end::match_status,
+                    case when s.kind = 'tournament' then greatest(w.starts_at, date_trunc('minute', now())) end
+             from weeks w join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id where w.id = $1",
             week,
             p.home,
             p.away,

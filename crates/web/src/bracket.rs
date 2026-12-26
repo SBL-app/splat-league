@@ -202,9 +202,15 @@ pub fn tree(
                 let first = *slots.first()?;
                 Some(TreeRound {
                     title: b.title(first),
-                    period: weeks
-                        .get(round as usize - 1)
-                        .map_or_else(|| format!("semaine {round} des playoffs"), |w| week_period(&w.starts_at, &w.ends_at, tz)),
+                    // Les tours d'un tournoi s'enchaînent : pas de dates par tour.
+                    period: if tournament {
+                        String::new()
+                    } else {
+                        weeks.get(round as usize - 1).map_or_else(
+                            || format!("semaine {round} des playoffs"),
+                            |w| week_period(&w.starts_at, &w.ends_at, tz),
+                        )
+                    },
                     left: left(first),
                     top: top + part_title,
                     matches: slots.into_iter().map(tree_match).collect(),
@@ -218,7 +224,10 @@ pub fn tree(
     }
     Tree {
         tournament,
-        summary: summary(state),
+        summary: match weeks.first().filter(|_| tournament) {
+            Some(w) => format!("{} Début : {}.", summary(state), fmt_datetime(&w.starts_at, tz)),
+            None => summary(state),
+        },
         width: b.rounds() as f32 * (BOX_WIDTH + GAP) - GAP,
         height: if b.is_double() { losers_top + head + depth(true) } else { head + depth(false) },
         parts,
@@ -248,12 +257,12 @@ pub fn outcome_label(o: PlayoffOutcome, b: &Bracket, tournament: bool) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_core::playoffs::{PlayoffConfig, TOURNAMENT_MAX, TOURNAMENT_MIN};
+    use splat_core::playoffs::{PlayoffConfig, TOURNAMENT_MIN};
 
     /// Aucune boîte n'en recouvre une autre, dans tous les formats.
     #[test]
     fn matchs_sans_recouvrement() {
-        for teams in TOURNAMENT_MIN..=TOURNAMENT_MAX {
+        for teams in (TOURNAMENT_MIN..=33).chain([64, 100]) {
             for format in PlayoffFormat::ALL {
                 let config = PlayoffConfig { teams, format };
                 let bracket = Bracket::new(config).unwrap();

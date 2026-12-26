@@ -25,7 +25,7 @@
 {% if seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison.{% endcall %}{% endif %}
 {% for s in seasons %}
 <a class="card card-link{% if s.status == splat_db::SeasonStatus::Running %} card-accent{% endif %}" href="/admin/saisons/{{ s.id }}">
-  <span><strong>{{ s.name }}</strong>{% if s.kind == splat_db::SeasonKind::Tournament %}Tournoi. Début : {% else %}Premier lundi : {% endif %}{{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}</span>
+  <span><strong>{{ s.name }}</strong>{% if s.kind == splat_db::SeasonKind::Tournament %}Tournoi du {{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}{% else %}Premier lundi : {{ s.first_monday.to_jiff().strftime("%d/%m/%Y") }}{% endif %}</span>
   {% call data::season_status_badge(s.status) %}{% endcall %}
   {% call ic::icon("chevron") %}{% endcall %}
 </a>
@@ -41,14 +41,16 @@
       <option value="tournament"{% if form.kind == "tournament" %} selected{% endif %}>Tournoi</option>
     </select>
   </label>
-  <p class="field-hint only-tournament">Un arbre seul, sans divisions ni phase régulière. Le format et l'ordre des équipes se règlent ensuite.</p>
+  <p class="field-hint only-tournament">Un arbre seul, joué à la suite, sans divisions ni phase régulière. Le format et l'ordre des équipes se règlent ensuite.</p>
   <label>Ligue
     <select name="league_id">
       {% for l in leagues %}<option value="{{ l.id }}"{% if l.id.to_string() == form.league_id %} selected{% endif %}>{{ l.name }}</option>{% endfor %}
     </select>
   </label>
   <label>Nom <input name="name" value="{{ form.name }}" required></label>
-  <label><span class="only-season">Premier lundi</span><span class="only-tournament">Date de début, n'importe quel jour</span> <input name="first_monday" type="date" value="{{ form.first_monday }}" required></label>
+  {# Pas de `required` : le navigateur bloquerait l'envoi sur le champ masqué. Le serveur contrôle. #}
+  <label class="only-season">Premier lundi <input name="first_monday" type="date" value="{{ form.first_monday }}"></label>
+  <label class="only-tournament">Jour et heure de début <input name="starts_at" type="datetime-local" value="{{ form.starts_at }}"></label>
   <label class="only-season">Semaines de rattrapage
     <select name="catchup_weeks">
       <option value="1"{% if form.catchup_weeks == "1" %} selected{% endif %}>1</option>

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update seasons set starts_at = $2, first_monday = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f87fcd7852676db906c9be8e30b8ad1279207db9d8eccedc65887c9568818ee7"
+}

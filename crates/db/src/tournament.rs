@@ -1,30 +1,60 @@
 //! Tournois (SPEC §6) : une saison sans phase régulière, dont l'unique division porte un tableau ouvert à toutes les
-//! équipes inscrites. Une fois démarré, un tournoi suit exactement le déroulement des playoffs ([`crate::playoffs`]).
+//! équipes inscrites. Une fois démarré, un tournoi avance comme des playoffs ([`crate::playoffs`]), mais sans rythme hebdomadaire :
+//! les tours s'enchaînent le même jour. Une ligne de `weeks` par tour en porte les cartes.
 //!
 //! Contrat : réservé au rôle admin, contrôlé par l'appelant.
 
 use std::collections::HashSet;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use splat_core::playoffs::{Bracket, PlayoffConfig, PlayoffFormat};
 use splat_core::roster::meets_roster_minimum;
-use splat_core::time::{WeekBounds, build_weeks};
+use splat_core::time::WeekBounds;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::admin::{create_division_on, insert_season, load_organization, load_season, lock_season_registration};
+use crate::admin::{create_division_on, load_organization, load_season, lock_season_registration};
 use crate::playoffs::{create_weeks_and_matches, write_config};
 use crate::preseason::{PreviousPlacement, previous_placements};
-use crate::{Db, Error, Result, Season, SeasonKind, SeasonStatus};
+use crate::week_config::draw_week_config;
+use crate::{Db, Error, Result, Season, SeasonKind, SeasonStatus, SqlDate, ts};
 
 /// Nom de la division unique d'un tournoi.
 const DIVISION_NAME: &str = "Tableau";
 
-/// Tournoi en brouillon, avec sa division (donc ses salons Discord), en élimination double. `starts_on` : un jour
-/// quelconque (`AAAA-MM-JJ`).
-pub async fn create_tournament(db: &Db, league_id: Uuid, name: &str, starts_on: &str) -> Result<Season> {
+/// Au-delà, un match pas encore joué est signalé au staff et le bot n'annonce plus rien.
+const MAX_DURATION: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Jour de `at` dans le fuseau de l'organisation.
+async fn local_day(conn: &mut PgConnection, organization_id: Uuid, at: Timestamp) -> Result<SqlDate> {
+    let tz = load_organization(conn, organization_id).await?.timezone;
+    let zone = jiff::tz::TimeZone::get(&tz).map_err(|_| Error::InvalidTimezone(tz))?;
+    Ok(at.to_zoned_datetime(zone).date().into())
+}
+
+/// Tournoi en brouillon, avec sa division (donc ses salons Discord), en élimination double.
+pub async fn create_tournament(db: &Db, league_id: Uuid, name: &str, starts_at: Timestamp) -> Result<Season> {
+    if name.trim().is_empty() {
+        return Err(Error::InvalidSetting("name".into()));
+    }
     let mut tx = db.begin().await?;
-    let season = insert_season(&mut tx, league_id, name, starts_on, 1, None, SeasonKind::Tournament).await?;
+    let org = sqlx::query_scalar!("select organization_id from leagues where id = $1", league_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::LeagueNotFound)?;
+    let day = local_day(&mut tx, org, starts_at).await?;
+    let id = sqlx::query_scalar!(
+        "insert into seasons (organization_id, league_id, name, kind, first_monday, starts_at)
+         values ($1, $2, $3, 'tournament', $4, $5) returning id",
+        org,
+        league_id,
+        name,
+        day as _,
+        ts(starts_at) as _
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let season = load_season(&mut tx, id).await?;
     let division = create_division_on(&mut tx, &season, DIVISION_NAME, 1).await?;
     write_format(&mut tx, division.id, PlayoffFormat::Double).await?;
     tx.commit().await?;
@@ -59,8 +89,10 @@ pub struct TournamentSetup {
     pub format: PlayoffFormat,
     /// Toutes les inscrites, la mieux classée d'abord.
     pub teams: Vec<TournamentTeam>,
-    /// Une par tour ; `None` si le nombre d'équipes ne permet pas de démarrer.
-    pub weeks: Option<Vec<WeekBounds>>,
+    /// Heure de début, ou maintenant si elle est passée.
+    pub starts_at: Timestamp,
+    /// Nombre de tours ; `None` s'il n'y a pas assez d'équipes pour démarrer.
+    pub rounds: Option<i32>,
     /// Équipes exemptées du premier tour (les premières de la liste).
     pub exempt: usize,
 }
@@ -104,15 +136,12 @@ async fn setup_on(conn: &mut PgConnection, season: &Season, now: Timestamp) -> R
         division_id: division.id,
         format: PlayoffFormat::parse(&division.playoff_format).unwrap_or(PlayoffFormat::Double),
         teams: teams.into_iter().map(|t| t.1).collect(),
-        weeks: None,
+        starts_at: season.starts_at.map_or(now, |t| t.to_jiff().max(now)),
+        rounds: None,
         exempt: 0,
     };
     if let Ok(bracket) = Bracket::new(setup.config()) {
-        let tz = load_organization(conn, season.organization_id).await?.timezone;
-        let zone = jiff::tz::TimeZone::get(&tz).map_err(|_| Error::InvalidTimezone(tz.clone()))?;
-        // Date de début du tournoi, ou jour du démarrage si elle est déjà passée.
-        let first = season.first_monday.to_jiff().max(now.to_zoned_datetime(zone).date());
-        setup.weeks = Some(build_weeks(first, bracket.rounds(), 0, &tz).map_err(|e| Error::InvalidSetting(e.to_string()))?);
+        setup.rounds = Some(bracket.rounds());
         let teams = setup.config().teams;
         setup.exempt = teams.next_power_of_two() - teams;
     }
@@ -137,8 +166,14 @@ fn ensure_not_started(season: &Season) -> Result<()> {
     }
 }
 
-/// Format et têtes de série, la meilleure d'abord. Une équipe absente d'`order` (inscrite entre-temps) passe à la suite.
-pub async fn save_tournament_setup(db: &Db, season_id: Uuid, format: PlayoffFormat, order: &[Uuid]) -> Result<()> {
+/// Heure de début, format et têtes de série, la meilleure d'abord. Une équipe absente d'`order` (inscrite entre-temps) passe à la suite.
+pub async fn save_tournament_setup(
+    db: &Db,
+    season_id: Uuid,
+    starts_at: Timestamp,
+    format: PlayoffFormat,
+    order: &[Uuid],
+) -> Result<()> {
     if order.iter().collect::<HashSet<_>>().len() != order.len() {
         return Err(Error::InvalidSetting("une équipe figure deux fois dans les têtes de série".into()));
     }
@@ -157,12 +192,17 @@ pub async fn save_tournament_setup(db: &Db, season_id: Uuid, format: PlayoffForm
         .fetch_one(&mut *tx)
         .await?;
     write_format(&mut tx, division, format).await?;
+    let day = local_day(&mut tx, season.organization_id, starts_at).await?;
+    sqlx::query!("update seasons set starts_at = $2, first_monday = $3 where id = $1", season_id, ts(starts_at) as _, day as _)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Démarrage par un admin, pendant les inscriptions : les ferme, fige les têtes de série et crée une semaine par tour et les
-/// matchs dont les équipes sont connues. Une équipe de moins de 4 joueurs ne participe pas. Renvoie (semaines, matchs).
+/// Démarrage par un admin, pendant les inscriptions : les ferme, fige les têtes de série et crée les tours, avec des
+/// cartes tirées au hasard, et les matchs dont les équipes sont connues. Une équipe de moins de 4 joueurs ne participe pas.
+/// Renvoie (tours, matchs).
 pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Result<(usize, usize)> {
     let mut tx = db.begin().await?;
     // Même verrou que l'inscription d'une équipe.
@@ -174,7 +214,10 @@ pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Resul
     }
     let setup = setup_on(&mut tx, &season, now).await?;
     let teams: Vec<Uuid> = setup.eligible().map(|t| t.season_team_id).collect();
-    let weeks = setup.weeks.as_ref().ok_or(Error::TournamentSize(teams.len()))?;
+    let rounds = setup.rounds.ok_or(Error::TournamentSize(teams.len()))?;
+    let bounds =
+        |index| WeekBounds { index, starts_at: setup.starts_at, ends_at: setup.starts_at + MAX_DURATION, is_catchup: false };
+    let weeks: Vec<WeekBounds> = (1..=rounds).map(bounds).collect();
     // Places 1 à N ; NULL et sans division pour les équipes qui ne participent pas.
     sqlx::query!(
         "update season_teams set playoff_seed = array_position($2::uuid[], id),
@@ -186,7 +229,10 @@ pub async fn start_tournament(db: &Db, season_id: Uuid, now: Timestamp) -> Resul
     .execute(&mut *tx)
     .await?;
     write_config(&mut tx, setup.division_id, Some(setup.config())).await?;
-    let created = create_weeks_and_matches(&mut tx, setup.division_id, weeks).await?;
+    let created = create_weeks_and_matches(&mut tx, setup.division_id, &weeks).await?;
+    for id in sqlx::query_scalar!("select id from weeks where division_id = $1", setup.division_id).fetch_all(&mut *tx).await? {
+        draw_week_config(&mut tx, id).await?;
+    }
     sqlx::query!("update seasons set status = 'running' where id = $1", season_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((weeks.len(), created))

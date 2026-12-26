@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select distinct on (s.id) s.id, s.name, o.timezone, w.starts_at as \"debut: Ts\",\n                  case d.kind when 'division' then s.first_monday else s.preseason_first_monday end::text as \"lundi!\"\n           from seasons s join organizations o on o.id = s.organization_id\n           join divisions d on d.season_id = s.id join weeks w on w.division_id = d.id and w.index = 1\n           where s.organization_id = $1 order by s.id, d.kind = 'division' desc, w.starts_at",
+  "query": "select distinct on (s.id) s.id, s.name, o.timezone, w.starts_at as \"debut: Ts\",\n                  case d.kind when 'division' then s.first_monday else s.preseason_first_monday end::text as \"lundi!\"\n           from seasons s join organizations o on o.id = s.organization_id\n           join divisions d on d.season_id = s.id join weeks w on w.division_id = d.id and w.index = 1\n           where s.organization_id = $1 and s.kind = 'season' order by s.id, d.kind = 'division' desc, w.starts_at",
   "describe": {
     "columns": [
       {
@@ -67,5 +67,5 @@
       null
     ]
   },
-  "hash": "74503a9cdfa934421cdc467dd555b44dd8cdaf0d4ab48eb280910501a6e0ae88"
+  "hash": "b8c478c46e62a80dd198c70175599de02ddf3e8bf07fa26de9c9c18bb3ad8cfd"
 }

@@ -9,9 +9,8 @@ use crate::schedule::Pairing;
 
 /// Tailles proposées pour les playoffs d'une division.
 pub const PLAYOFF_SIZES: [usize; 3] = [4, 6, 8];
-/// Un tournoi accepte tout nombre d'équipes dans ces bornes.
+/// Un tournoi accepte tout nombre d'équipes à partir de celui-ci.
 pub const TOURNAMENT_MIN: usize = 3;
-pub const TOURNAMENT_MAX: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PlayoffError {
@@ -142,7 +141,7 @@ impl Bracket {
     pub fn new(config: PlayoffConfig) -> Result<Bracket, PlayoffError> {
         use Part::*;
         use Source::*;
-        if !(TOURNAMENT_MIN..=TOURNAMENT_MAX).contains(&config.teams) {
+        if config.teams < TOURNAMENT_MIN {
             return Err(PlayoffError::InvalidSize);
         }
         let mut b = Bracket { slots: vec![], double: config.format.is_double() };
@@ -401,7 +400,7 @@ mod tests {
         assert_eq!((weeks(4), weeks(6), weeks(8)), ([2, 2, 4, 4], [3, 3, 6, 5], [3, 3, 6, 6]));
         let odd = |n| [Single, Double].map(|f| bracket(n, f).rounds());
         assert_eq!((odd(3), odd(5), odd(7), odd(9), odd(16)), ([2, 4], [3, 6], [3, 6], [4, 8], [4, 8]));
-        for teams in [0, 2, 65] {
+        for teams in [0, 2] {
             assert_eq!(Bracket::new(PlayoffConfig { teams, format: Single }), Err(PlayoffError::InvalidSize));
         }
         assert!(PlayoffFormat::ALL.iter().all(|f| PlayoffFormat::parse(f.code()) == Some(*f)));
@@ -493,7 +492,7 @@ mod tests {
             bits ^= bits << 17;
             bits
         };
-        for (n, f) in (TOURNAMENT_MIN..=TOURNAMENT_MAX).flat_map(|n| [Single, SingleThirdPlace, Double].map(|f| (n, f))) {
+        for (n, f) in (TOURNAMENT_MIN..=33).chain([64, 100]).flat_map(|n| [Single, SingleThirdPlace, Double].map(|f| (n, f))) {
             let b = bracket(n, f);
             let exempt = n.next_power_of_two() - n;
             let mut first: Vec<usize> = (b.slots.iter().filter(|s| s.round == 1))

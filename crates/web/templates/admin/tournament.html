@@ -6,8 +6,7 @@
 {% block content %}
 {% let sid = overview.season.id %}
 {% let div = d.o.division.id %}
-{% let start = overview.season.first_monday.to_jiff().strftime("%d/%m/%Y").to_string() %}
-{% let subtitle = format!("{}. Tournoi. Début : {}.", self.overview.league.name, start) %}
+{% let subtitle = format!("{}. Tournoi. Début : {}.", self.overview.league.name, self.starts) %}
 {% let crumbs = crate::ui::season_crumbs(sid, "", overview.season.name.as_str()) %}
 {% call ui::page_header(overview.season.name.as_str(), subtitle.as_str(), crumbs) %}{% endcall %}
 <ol class="steps" aria-label="Statut du tournoi">
@@ -22,7 +21,7 @@
   {% for (value, label) in transitions %}<button class="btn btn-secondary" type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
 </form>
 {% if overview.season.status == splat_db::SeasonStatus::Registration %}
-{% if let Some((weeks, first_week)) = s.weeks %}
+{% if let Some(rounds) = s.rounds %}
 {% let url = format!("/admin/saisons/{}/statut", sid) %}
 {% call ui::confirm(id="demarrer", label="Démarrer le tournoi", action=url, name="to", value="running") %}
 <p><strong>Ce qui va se passer</strong></p>
@@ -30,29 +29,31 @@
   <li>{{ s.playing }} équipes participent, dans l'ordre : {{ s.names.join(", ") }}.</li>
   {% if s.exempt > 0 %}<li>Exemptées du premier tour : {{ s.names[..s.exempt].join(", ") }}.</li>{% endif %}
   {% if s.playing < s.rows.len() %}<li><strong>{{ s.rows.len() - s.playing }} équipe(s) de moins de 4 joueurs ne participeront pas.</strong></li>{% endif %}
-  <li>{{ weeks }} semaines sont créées, une par tour. La première va {{ first_week }}.</li>
+  <li>{{ rounds }} tours, joués à la suite. Début : {{ s.starts }}.</li>
+  <li>Les cartes de chaque tour sont tirées au hasard. Tu peux les changer dans « Configuration des matchs ».</li>
   <li>Les inscriptions d'équipes sont closes.</li>
-  <li>Le bot ouvre les fils Discord et annonce les matchs au début de chaque semaine.</li>
+  <li>Le bot ouvre les fils Discord une heure avant le début, puis dès qu'un match est connu.</li>
 </ul>
 <p><strong>Encore possible ensuite</strong></p>
-<ul><li>Configurer les cartes d'une semaine tant qu'aucun de ses matchs n'a commencé.</li></ul>
+<ul><li>Changer les cartes d'un tour tant qu'aucun de ses matchs n'a commencé.</li></ul>
 <p><strong>Plus possible</strong></p>
 <ul>
   <li>Revenir aux inscriptions ou au brouillon.</li>
-  <li>Changer le format, les équipes ou leur ordre.</li>
+  <li>Changer l'heure de début, le format, les équipes ou leur ordre.</li>
 </ul>
 {% endcall %}
 {% else %}
 {% call ui::button(type="button", disabled=true) %}Démarrer le tournoi{% endcall %}
-<p class="field-hint">Il faut entre {{ s.bounds.0 }} et {{ s.bounds.1 }} équipes d'au moins 4 joueurs. Il y en a {{ s.playing }}.</p>
+<p class="field-hint">Il faut au moins {{ s.min }} équipes de 4 joueurs. Il y en a {{ s.playing }}.</p>
 {% endif %}
 {% endif %}
 </div>
 
 <section class="card" aria-labelledby="tableau">
-  <h2 id="tableau">Format et têtes de série</h2>
+  <h2 id="tableau">Début, format et têtes de série</h2>
   <form method="post" action="/admin/saisons/{{ sid }}/tournoi">
     <div class="playoff-fields">
+      <label>Jour et heure de début <input name="starts_at" type="datetime-local" value="{{ s.starts_input }}" required></label>
       <label>Format <select name="playoff_format">
         <option value="double"{% if s.format.double %} selected{% endif %}>Élimination double</option>
         <option value="single"{% if !s.format.double %} selected{% endif %}>Élimination simple</option>
@@ -80,7 +81,7 @@
   </form>
 </section>
 {% else %}
-<p>{{ d.o.team_count }} équipes, élimination {% if d.playoffs.double %}double{% else %}simple{% endif %}. <a href="/divisions/{{ div }}">Voir l'arbre</a>{% if overview.season.status == splat_db::SeasonStatus::Running %} · <a href="/admin/saisons/{{ sid }}/semaines">Configurer les cartes</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clore le tournoi</a>{% endif %}</p>
+<p>{{ d.o.team_count }} équipes, élimination {% if d.playoffs.double %}double{% else %}simple{% endif %}. <a href="/divisions/{{ div }}">Voir l'arbre</a>{% if overview.season.status == splat_db::SeasonStatus::Running %} · <a href="/admin/saisons/{{ sid }}/semaines">Configurer les matchs</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clore le tournoi</a>{% endif %}</p>
 {% endif %}
 
 <section class="card" aria-labelledby="div-{{ div }}">

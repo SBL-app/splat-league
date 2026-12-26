@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use splat_core::playoffs::PlayoffConfig;
-use splat_core::time::{is_valid_timezone, parse_date, parse_monday};
+use splat_core::time::{is_valid_timezone, parse_monday};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::preseason::check_rounds;
-use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonKind, SeasonStatus, SqlDate, UserRef};
+use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -43,7 +43,7 @@ pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Sea
     sqlx::query_as!(
         Season,
         r#"select id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
-                  catchup_weeks, created_at as "created_at: _"
+                  starts_at as "starts_at: _", catchup_weeks, created_at as "created_at: _"
            from seasons where id = $1"#,
         id
     )
@@ -209,48 +209,29 @@ pub async fn create_season(
     catchup_weeks: i32,
     preseason_weeks: Option<i32>,
 ) -> Result<Season> {
-    let conn = &mut *db.acquire().await?;
-    insert_season(conn, league_id, name, first_monday, catchup_weeks, preseason_weeks, SeasonKind::Season).await
-}
-
-/// Corps de [`create_season`], sur la connexion de l'appelant.
-pub(crate) async fn insert_season(
-    conn: &mut PgConnection,
-    league_id: Uuid,
-    name: &str,
-    first_monday: &str,
-    catchup_weeks: i32,
-    preseason_weeks: Option<i32>,
-    kind: SeasonKind,
-) -> Result<Season> {
-    let first_monday = match kind {
-        SeasonKind::Season => monday(first_monday)?,
-        // Un tournoi commence n'importe quel jour.
-        SeasonKind::Tournament => parse_date(first_monday).map_err(|e| Error::InvalidSetting(e.to_string()))?.into(),
-    };
+    let first_monday = monday(first_monday)?;
     check_catchup(catchup_weeks)?;
     non_blank(name)?;
     preseason_weeks.map(check_rounds).transpose()?;
     let org = sqlx::query_scalar!("select organization_id from leagues where id = $1", league_id)
-        .fetch_optional(&mut *conn)
+        .fetch_optional(db)
         .await?
         .ok_or(Error::LeagueNotFound)?;
     Ok(sqlx::query_as!(
         Season,
         r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,
-                                preseason_rounds, preseason_first_monday, preseason_required, kind)
-           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null, $7)
+                                preseason_rounds, preseason_first_monday, preseason_required)
+           values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
            returning id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
-                     catchup_weeks, created_at as "created_at: _""#,
+                     starts_at as "starts_at: _", catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,
         first_monday as _,
         catchup_weeks,
-        preseason_weeks,
-        kind as _
+        preseason_weeks
     )
-    .fetch_one(conn)
+    .fetch_one(db)
     .await?)
 }
 

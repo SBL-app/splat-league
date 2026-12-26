@@ -95,14 +95,16 @@ Facultatifs, par division. Ils concluent la division entre ses N meilleures équ
 
 Un tournoi se crée comme une saison et se déroule comme des playoffs, sans phase régulière avant.
 
-- **Création** : même formulaire qu'une saison (type « Tournoi », ligue, nom, date de début). La **date de début est libre** : n'importe quel jour, pas seulement un lundi. Ni division à créer, ni pré-saison, ni rattrapage. Le bot crée ses salons comme ceux d'une division.
+- **Création** : même formulaire qu'une saison (type « Tournoi », ligue, nom, **jour et heure de début**, sans contrainte de jour). Ni division à créer, ni pré-saison, ni rattrapage. Le bot crée ses salons comme ceux d'une division.
 - **Inscriptions** : celles d'une saison (§5), ouvertes jusqu'au démarrage. Une équipe engagée dans une saison peut aussi s'inscrire à un tournoi, avec un roster propre à celui-ci.
-- **Nombre d'équipes** : de **3 à 64**, pair ou impair. Une équipe de moins de 4 joueurs ne participe pas.
+- **Nombre d'équipes** : à partir de **3**, pair ou impair, sans maximum. Une équipe de moins de 4 joueurs ne participe pas.
 - **Têtes de série** : ordre proposé d'après la dernière saison terminée de la ligue (division, puis rang final), puis l'ordre d'inscription pour les autres. L'admin peut le changer jusqu'au démarrage.
 - **Avantage aux mieux classées** : quand le nombre d'équipes n'est pas une puissance de deux (4, 8, 16…), les premières têtes de série sont **exemptées du premier tour**. À 5 équipes, les trois premières ; à 7, la première. En élimination double, l'arbre perdant peut aussi avoir des exemptions.
-- **Format** : élimination **double** (présélectionné) ou **simple**, avec match pour la 3e place au choix (sauf à 3 équipes), modifiable jusqu'au démarrage.
-- **Démarrage** : par un admin, avec confirmation. Il ferme les inscriptions, fige le format et les têtes de série, et crée une semaine par tour, soit 7 jours à partir de la date de début, ou du jour du démarrage si elle est déjà passée. Un tournoi qui commence un samedi a donc des semaines du samedi au vendredi.
-- **Ensuite**, règles des playoffs : un tour par semaine, tirage, matchs créés dès que leurs équipes sont connues, corrections, aucun report, clôture une fois la finale jouée.
+- **Format** : élimination **double** (présélectionné) ou **simple**, avec match pour la 3e place au choix (sauf à 3 équipes). Format et heure de début sont modifiables jusqu'au démarrage.
+- **Démarrage** : par un admin, avec confirmation, avant ou après l'heure de début. Il ferme les inscriptions, fige le format et les têtes de série, et crée les tours. Un tournoi démarré après son heure de début commence aussitôt.
+- **Tours enchaînés** : pas de rythme hebdomadaire, un tournoi peut se jouer entièrement dans la journée. Pas de créneau à proposer : un match est planifié d'office, à l'heure de début, puis dès que ses deux équipes sont connues. Le bot ouvre les fils une heure avant le début, puis à la création de chaque match. Un score sans réponse de l'adversaire est validé après **15 minutes** (24 h ailleurs). Un match encore à jouer 7 jours après le début est signalé au staff.
+- **Configuration des matchs** : modes et cartes de chaque tour, tirés au hasard au démarrage (cartes imposées), puis modifiables, pick/ban compris, tant qu'aucun match du tour n'a commencé.
+- **Ensuite**, règles des playoffs : tirage, corrections, aucun report, clôture une fois la finale jouée.
 - **Indépendant des saisons** : il ne remplace pas la saison en cours sur l'accueil ni dans `/classement`, et ne sert pas au préremplissage du seeding d'une saison.
 
 ## 7. Planification
@@ -191,7 +193,7 @@ Inscription d'équipe, roster, mouvements et back-office restent sur le site.
 - **Composants partagés** (gabarits partiels askama dans `crates/web/templates/`) : tout écran les utilise plutôt que des styles propres ; aucune couleur en dur hors des jetons.
 - **Repris de l'ancien site** : barre d'avancement de la saison sur l'accueil, badges de statut, fil d'Ariane (Saisons › Saison › Division).
 - **Playoffs** : sur la page de la division, avant la phase régulière, un **arbre** (`crates/web/src/bracket.rs`) : une colonne par tour, arbre gagnant en haut, arbre perdant en dessous, finale à droite. Il s'affiche avant, pendant et après les playoffs ; une place inconnue dit d'où viendra l'équipe. Trop large pour l'écran, il défile dans son cadre : bord estompé et bouton du côté où il continue.
-- **Tournoi** : une seule page, son arbre et son classement. Accueil : liste « Tournois », à part de la saison en cours.
+- **Tournoi** : une seule page, son arbre et son classement. Pas de dates par tour, seulement l'heure de début. Accueil : liste « Tournois », à part de la saison en cours.
 - **Matchs d'une équipe** : sur la page d'une division, survoler une équipe (arbre, classements, calendrier) met en évidence ses matchs, estompe les autres et les résume en bas de l'écran, phase régulière puis playoffs. Un clic sur une ligne de classement garde l'équipe affichée, y compris au doigt.
 - **Images du jeu** : vignettes des cartes et icônes des modes sur les pages de match, la configuration des semaines et le pick/ban ; image de la carte en fond de chaque manche sur la page de match (comme Splatelo). Images de cartes extraites du jeu (© Nintendo), icônes de modes dessinées pour le site.
 - **Accessibilité** : contraste AA du texte dans les deux thèmes, focus visible, navigation au clavier, animations coupées si l'utilisateur les refuse.

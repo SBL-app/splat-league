@@ -178,6 +178,9 @@ pub(crate) async fn refresh_announcement<G: ThreadMessenger>(
 }
 
 fn week_dates(w: &WeekToAnnounce, tz: &TimeZone) -> String {
+    if w.tournament {
+        return format!("tournoi du {}", at(&zoned(w.starts_at, tz)));
+    }
     format!("du {} au {}", day(&zoned(w.starts_at, tz)), day(&zoned(w.ends_at, tz)))
 }
 
@@ -277,6 +280,7 @@ pub async fn sync_members<G: ThreadGateway>(db: &Db, gw: &G, now: jiff::Timestam
 
 fn week_title(w: &WeekToAnnounce) -> String {
     match w.kind {
+        _ if w.tournament => format!("Tour {}", w.index),
         WeekKind::Catchup => "Rattrapage".into(),
         WeekKind::Tiebreak => "Barrage".into(),
         WeekKind::Playoff => "Playoffs".into(),
@@ -287,8 +291,12 @@ fn week_title(w: &WeekToAnnounce) -> String {
 
 /// `<A> vs <B> — S<index>` (`— pré-saison S<index>`), 100 caractères au plus (limite Discord).
 fn thread_name(m: &WeekMatch, w: &WeekToAnnounce) -> String {
-    let phase = if w.kind == WeekKind::Preseason { "pré-saison " } else { "" };
-    format!("{} vs {} — {phase}S{}", m.team_a, m.team_b, w.index).chars().take(100).collect()
+    let week = match w.kind {
+        _ if w.tournament => format!("tour {}", w.index),
+        WeekKind::Preseason => format!("pré-saison S{}", w.index),
+        _ => format!("S{}", w.index),
+    };
+    format!("{} vs {} — {week}", m.team_a, m.team_b).chars().take(100).collect()
 }
 
 fn link(site_url: &str, match_id: Uuid) -> Option<String> {
@@ -297,6 +305,9 @@ fn link(site_url: &str, match_id: Uuid) -> Option<String> {
 
 fn first_message(w: &WeekToAnnounce, dates: &str, config: Option<&WeekConfig>, link: Option<String>) -> String {
     let mut text = format!("**{}**, {dates}.\n{}", week_title(w), config_text(config));
+    if w.tournament {
+        text += "\nLes tours s'enchaînent : jouez dès que les deux équipes sont prêtes, puis saisissez le score sans attendre.";
+    }
     if let Some(url) = link {
         text += &format!("\nPage du match : {url}");
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, name, kind as \"kind: SeasonKind\", status as \"status: SeasonStatus\", first_monday as \"first_monday: SqlDate\"\n           from seasons where organization_id = $1 order by first_monday desc",
+  "query": "select s.id, s.name, s.status as \"status: _\", s.starts_at as \"starts_at!: _\",\n                  (select count(*) from season_teams st\n                   where st.season_id = s.id and (s.status = 'registration' or st.division_id is not null)) as \"teams!\"\n           from seasons s where s.organization_id = $1 and s.kind = 'tournament' and s.status <> 'draft'\n           order by s.first_monday desc limit 5",
   "describe": {
     "columns": [
       {
@@ -27,28 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "kind: SeasonKind",
-        "type_info": {
-          "Custom": {
-            "name": "season_kind",
-            "kind": {
-              "Enum": [
-                "season",
-                "tournament"
-              ]
-            }
-          }
-        },
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "kind"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
-        "name": "status: SeasonStatus",
+        "name": "status: _",
         "type_info": {
           "Custom": {
             "name": "season_status",
@@ -70,15 +49,21 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "first_monday: SqlDate",
-        "type_info": "Date",
+        "ordinal": 3,
+        "name": "starts_at!: _",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "seasons",
-            "name": "first_monday"
+            "name": "starts_at"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "teams!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -90,9 +75,9 @@
       false,
       false,
       false,
-      false,
-      false
+      true,
+      null
     ]
   },
-  "hash": "c455601252d17b92f8459abafcfd9eb32211d9ccd9730e82492292b2b1796c0d"
+  "hash": "5320cea47a782883fd10d3e52b9a13b88a2583c01eadc3760a09852c69722b9b"
 }

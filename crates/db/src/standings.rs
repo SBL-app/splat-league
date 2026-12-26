@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::match_scores::{division_matches, scores};
 use crate::playoffs::bracket_state_on;
-use crate::{Db, DivisionKind, MatchKind, Organization, Result, SeasonKind, SeasonStatus, SqlDate};
+use crate::{Db, DivisionKind, MatchKind, Organization, Result, SeasonKind, SeasonStatus, SqlDate, Ts};
 
 #[derive(Debug, Clone)]
 pub struct DivisionHead {
@@ -198,13 +198,16 @@ pub struct SeasonWithDivisions {
     pub kind: SeasonKind,
     pub status: SeasonStatus,
     pub first_monday: SqlDate,
+    /// Tournoi seulement.
+    pub starts_at: Option<Ts>,
     pub divisions: Vec<DivisionLink>,
 }
 
 /// Saisons de l'organisation (plus récente d'abord) avec leurs divisions triées par rang.
 pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Result<Vec<SeasonWithDivisions>> {
     let seasons = sqlx::query!(
-        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate",
+                  starts_at as "starts_at: Ts"
            from seasons where organization_id = $1 order by first_monday desc"#,
         organization_id
     )
@@ -230,6 +233,7 @@ pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Resu
             kind: s.kind,
             status: s.status,
             first_monday: s.first_monday,
+            starts_at: s.starts_at,
         })
         .collect())
 }

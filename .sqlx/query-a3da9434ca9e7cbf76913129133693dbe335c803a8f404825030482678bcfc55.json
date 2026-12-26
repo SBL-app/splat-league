@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update matches set status = 'awaiting_validation', reported_by = $2, validation_deadline = $3 where id = $1\n         returning organization_id",
+  "query": "update matches m set status = 'awaiting_validation', reported_by = $2,\n                validation_deadline = case when s.kind = 'tournament' then $4::timestamptz else $3 end\n         from divisions d join seasons s on s.id = d.season_id where m.id = $1 and d.id = m.division_id\n         returning m.organization_id",
   "describe": {
     "columns": [
       {
@@ -19,6 +19,7 @@
       "Left": [
         "Uuid",
         "Uuid",
+        "Timestamptz",
         "Timestamptz"
       ]
     },
@@ -26,5 +27,5 @@
       false
     ]
   },
-  "hash": "50ecf603b211b13acd2b69cc3dce6744473c0a261fbbe0e0b8f9cf88cfe836cf"
+  "hash": "a3da9434ca9e7cbf76913129133693dbe335c803a8f404825030482678bcfc55"
 }

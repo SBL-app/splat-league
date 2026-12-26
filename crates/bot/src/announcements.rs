@@ -33,8 +33,12 @@ pub(crate) fn payload_id(ev: &BotEventRow, key: &str) -> anyhow::Result<Uuid> {
     Ok(v.parse()?)
 }
 
-fn week_label(index: i32, kind: WeekKind) -> String {
-    if kind == WeekKind::Catchup { "rattrapage".into() } else { format!("semaine {index}") }
+fn week_label(n: &MatchNotice) -> String {
+    match n.week_kind {
+        _ if n.tournament => format!("tour {}", n.week_index),
+        WeekKind::Catchup => "rattrapage".into(),
+        _ => format!("semaine {}", n.week_index),
+    }
 }
 
 fn versus(n: &MatchNotice) -> String {
@@ -89,8 +93,7 @@ pub async fn handle_result_final<M: Messenger>(env: &Env<M>, ev: &BotEventRow) -
         (None, Some(s)) => format!("**{}** {} – {} **{}**", neutralize(&n.team_a), s.a, s.b, neutralize(&n.team_b)),
         (None, None) => bail!("match {match_id} sans score"),
     };
-    let mut content =
-        format!("{}{body} ({})", if corrected { "Résultat corrigé : " } else { "" }, week_label(n.week_index, n.week_kind));
+    let mut content = format!("{}{body} ({})", if corrected { "Résultat corrigé : " } else { "" }, week_label(&n));
     if let Some(url) = env.link(&format!("/matchs/{match_id}")) {
         content += &format!("\n{url}");
     }
@@ -116,7 +119,7 @@ pub async fn handle_postponement_pending(env: &Env<impl Messenger>, ev: &BotEven
         neutralize(&n.requester),
         neutralize(&n.team_a),
         neutralize(&n.team_b),
-        week_label(n.week_index, WeekKind::Regular)
+        format_args!("semaine {}", n.week_index)
     );
     notify_staff(env, n.organization_id, Some(n.division_id), &text).await
 }
@@ -125,7 +128,7 @@ pub async fn handle_dispute_opened(env: &Env<impl Messenger>, ev: &BotEventRow) 
     let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
     let reason = notices::dispute_reason(&env.db, payload_id(ev, "dispute_id")?).await?.unwrap_or_default();
     let reason: String = neutralize(&reason).chars().take(500).collect();
-    let text = format!("Litige ouvert sur {} ({}) : {reason}", versus(&n), week_label(n.week_index, n.week_kind));
+    let text = format!("Litige ouvert sur {} ({}) : {reason}", versus(&n), week_label(&n));
     notify_staff(env, n.organization_id, Some(n.division_id), &text).await
 }
 
@@ -143,7 +146,7 @@ pub(crate) fn staff_reason(code: Option<&str>) -> &'static str {
 pub async fn handle_staff_decision(env: &Env<impl Messenger>, ev: &BotEventRow) -> anyhow::Result<()> {
     let Some(n) = notices::match_notice(&env.db, payload_id(ev, "match_id")?).await? else { return Ok(()) };
     let reason = staff_reason(ev.payload.get("reason").and_then(|v| v.as_str()));
-    let text = format!("Décision du staff requise sur {} ({}) : {reason}.", versus(&n), week_label(n.week_index, n.week_kind));
+    let text = format!("Décision du staff requise sur {} ({}) : {reason}.", versus(&n), week_label(&n));
     notify_staff(env, n.organization_id, Some(n.division_id), &text).await
 }
 
@@ -237,7 +240,7 @@ pub async fn handle_import_divergent<M: Messenger>(env: &Env<M>, ev: &BotEventRo
         "Score importé de SplatNet différent du score saisi{typed} : l'import fait foi. Résultat retenu : **{}**{imported} **{}** ({}).",
         neutralize(&n.team_a),
         neutralize(&n.team_b),
-        week_label(n.week_index, n.week_kind)
+        week_label(&n)
     );
     let mut captains = notices::team_target(&env.db, t.team_a_id).await?.captains;
     captains.extend(notices::team_target(&env.db, t.team_b_id).await?.captains);

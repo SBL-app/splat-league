@@ -266,7 +266,7 @@ pub const DECALEES: &[(&str, &[&str])] = &[
     ("roster_entries", &["created_at", "joined_at", "left_at"]),
     ("roster_moves", &["created_at", "decided_at"]),
     ("season_teams", &["created_at", "preseason_forced_at", "preseason_min_warned_at"]),
-    ("seasons", &["created_at", "preseason_seeding_frozen_at"]),
+    ("seasons", &["created_at", "preseason_seeding_frozen_at", "starts_at"]),
     ("slot_proposals", &["created_at", "starts_at"]),
     ("team_invites", &["created_at", "expires_at"]),
     ("teams", &["created_at"]),
@@ -308,14 +308,14 @@ pub struct Desalignee {
 /// qu'elles suivent les semaines décalées, ces deux lundis sont recalés ensemble (si `recaler`), par semaines entières,
 /// d'après la semaine 1 des divisions ou, avant leur calendrier, celle de la pré-saison : sa position théorique devient la
 /// plus proche de la réelle. Reste un écart si le décalage cumulé n'est pas un multiple de 7 jours : il est renvoyé,
-/// saison par saison.
+/// saison par saison. Un tournoi n'a pas de lundi à recaler.
 async fn alignement(conn: &mut sqlx::PgConnection, org: Uuid, recaler: bool) -> Result<Vec<Desalignee>> {
     let saisons = sqlx::query!(
         r#"select distinct on (s.id) s.id, s.name, o.timezone, w.starts_at as "debut: Ts",
                   case d.kind when 'division' then s.first_monday else s.preseason_first_monday end::text as "lundi!"
            from seasons s join organizations o on o.id = s.organization_id
            join divisions d on d.season_id = s.id join weeks w on w.division_id = d.id and w.index = 1
-           where s.organization_id = $1 order by s.id, d.kind = 'division' desc, w.starts_at"#,
+           where s.organization_id = $1 and s.kind = 'season' order by s.id, d.kind = 'division' desc, w.starts_at"#,
         org
     )
     .fetch_all(&mut *conn)

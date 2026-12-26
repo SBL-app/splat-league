@@ -11,7 +11,7 @@ use splat_core::postpone::POSTPONE_QUOTA;
 use splat_db::postponements::{postponements_of_match, request_postponement, respond_to_postponement, team_postpone_ctx};
 use splat_db::public::MatchPage;
 use splat_db::teams::captain_side;
-use splat_db::{Error, MatchKind, MatchStatus, PostponementStatus, WeekKind};
+use splat_db::{Error, MatchKind, MatchStatus, PostponementStatus, SeasonKind, WeekKind};
 use uuid::Uuid;
 
 use crate::auth::{User, require_user};
@@ -62,7 +62,8 @@ pub async fn section(
     error: Option<String>,
 ) -> Result<Option<PostponeSection>, AppError> {
     let Some(user) = user else { return Ok(None) };
-    if m.kind == MatchKind::Preseason && error.is_none() {
+    // Ni en pré-saison, ni dans un tournoi.
+    if (m.kind == MatchKind::Preseason || m.season.kind == SeasonKind::Tournament) && error.is_none() {
         return Ok(None);
     }
     let side = side_of(state, user, m).await?;

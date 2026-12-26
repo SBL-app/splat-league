@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select m.organization_id, m.division_id, d.results_channel_id, w.index as week_index,\n                  case when s.kind = 'tournament' then 'regular' else w.kind end as \"week_kind!: WeekKind\",\n                  ta.name as team_a, tb.name as team_b, m.forfeit_loser\n           from matches m\n           join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id\n           join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.id = $1 and match_visible(m)",
+  "query": "select m.organization_id, m.division_id, d.results_channel_id, w.index as week_index,\n                  w.kind as \"week_kind: WeekKind\", s.kind = 'tournament' as \"tournament!\",\n                  ta.name as team_a, tb.name as team_b, m.forfeit_loser\n           from matches m\n           join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id\n           join weeks w on w.id = m.week_id\n           join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id\n           join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id\n           where m.id = $1 and match_visible(m)",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "week_kind!: WeekKind",
+        "name": "week_kind: WeekKind",
         "type_info": {
           "Custom": {
             "name": "week_kind",
@@ -64,10 +64,21 @@
             }
           }
         },
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "weeks",
+            "name": "kind"
+          }
+        }
       },
       {
         "ordinal": 5,
+        "name": "tournament!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "team_a",
         "type_info": "Text",
         "origin": {
@@ -78,7 +89,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "team_b",
         "type_info": "Text",
         "origin": {
@@ -89,7 +100,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "forfeit_loser",
         "type_info": "Text",
         "origin": {
@@ -110,11 +121,12 @@
       false,
       true,
       false,
+      false,
       null,
       false,
       false,
       true
     ]
   },
-  "hash": "ccb0604cb7ea8108f5a147839e2625b8dc6b87430d8fdf6701e3aa9fc6094c6a"
+  "hash": "f83885c291ada99a46d6b38b7a21ca59b01b9a6315676ff169e35979f9599ab9"
 }

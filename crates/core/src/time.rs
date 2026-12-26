@@ -1,5 +1,5 @@
-//! Semaines de saison : lundi 00:00 → dimanche 23:59:59.999, dans le fuseau de l'organisation (SPEC §6). Celles d'un
-//! tournoi durent aussi 7 jours, mais commencent n'importe quel jour.
+//! Semaines de saison : lundi 00:00 → dimanche 23:59:59.999, dans le fuseau de l'organisation (SPEC §6). Un
+//! tournoi, lui, commence n'importe quel jour.
 
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -7,6 +7,8 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 
 pub const DEFAULT_TIMEZONE: &str = "Europe/Paris";
 pub const SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_hours(24);
+/// Tournoi : les tours s'enchaînent, un score sans réponse ne doit pas bloquer le suivant.
+pub const TOURNAMENT_SCORE_AUTO_VALIDATION: SignedDuration = SignedDuration::from_mins(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeekBounds {

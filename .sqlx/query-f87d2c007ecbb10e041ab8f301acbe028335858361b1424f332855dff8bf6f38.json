@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                  catchup_weeks, created_at as \"created_at: _\"\n           from seasons where id = $1",
+  "query": "select id, name, kind as \"kind: SeasonKind\", status as \"status: SeasonStatus\", first_monday as \"first_monday: SqlDate\",\n                  starts_at as \"starts_at: Ts\"\n           from seasons where organization_id = $1 order by first_monday desc",
   "describe": {
     "columns": [
       {
@@ -16,28 +16,6 @@
       },
       {
         "ordinal": 1,
-        "name": "organization_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "organization_id"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
-        "name": "league_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "league_id"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -48,8 +26,8 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "kind: _",
+        "ordinal": 2,
+        "name": "kind: SeasonKind",
         "type_info": {
           "Custom": {
             "name": "season_kind",
@@ -69,8 +47,8 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "status: _",
+        "ordinal": 3,
+        "name": "status: SeasonStatus",
         "type_info": {
           "Custom": {
             "name": "season_status",
@@ -92,8 +70,8 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "first_monday: _",
+        "ordinal": 4,
+        "name": "first_monday: SqlDate",
         "type_info": "Date",
         "origin": {
           "Table": {
@@ -103,24 +81,13 @@
         }
       },
       {
-        "ordinal": 7,
-        "name": "catchup_weeks",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "seasons",
-            "name": "catchup_weeks"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "created_at: _",
+        "ordinal": 5,
+        "name": "starts_at: Ts",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "seasons",
-            "name": "created_at"
+            "name": "starts_at"
           }
         }
       }
@@ -136,11 +103,8 @@
       false,
       false,
       false,
-      false,
-      false,
-      false,
-      false
+      true
     ]
   },
-  "hash": "cc862f29a18d4570375939700996194ff7eaadd2406f8e729475e2a6bab3ec8b"
+  "hash": "f87d2c007ecbb10e041ab8f301acbe028335858361b1424f332855dff8bf6f38"
 }

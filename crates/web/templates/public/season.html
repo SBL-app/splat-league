@@ -5,6 +5,7 @@
 {% block head %}<meta name="description" content="{{ name }} ({{ status_label }}) : divisions, podiums et semaines.">{% endblock %}
 {% block content %}
 {% call ui::page_header(name.as_str(), status_label, crumbs) %}{% endcall %}
+{% if let Some(s) = starts %}<p>Début du tournoi : {{ s }}.</p>{% endif %}
 {% if let Some(teams) = registered_teams %}
 <h2>Équipes inscrites</h2>
 {% if teams.is_empty() %}{% call ui::empty_state() %}Aucune équipe inscrite pour l'instant{% endcall %}{% else %}

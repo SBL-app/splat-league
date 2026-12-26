@@ -37,6 +37,7 @@ pub struct TournamentLine {
     pub id: Uuid,
     pub name: String,
     pub status: SeasonStatus,
+    pub starts_at: Ts,
     pub teams: i64,
 }
 
@@ -126,7 +127,7 @@ pub async fn home_summary(db: &Db, organization_id: Uuid, now: Timestamp) -> Res
     .await?;
     let tournaments = sqlx::query_as!(
         TournamentLine,
-        r#"select s.id, s.name, s.status as "status: _",
+        r#"select s.id, s.name, s.status as "status: _", s.starts_at as "starts_at!: _",
                   (select count(*) from season_teams st
                    where st.season_id = s.id and (s.status = 'registration' or st.division_id is not null)) as "teams!"
            from seasons s where s.organization_id = $1 and s.kind = 'tournament' and s.status <> 'draft'
@@ -162,6 +163,8 @@ pub struct SeasonPage {
     pub kind: SeasonKind,
     pub status: SeasonStatus,
     pub first_monday: SqlDate,
+    /// Tournoi seulement.
+    pub starts_at: Option<Ts>,
     pub divisions: Vec<DivisionSummary>,
     /// Semaines de la saison (toutes divisions confondues, dates min/max par index).
     pub weeks: Vec<SeasonWeek>,
@@ -202,7 +205,8 @@ pub async fn teams_by_division(db: &Db, season_ids: &[Uuid]) -> Result<HashMap<U
 
 pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>> {
     let Some(s) = sqlx::query!(
-        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate",
+                  starts_at as "starts_at: Ts"
            from seasons where id = $1 and status <> 'draft'"#,
         season_id
     )
@@ -232,6 +236,7 @@ pub async fn season_page(db: &Db, season_id: Uuid) -> Result<Option<SeasonPage>>
         kind: s.kind,
         status: s.status,
         first_monday: s.first_monday,
+        starts_at: s.starts_at,
         divisions,
         weeks,
         registered_teams,

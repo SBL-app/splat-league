@@ -14,7 +14,7 @@
   <div><dt>Statut</dt><dd>{{ status }}</dd></div>
   <div><dt>Heure</dt><dd>{{ when }}</dd></div>
   <div><dt>Score</dt><dd>{% if let Some((a, b)) = score %}{{ team_a }} {{ a }} – {{ b }} {{ team_b }}{% else %}–{% endif %}</dd></div>
-  <div><dt>Semaine</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd></div>
+  <div><dt>{% if m.season.kind == splat_db::SeasonKind::Tournament %}Tour{% else %}Semaine{% endif %}</dt><dd>{{ week }}{% if m.postponed %} <strong>(reporté, prévu {{ original_week }})</strong>{% endif %}</dd></div>
 </dl>
 {% if let Some(u) = user %}{% if u.staff && m.status != splat_db::MatchStatus::Unscheduled %}
 <p class="actions"><a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}">Corriger le résultat</a> <a class="btn btn-secondary" href="/admin/a-traiter/{{ m.id }}/parties">Parties importées</a></p>
