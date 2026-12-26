@@ -1,4 +1,5 @@
-//! Playoffs d'une division : tableaux à 4, 6 ou 8 équipes, en élimination simple ou double (SPEC §6).
+//! Playoffs d'une division (4, 6 ou 8 équipes) et tournois (nombre d'équipes libre), en élimination simple ou double
+//! (SPEC §6).
 //!
 //! Un tableau est une liste de cases ([`Slot`]) dont chaque côté vient d'une place de qualification ou du résultat d'une
 //! autre case. Tout en découle : création des matchs, corrections refusées, arbre et classement final.
@@ -6,7 +7,10 @@
 use crate::Side;
 use crate::schedule::Pairing;
 
+/// Tailles proposées pour les playoffs d'une division.
 pub const PLAYOFF_SIZES: [usize; 3] = [4, 6, 8];
+/// Un tournoi accepte tout nombre d'équipes à partir de celui-ci.
+pub const TOURNAMENT_MIN: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PlayoffError {
@@ -46,6 +50,46 @@ impl PlayoffFormat {
 
     pub fn is_double(self) -> bool {
         matches!(self, PlayoffFormat::Double | PlayoffFormat::DoubleLowSeeds)
+    }
+}
+
+/// Phase d'un tournoi à partir de laquelle les matchs se jouent en pick/ban.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickbanFrom {
+    All,
+    Eighths,
+    Quarters,
+    Semis,
+    /// Dernier tour seulement.
+    Final,
+}
+
+impl PickbanFrom {
+    pub const ALL: [PickbanFrom; 5] =
+        [PickbanFrom::Final, PickbanFrom::Semis, PickbanFrom::Quarters, PickbanFrom::Eighths, PickbanFrom::All];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            PickbanFrom::All => "all",
+            PickbanFrom::Eighths => "eighths",
+            PickbanFrom::Quarters => "quarters",
+            PickbanFrom::Semis => "semis",
+            PickbanFrom::Final => "final",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PickbanFrom::All => "Tous les matchs",
+            PickbanFrom::Eighths => "À partir des huitièmes de finale",
+            PickbanFrom::Quarters => "À partir des quarts de finale",
+            PickbanFrom::Semis => "À partir des demi-finales",
+            PickbanFrom::Final => "Finale seulement",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.code() == code)
     }
 }
 
@@ -133,57 +177,83 @@ pub struct Bracket {
 }
 
 impl Bracket {
+    /// Si le nombre d'équipes n'est pas une puissance de deux, les mieux classées sont exemptées du premier tour.
     pub fn new(config: PlayoffConfig) -> Result<Bracket, PlayoffError> {
         use Part::*;
         use Source::*;
+        if config.teams < TOURNAMENT_MIN {
+            return Err(PlayoffError::InvalidSize);
+        }
         let mut b = Bracket { slots: vec![], double: config.format.is_double() };
         let low = config.teams == 6 && config.format == PlayoffFormat::DoubleLowSeeds;
-        // Ordre de tableau : les équipes 1 et 2 ne peuvent se rencontrer qu'en finale du tableau.
-        let first: Vec<usize> = match config.teams {
-            6 if !low => vec![(4, 5), (3, 6)],
-            4 | 6 => vec![(1, 4), (2, 3)],
-            8 => vec![(1, 8), (4, 5), (2, 7), (3, 6)],
-            _ => return Err(PlayoffError::InvalidSize),
+        let main_teams = if low { 4 } else { config.teams };
+        // Ordre de tableau : les équipes 1 et 2 ne peuvent se rencontrer qu'en finale du tableau. `None` : place vide, dont
+        // l'adversaire est exempté.
+        let mut order = vec![1];
+        while order.len() < main_teams {
+            let sum = order.len() * 2 + 1;
+            order = order.into_iter().flat_map(|s| [s, sum - s]).collect();
         }
-        .into_iter()
-        .map(|(h, a)| b.add(1, Main, Seed(h), Seed(a)))
-        .collect();
-        let (semis, r) = match config.teams {
-            6 if !low => ([b.add(2, Main, Seed(1), Winner(first[0])), b.add(2, Main, Seed(2), Winner(first[1]))], 2),
-            8 => ([b.add(2, Main, Winner(first[0]), Winner(first[1])), b.add(2, Main, Winner(first[2]), Winner(first[3]))], 2),
-            _ => ([first[0], first[1]], 1),
-        };
+        let mut alive: Vec<Option<Source>> = order.into_iter().map(|s| (s <= main_teams).then_some(Seed(s))).collect();
+        // Perdants de chaque tour de l'arbre gagnant, dans l'ordre du tableau.
+        let mut beaten: Vec<Vec<Option<Source>>> = vec![];
+        let mut round = 0;
+        while alive.len() > 1 {
+            round += 1;
+            let part = if alive.len() == 2 && !b.double { Final } else { Main };
+            let (winners, losers) = alive.chunks(2).map(|p| b.meet(round, part, p[0], p[1])).unzip();
+            alive = winners;
+            beaten.push(losers);
+        }
         if !b.double {
-            b.add(r + 1, Final, Winner(semis[0]), Winner(semis[1]));
-            if config.format == PlayoffFormat::SingleThirdPlace {
-                b.add(r + 1, ThirdPlace, Loser(semis[0]), Loser(semis[1]));
+            if config.format == PlayoffFormat::SingleThirdPlace
+                && let [Some(x), Some(y)] = beaten[beaten.len() - 2][..]
+            {
+                b.add(round, ThirdPlace, x, y);
             }
             return Ok(b);
         }
-        let main_final = b.add(r + 1, Main, Winner(semis[0]), Winner(semis[1]));
-        // Les deux dernières rencontres avant la finale de l'arbre perdant sont croisées : pas de revanche immédiate.
-        let pair = if low {
-            let [s, t] = semis;
-            Some((2, [(BestLoser(s, t), Seed(6)), (WorstLoser(s, t), Seed(5))]))
-        } else if config.teams == 6 {
-            Some((3, [(Loser(semis[0]), Loser(first[1])), (Loser(semis[1]), Loser(first[0]))]))
-        } else if config.teams == 8 {
-            let p = b.add(2, Losers, Loser(first[0]), Loser(first[1]));
-            let q = b.add(2, Losers, Loser(first[2]), Loser(first[3]));
-            Some((3, [(Loser(semis[1]), Winner(p)), (Loser(semis[0]), Winner(q))]))
-        } else {
-            None
-        };
-        let (last, r) = match pair {
-            Some((r, sides)) => {
-                let [x, y] = sides.map(|(h, a)| b.add(r, Losers, h, a));
-                (b.add(r + 1, Losers, Winner(x), Winner(y)), r + 1)
+        let mut beaten = beaten.into_iter();
+        let mut lower = beaten.next().unwrap_or_default();
+        if low && let [Some(Loser(s)), Some(Loser(t))] = lower[..] {
+            lower = [BestLoser(s, t), Seed(6), WorstLoser(s, t), Seed(5)].map(Some).to_vec();
+        }
+        for mut upper in beaten {
+            while lower.len() > upper.len() {
+                lower = b.losers_round(lower.chunks(2).map(|p| (p[0], p[1])).collect());
             }
-            None => (b.add(2, Losers, Loser(semis[0]), Loser(semis[1])), 2),
-        };
-        let losers_final = b.add(r + 1, Losers, Loser(main_final), Winner(last));
-        b.add(r + 2, Final, Winner(main_final), Winner(losers_final));
+            // Tableaux croisés : pas de revanche immédiate.
+            upper.reverse();
+            let mut pairs: Vec<_> = upper.into_iter().zip(lower).collect();
+            if config.teams == 6 {
+                // Ordre déjà enregistré avec les matchs (`playoff_position`) : ne pas le changer.
+                pairs.reverse();
+            }
+            lower = b.losers_round(pairs);
+        }
+        if let (Some(x), Some(y)) = (alive[0], lower[0]) {
+            b.add(b.rounds() + 1, Final, x, y);
+        }
         Ok(b)
+    }
+
+    /// Case entre deux équipes, ou exemption si l'une des places est vide. Renvoie les sources (vainqueur, perdant).
+    fn meet(&mut self, round: i32, part: Part, home: Option<Source>, away: Option<Source>) -> (Option<Source>, Option<Source>) {
+        match (home, away) {
+            (Some(h), Some(a)) => {
+                let slot = self.add(round, part, h, a);
+                (Some(Source::Winner(slot)), Some(Source::Loser(slot)))
+            }
+            (one, other) => (one.or(other), None),
+        }
+    }
+
+    /// Tour de l'arbre perdant, la semaine qui suit le dernier résultat dont il dépend. Renvoie les qualifiées.
+    fn losers_round(&mut self, pairs: Vec<(Option<Source>, Option<Source>)>) -> Vec<Option<Source>> {
+        let after = |s: Source| (0..self.slots.len()).filter(|&i| s.depends_on(i)).map(|i| self.slots[i].round).max();
+        let played = pairs.iter().filter_map(|p| Some([p.0?, p.1?])).flatten();
+        let round = played.filter_map(after).max().unwrap_or(0) + 1;
+        pairs.into_iter().map(|(h, a)| self.meet(round, Part::Losers, h, a).0).collect()
     }
 
     fn add(&mut self, round: i32, part: Part, home: Source, away: Source) -> usize {
@@ -199,6 +269,45 @@ impl Bracket {
 
     pub fn is_double(&self) -> bool {
         self.double
+    }
+
+    /// Premier tour en pick/ban. En élimination double, l'arbre perdant suit le tour de l'arbre gagnant ; une phase que le
+    /// tableau n'a pas revient à tous les matchs.
+    pub fn pickban_round(&self, from: PickbanFrom) -> i32 {
+        // Tour où l'arbre gagnant se réduit à un match : la finale, ou celle de l'arbre gagnant.
+        let last = if self.double {
+            self.slots.iter().filter(|s| s.part == Part::Main).map(|s| s.round).max().unwrap_or(1)
+        } else {
+            self.rounds()
+        };
+        match from {
+            PickbanFrom::Final => self.rounds(),
+            PickbanFrom::Semis => (last - 1).max(1),
+            PickbanFrom::Quarters => (last - 2).max(1),
+            PickbanFrom::Eighths => (last - 3).max(1),
+            PickbanFrom::All => 1,
+        }
+    }
+
+    /// Premier tour dont un match n'est pas conclu ; `None` une fois tout joué.
+    pub fn current_round<T>(&self, played: &[Option<PlayoffMatch<T>>]) -> Option<i32> {
+        let open = |i: usize| played.get(i).and_then(Option::as_ref).is_none_or(|m| m.winner.is_none());
+        (0..self.slots.len()).filter(|&i| open(i)).map(|i| self.slots[i].round).min()
+    }
+
+    /// Matchs d'un tour, les deux arbres confondus : « Demi-finales · Arbre perdant : tour 1 ».
+    pub fn round_title(&self, round: i32) -> String {
+        let mut titles: Vec<String> = vec![];
+        for (i, s) in self.slots.iter().enumerate().filter(|(_, s)| s.round == round) {
+            let title = match self.title(i) {
+                t if s.part == Part::Losers && t.starts_with("Tour") => format!("Arbre perdant : {}", t.to_lowercase()),
+                t => t,
+            };
+            if !titles.contains(&title) {
+                titles.push(title);
+            }
+        }
+        titles.join(" · ")
     }
 
     pub fn find(&self, round: i32, position: i32) -> Option<usize> {
@@ -252,9 +361,15 @@ impl Bracket {
             (Part::Main, 0) if self.double => "Finale de l'arbre gagnant".into(),
             (Part::Losers, 0) => "Finale de l'arbre perdant".into(),
             (Part::Losers, _) => format!("Tour {}", index + 1),
-            (Part::Main, _) if matches == 4 => "Quarts de finale".into(),
-            (Part::Main, n) if n == usize::from(self.double) => "Demi-finales".into(),
-            (Part::Main, _) => "Premier tour".into(),
+            (Part::Main, n) => match (n - usize::from(self.double), matches) {
+                (0, _) => "Demi-finales",
+                (1, 4) => "Quarts de finale",
+                (2, 8) => "Huitièmes de finale",
+                (3, 16) => "Seizièmes de finale",
+                // Tour incomplet : des équipes en sont exemptées.
+                _ => "Premier tour",
+            }
+            .into(),
         }
     }
 
@@ -348,8 +463,9 @@ mod tests {
         let mut rounds = vec![vec![]; b.rounds() as usize];
         for round in 1..=b.rounds() {
             for (i, p) in b.to_create(&seeds, &played) {
-                assert_eq!(b.slots[i].round, round, "un match se crée au plus tard au tour précédent");
-                rounds[round as usize - 1].push((p.home, p.away));
+                let slot = b.slots[i].round;
+                assert!(slot >= round, "un match se crée au plus tard au tour précédent");
+                rounds[slot as usize - 1].push((p.home, p.away));
                 played[i] = Some(PlayoffMatch { pairing: p, winner: Some(if a_wins(i) { Side::A } else { Side::B }) });
             }
         }
@@ -361,7 +477,9 @@ mod tests {
     fn durees() {
         let weeks = |n| PlayoffFormat::ALL.map(|f| bracket(n, f).rounds());
         assert_eq!((weeks(4), weeks(6), weeks(8)), ([2, 2, 4, 4], [3, 3, 6, 5], [3, 3, 6, 6]));
-        for teams in [0, 2, 3, 5, 7, 16] {
+        let odd = |n| [Single, Double].map(|f| bracket(n, f).rounds());
+        assert_eq!((odd(3), odd(5), odd(7), odd(9), odd(16)), ([2, 4], [3, 6], [3, 6], [4, 8], [4, 8]));
+        for teams in [0, 2] {
             assert_eq!(Bracket::new(PlayoffConfig { teams, format: Single }), Err(PlayoffError::InvalidSize));
         }
         assert!(PlayoffFormat::ALL.iter().all(|f| PlayoffFormat::parse(f.code()) == Some(*f)));
@@ -441,6 +559,53 @@ mod tests {
         }
     }
 
+    /// Tournois : à tout nombre d'équipes, seules les mieux classées sont exemptées du premier tour, une équipe joue au plus
+    /// un match par semaine et n'est éliminée qu'à sa première (simple) ou deuxième défaite (double).
+    #[test]
+    fn nombre_d_equipes_libre() {
+        let mut bits = 1u64;
+        // Tirage déterministe (xorshift).
+        let mut random = || {
+            bits ^= bits << 13;
+            bits ^= bits >> 7;
+            bits ^= bits << 17;
+            bits
+        };
+        for (n, f) in (TOURNAMENT_MIN..=33).chain([64, 100]).flat_map(|n| [Single, SingleThirdPlace, Double].map(|f| (n, f))) {
+            let b = bracket(n, f);
+            let exempt = n.next_power_of_two() - n;
+            let mut first: Vec<usize> = (b.slots.iter().filter(|s| s.round == 1))
+                .flat_map(|s| [s.home, s.away])
+                .map(|s| if let Source::Seed(n) = s { n } else { panic!("{n} {f:?} : premier tour") })
+                .collect();
+            first.sort();
+            assert_eq!(first, (exempt + 1..=n).collect::<Vec<_>>(), "{n} {f:?}");
+            let seeds: Vec<usize> = (1..=n).collect();
+            let regular: Vec<(usize, usize)> = seeds.iter().map(|t| (*t, *t)).collect();
+            for _ in 0..50 {
+                let draw: Vec<bool> = b.slots.iter().map(|_| random() >> 20 & 1 == 1).collect();
+                let (played, rounds) = play(&b, n, |i| draw[i]);
+                for ms in &rounds {
+                    let mut teams: Vec<usize> = ms.iter().flat_map(|m| [m.0, m.1]).collect();
+                    let count = teams.len();
+                    teams.sort();
+                    teams.dedup();
+                    assert_eq!(teams.len(), count, "{n} {f:?} : deux matchs la même semaine");
+                }
+                let ranking = b.ranking(&regular, &seeds, &played);
+                assert_eq!(ranking.iter().map(|r| r.1).collect::<Vec<_>>(), seeds);
+                assert_eq!((ranking[0].2, ranking[1].2), (PlayoffOutcome::Champion, PlayoffOutcome::Finalist));
+                for (team, _, outcome) in &ranking[2..] {
+                    let losses = played.iter().flatten().filter(|m| m.result().unwrap().1 == *team).count();
+                    let expected = if f.is_double() || *outcome == PlayoffOutcome::Fourth { 2 } else { 1 };
+                    assert_eq!(losses, expected, "{n} {f:?} équipe {team} {outcome:?}");
+                }
+            }
+        }
+        // À 3 équipes, un seul demi-finaliste battu : pas de match pour la 3e place.
+        assert_eq!(bracket(3, SingleThirdPlace).slots, bracket(3, Single).slots);
+    }
+
     #[test]
     fn classement_pendant_les_playoffs() {
         let b = bracket(4, SingleThirdPlace);
@@ -477,9 +642,35 @@ mod tests {
             titles(6, SingleThirdPlace)[1..],
             ["Premier tour", "Demi-finales", "Demi-finales", "Finale", "Match pour la 3e place"]
         );
+        assert_eq!(titles(5, Single), ["Premier tour", "Demi-finales", "Demi-finales", "Finale"]);
+        assert_eq!(titles(12, Single)[0], "Premier tour", "4 matchs, mais pas des quarts de finale");
+        assert_eq!([&titles(12, Single)[4], &titles(16, Single)[0]], ["Quarts de finale", "Huitièmes de finale"]);
         let double = titles(8, Double);
         assert_eq!([&double[0], &double[4], &double[6]], ["Quarts de finale", "Demi-finales", "Finale de l'arbre gagnant"]);
         assert_eq!(double[7..], ["Tour 1", "Tour 1", "Tour 2", "Tour 2", "Tour 3", "Finale de l'arbre perdant", "Grande finale"]);
+    }
+
+    #[test]
+    fn pick_ban_par_phase_et_tour_courant() {
+        let rounds = |n, f| PickbanFrom::ALL.map(|p| bracket(n, f).pickban_round(p));
+        assert_eq!(rounds(16, Single), [4, 3, 2, 1, 1]);
+        assert_eq!(rounds(5, Single), [3, 2, 1, 1, 1]);
+        assert_eq!(rounds(3, Single), [2, 1, 1, 1, 1]);
+        assert_eq!(rounds(8, Double), [6, 2, 1, 1, 1], "demi-finales de l'arbre gagnant au 2e tour");
+        assert!(PickbanFrom::ALL.iter().all(|p| PickbanFrom::parse(p.code()) == Some(*p)));
+
+        let b = bracket(4, Single);
+        let m = |home, away, winner| Some(PlayoffMatch { pairing: Pairing { home, away }, winner });
+        assert_eq!(b.current_round::<i32>(&[None, None, None]), Some(1));
+        assert_eq!(
+            b.current_round(&[m(1, 4, Some(Side::A)), m(2, 3, None), None]),
+            Some(1),
+            "l'autre demi-finale se joue encore"
+        );
+        let semis = [m(1, 4, Some(Side::A)), m(2, 3, Some(Side::A))];
+        assert_eq!(b.current_round(&[semis[0].clone(), semis[1].clone(), None]), Some(2));
+        assert_eq!(b.current_round(&[semis[0].clone(), semis[1].clone(), m(1, 2, Some(Side::B))]), None);
+        assert_eq!(bracket(8, Double).round_title(2), "Demi-finales · Arbre perdant : tour 1");
     }
 
     #[test]

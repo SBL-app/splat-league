@@ -13,6 +13,8 @@ pub struct MatchNotice {
     pub results_channel_id: Option<String>,
     pub week_index: i32,
     pub week_kind: WeekKind,
+    /// Match de tournoi : on parle de tour, pas de semaine.
+    pub tournament: bool,
     pub team_a: String,
     pub team_b: String,
     pub status: MatchStatus,
@@ -23,10 +25,11 @@ pub struct MatchNotice {
 
 pub async fn match_notice(db: &Db, match_id: Uuid) -> Result<Option<MatchNotice>> {
     let Some(m) = sqlx::query!(
-        r#"select m.organization_id, m.division_id, d.results_channel_id, w.index as week_index, w.kind as "week_kind: WeekKind",
+        r#"select m.organization_id, m.division_id, d.results_channel_id, w.index as week_index,
+                  w.kind as "week_kind: WeekKind", s.kind = 'tournament' as "tournament!",
                   ta.name as team_a, tb.name as team_b, m.forfeit_loser
            from matches m
-           join divisions d on d.id = m.division_id
+           join divisions d on d.id = m.division_id join seasons s on s.id = d.season_id
            join weeks w on w.id = m.week_id
            join season_teams sa on sa.id = m.team_a_id join teams ta on ta.id = sa.team_id
            join season_teams sb on sb.id = m.team_b_id join teams tb on tb.id = sb.team_id
@@ -50,6 +53,7 @@ pub async fn match_notice(db: &Db, match_id: Uuid) -> Result<Option<MatchNotice>
         results_channel_id: m.results_channel_id,
         week_index: m.week_index,
         week_kind: m.week_kind,
+        tournament: m.tournament,
         team_a: m.team_a,
         team_b: m.team_b,
         status: r.status,

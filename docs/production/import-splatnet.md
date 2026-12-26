@@ -15,7 +15,9 @@ fonctionnement connu, pas de pannes observées.
    ce tiers.
 3. Nintendo ouvre l'accès à SplatNet 3, où le worker lit les **50 dernières** parties privées.
 
-Le worker fait un cycle toutes les 5 minutes et ne traite un match que de son heure prévue à **2 h 30** après. Si la
+Le worker fait un cycle par minute, en saison comme en tournoi. Nintendo ne publie aucune limite ; les outils existants ne
+descendent pas sous 60 secondes (s3s le refuse, nxapi s'y tient). nxapi n'est appelé qu'à la connexion, pas à chaque cycle.
+Le worker ne traite un match que de son heure prévue à **2 h 30** après. Si la
 panne dure plus longtemps, le match n'est pas rattrapé : il faut saisir le score à la main.
 
 ## Règles de nxapi

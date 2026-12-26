@@ -3,7 +3,7 @@
 {% import "components/data.html" as data %}
 {% import "components/season.html" as season %}
 {% block title %}Saisons – Splat League{% endblock %}
-{% block head %}<meta name="description" content="Toutes les saisons de la ligue, de la plus récente à la plus ancienne.">{% endblock %}
+{% block head %}<meta name="description" content="Toutes les saisons et tous les tournois de la ligue, du plus récent au plus ancien.">{% endblock %}
 {% block content %}
 {% call ui::page_header("Saisons", "", crumbs) %}{% endcall %}
 {% if seasons.is_empty() %}{% call ui::empty_state() %}Aucune saison pour le moment.{% endcall %}{% endif %}
@@ -11,10 +11,11 @@
 {% call ui::card(accent=s.progress.is_some()) %}
   <div class="section-head">
     <h2><a class="name-link" href="/saisons/{{ s.id }}">{{ s.name }}</a></h2>
+    {% if s.tournament %}<span>Tournoi</span>{% endif %}
     {% call data::season_status_badge(s.status) %}{% endcall %}
   </div>
   {% if let Some(p) = s.progress %}{% call season::progress(p) %}{% endcall %}{% endif %}
-  {% if !s.divisions.is_empty() %}<div class="plates">{% for d in s.divisions %}{% call season::division_plate(d) %}{% endcall %}{% endfor %}</div>{% endif %}
+  {% if !s.tournament && !s.divisions.is_empty() %}<div class="plates">{% for d in s.divisions %}{% call season::division_plate(d) %}{% endcall %}{% endfor %}</div>{% endif %}
 {% endcall %}
 {% endfor %}
 {% endblock %}

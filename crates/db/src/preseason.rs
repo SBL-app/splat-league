@@ -147,14 +147,14 @@ pub struct PreviousPlacement {
 }
 
 /// Placement de chaque équipe durable (`teams.id`) dans la saison précédente de la ligue : la dernière terminée
-/// avant `first_monday`. Vide s'il n'y en a pas.
+/// avant `first_monday`, tournois exclus. Vide s'il n'y en a pas.
 pub(crate) async fn previous_placements(
     conn: &mut PgConnection,
     league_id: Uuid,
     first_monday: SqlDate,
 ) -> Result<HashMap<Uuid, PreviousPlacement>> {
     let prev = sqlx::query_scalar!(
-        "select id from seasons where league_id = $1 and status = 'finished' and first_monday < $2
+        "select id from seasons where league_id = $1 and kind = 'season' and status = 'finished' and first_monday < $2
          order by first_monday desc limit 1",
         league_id,
         first_monday as _
@@ -733,6 +733,7 @@ pub async fn set_preseason_config(
     if !matches!(s.status, SeasonStatus::Draft | SeasonStatus::Registration) {
         return Err(Error::SeasonNotEditable(s.status));
     }
+    crate::admin::load_season(&mut tx, season_id).await?.ensure_not_tournament()?;
     let invalid = |m: &str| Err(Error::InvalidSetting(m.into()));
     if let Some(c) = config {
         check_rounds(c.rounds)?;

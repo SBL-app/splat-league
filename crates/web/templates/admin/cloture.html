@@ -4,10 +4,10 @@
 {% import "components/data.html" as data %}
 {% block title %}Clôture – {{ season_name }} – Admin{% endblock %}
 {% block content %}
-{% call ui::page_header("Clôture de la saison", season_name.as_str(), crumbs) %}{% endcall %}
-{% call nav::season_tabs(season_id, "Clôture") %}{% endcall %}
+{% if tournament %}{% call ui::page_header("Clôture du tournoi", season_name.as_str(), crumbs) %}{% endcall %}{% else %}{% call ui::page_header("Clôture de la saison", season_name.as_str(), crumbs) %}{% endcall %}{% endif %}
+{% call nav::season_tabs(season_id, "Clôture", tournament) %}{% endcall %}
 {% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
-{% if !running %}<p class="notice" role="status">Saison « {{ status_label }} » : seule une saison en cours peut être close.</p>{% endif %}
+{% if !running %}<p class="notice" role="status">{% if tournament %}Tournoi « {{ status_label }} » : seul un tournoi en cours peut être clos.{% else %}Saison « {{ status_label }} » : seule une saison en cours peut être close.{% endif %}</p>{% endif %}
 
 {% for d in divisions %}
 <section aria-labelledby="div-{{ d.id }}">
@@ -76,23 +76,23 @@
 
 {% if running %}
 {% if pending > 0 %}
-{% call ui::button(variant="danger", type="button", disabled=true) %}Clore la saison{% endcall %}
-<p class="field-hint">{{ pending }} match(s) à terminer d'abord, toutes divisions confondues.</p>
+{% call ui::button(variant="danger", type="button", disabled=true) %}{{ close_label }}{% endcall %}
+<p class="field-hint">{{ pending }} match(s) à terminer d'abord{% if !tournament %}, toutes divisions confondues{% endif %}.</p>
 {% else %}
 {% let sid = season_id %}
 {% let url = format!("/admin/saisons/{}/cloture/clore", sid) %}
-{% call ui::confirm(id="clore", label="Clore la saison", action=url, variant="danger") %}
+{% call ui::confirm(id="clore", label=close_label, action=url, variant="danger") %}
 <p><strong>Ce qui va se passer</strong></p>
 <ul>
-  <li>La saison passe en « terminée », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %}.</li>
+  <li>{% if tournament %}Le tournoi passe en « terminé » : son classement devient définitif.{% else %}La saison passe en « terminée », avec {% if divisions.len() == 1 %}sa division{% else %}ses {{ divisions.len() }} divisions{% endif %}.{% endif %}</li>
   {% for d in divisions %}{% if d.playoffs_not_started %}<li><strong>{{ d.name }} : les playoffs, pas encore démarrés, n'auront pas lieu.</strong></li>{% endif %}{% for t in d.ties %}<li>{{ d.name }} : {{ t.names }} partagent le rang {{ t.rank }}.</li>{% endfor %}{% endfor %}
 </ul>
 <p><strong>Encore possible ensuite</strong></p>
 <ul><li>Consulter les classements et les matchs sur les pages publiques.</li></ul>
 <p><strong>Plus possible</strong></p>
 <ul>
-  <li>Rouvrir la saison.</li>
-  <li>Créer des matchs de départage.</li>
+  <li>{% if tournament %}Rouvrir le tournoi.{% else %}Rouvrir la saison.{% endif %}</li>
+  {% if !tournament %}<li>Créer des matchs de départage.</li>{% endif %}
 </ul>
 {% endcall %}
 {% endif %}

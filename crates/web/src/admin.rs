@@ -7,18 +7,20 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
-use splat_core::playoffs::{PLAYOFF_SIZES, PlayoffConfig, PlayoffFormat};
+use splat_core::playoffs::{Bracket, PLAYOFF_SIZES, PickbanFrom, PlayoffConfig, PlayoffFormat, TOURNAMENT_MIN};
 use splat_core::splatoon::{Mode, STAGES};
 use splat_db::admin::{self, DivisionOverview, OrganizationSettingsPatch, SeasonOverview};
 use splat_db::playoffs::{self, PlayoffsStatus};
 use splat_db::preseason::{self, PreseasonConfig};
 use splat_db::standings::{SeasonWithDivisions, list_seasons_with_divisions};
 use splat_db::teams;
+use splat_db::tournament::{self, TournamentSettings, TournamentSetup};
 use splat_db::week_config::{self, WeekConfig, WeekConfigState, WeekPool};
-use splat_db::{DivisionKind, Error, League, PlayoffsError, SeasonStatus, UserRef, WeekKind, season};
+use splat_db::{DivisionKind, Error, League, PlayoffsError, SeasonKind, SeasonStatus, UserRef, WeekKind, season};
 use uuid::Uuid;
 
 use crate::auth::{Role, current_organization, require_role};
+use crate::match_slots::{input_value, local_to_timestamp};
 use crate::pages::{Viewer, viewer_of};
 use crate::public::{SeasonCard, season_cards};
 use crate::team::site_url;
@@ -186,9 +188,13 @@ struct SaisonsPage {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct SeasonForm {
+    /// `tournament` : tournoi ; sinon, saison.
+    kind: String,
     league_id: String,
     name: String,
     first_monday: String,
+    /// Tournoi : jour et heure de début, dans le fuseau de l'organisation.
+    starts_at: String,
     catchup_weeks: String,
     /// Case à cocher : présente seulement si cochée.
     preseason: Option<String>,
@@ -236,6 +242,12 @@ pub async fn league_post(
     }
 }
 
+const MISSING_START: &str = "Indiquez le jour et l'heure de début du tournoi.";
+
+async fn org_timezone(state: &AppState) -> Result<jiff::tz::TimeZone, AppError> {
+    Ok(jiff::tz::TimeZone::get(&current_organization(state).await?.timezone).unwrap_or(jiff::tz::TimeZone::UTC))
+}
+
 pub async fn season_post(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -244,6 +256,10 @@ pub async fn season_post(
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &uri, Role::Admin).await?;
     let result = match (f.league_id.parse::<Uuid>(), f.catchup_weeks.parse::<i32>()) {
+        (Ok(league), _) if f.kind == "tournament" => match local_to_timestamp(&f.starts_at, &org_timezone(&state).await?) {
+            Some(at) => svc(tournament::create_tournament(&state.db, league, &f.name, at).await)?,
+            None => Err(MISSING_START.to_string()),
+        },
         (Ok(league), Ok(catchup)) => {
             let preseason = f.preseason.as_ref().map(|_| preseason::PRESEASON_DEFAULT_WEEKS);
             svc(admin::create_season(&state.db, league, &f.name, f.first_monday.trim(), catchup, preseason).await)?
@@ -343,6 +359,89 @@ struct SeasonPage {
     start: Option<bool>,
     preseason: PreseasonView,
     /// Étapes de la saison : (libellé, `done` | `current` | `todo`).
+    steps: Vec<(&'static str, &'static str)>,
+    error: Option<String>,
+}
+
+struct SeedRow {
+    id: Uuid,
+    name: String,
+    /// « Division 1, 3e » ; tiret sans saison précédente.
+    previous: String,
+    players: i64,
+    eligible: bool,
+    /// Exemptée du premier tour.
+    exempt: bool,
+}
+
+/// Réglages d'un tournoi pas encore démarré.
+struct SetupView {
+    format: PlayoffFields,
+    /// Toutes les inscrites, la mieux classée d'abord.
+    rows: Vec<SeedRow>,
+    /// Participantes, dans l'ordre.
+    names: Vec<String>,
+    playing: usize,
+    exempt: usize,
+    min: usize,
+    /// Choix de la phase : (code, libellé, retenu).
+    pickban: Vec<(&'static str, &'static str, bool)>,
+    /// Matchs du premier tour en pick/ban.
+    pickban_title: Option<String>,
+    /// `None` s'il n'y a pas assez d'équipes pour démarrer.
+    rounds: Option<i32>,
+    /// Début effectif d'un démarrage maintenant.
+    starts: String,
+    /// Heure enregistrée, pour le champ.
+    starts_input: String,
+}
+
+impl SetupView {
+    fn new(s: TournamentSetup, saved: jiff::Timestamp, tz: &jiff::tz::TimeZone) -> Self {
+        let names: Vec<String> = s.eligible().map(|t| t.name.clone()).collect();
+        let exempt: Vec<Uuid> = s.eligible().take(s.exempt).map(|t| t.season_team_id).collect();
+        let rows = (s.teams.iter())
+            .map(|t| SeedRow {
+                id: t.season_team_id,
+                name: t.name.clone(),
+                previous: (t.previous.as_ref())
+                    .map_or_else(|| "–".into(), |p| format!("{}, {}", p.division_name, crate::ui::rank_label(p.rank))),
+                players: t.roster_size,
+                eligible: t.eligible(),
+                exempt: exempt.contains(&t.season_team_id),
+            })
+            .collect();
+        SetupView {
+            format: PlayoffFields::new("tournoi", Some(PlayoffConfig { teams: names.len(), format: s.format })),
+            rows,
+            playing: names.len(),
+            names,
+            exempt: s.exempt,
+            min: TOURNAMENT_MIN,
+            pickban: PickbanFrom::ALL.map(|p| (p.code(), p.label(), s.pickban_from == Some(p))).to_vec(),
+            pickban_title: s.pickban_title(),
+            rounds: s.rounds,
+            starts: crate::public::fmt_datetime(&splat_db::ts(s.starts_at), tz),
+            starts_input: input_value(saved, tz),
+        }
+    }
+}
+
+/// Page d'un tournoi, à la place de celle d'une saison.
+#[derive(Template)]
+#[template(path = "admin/tournament.html")]
+struct TournamentPage {
+    user: Option<Viewer>,
+    /// Tour en cours, une fois démarré.
+    progress: Option<String>,
+    overview: SeasonOverview,
+    /// Division unique, qui porte l'arbre.
+    d: DivisionView,
+    /// « sam. 10/01 à 14:00 »
+    starts: String,
+    /// `None` une fois démarré.
+    setup: Option<SetupView>,
+    transitions: Vec<(&'static str, &'static str)>,
     steps: Vec<(&'static str, &'static str)>,
     error: Option<String>,
 }
@@ -479,6 +578,21 @@ async fn season_page(
     let error = error.filter(|e| e.1.is_none()).map(|e| e.0);
     let failed = error.is_some() || divisions.iter().any(|d| d.error.is_some());
     let status = if failed { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    if overview.season.kind == SeasonKind::Tournament
+        && let Some(d) = divisions.pop()
+    {
+        let starts_at = overview.season.starts_at.unwrap_or(overview.season.created_at);
+        let starts = crate::public::fmt_datetime(&starts_at, &tz);
+        let setup = tournament::tournament_setup(&state.db, overview.season.id, jiff::Timestamp::now()).await?;
+        let setup = setup.map(|s| SetupView::new(s, starts_at.to_jiff(), &tz));
+        let steps = season_steps(overview.season.status, None, "");
+        let bracket = playoffs::bracket_state(&state.db, d.o.division.id).await?;
+        let progress = bracket.as_ref().and_then(crate::bracket::progress);
+        return Ok(page(
+            status,
+            &TournamentPage { user: Some(user), progress, overview, d, starts, setup, transitions, steps, error },
+        ));
+    }
     let preseason = preseason_view(state, &overview).await?;
     let today = jiff::Timestamp::now().to_zoned_datetime(tz).date().to_string();
     let first = preseason.config.as_ref().map(|c| c.first_monday.as_str());
@@ -529,14 +643,64 @@ pub async fn status_post(
     Form(f): Form<StatusForm>,
 ) -> Result<Response, AppError> {
     let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
-    let sid = overview(&state, &id).await?.season.id;
+    let season = overview(&state, &id).await?.season;
+    let sid = season.id;
     let to = match f.to.as_str() {
         "draft" => SeasonStatus::Draft,
         "registration" => SeasonStatus::Registration,
         "running" => SeasonStatus::Running,
         _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Statut inconnu")),
     };
-    outcome(&state, viewer_of(&state, user.clone()).await?, &id, None, admin::set_season_status(&state.db, sid, to).await).await
+    let user = viewer_of(&state, user).await?;
+    if season.kind == SeasonKind::Tournament && to == SeasonStatus::Running {
+        let r = tournament::start_tournament(&state.db, sid, jiff::Timestamp::now()).await;
+        return outcome(&state, user, &id, None, r).await;
+    }
+    outcome(&state, user, &id, None, admin::set_season_status(&state.db, sid, to).await).await
+}
+
+/// Nouvel ordre d'après les places saisies, `seeds` étant dans l'ordre affiché. Une équipe déplacée prend la place demandée,
+/// celles qui l'occupaient ou la suivent se décalent.
+fn reorder(seeds: &[(Uuid, usize)]) -> Vec<Uuid> {
+    let mut order: Vec<_> = (1..).zip(seeds).map(|(old, &(id, new))| ((new, new.cmp(&old)), id)).collect();
+    order.sort_by_key(|o| o.0); // stable
+    order.into_iter().map(|o| o.1).collect()
+}
+
+/// POST /admin/saisons/{id}/tournoi : heure de début, format et têtes de série (un champ par équipe : inscription → place).
+pub async fn tournament_post(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let user = require_role(&state, &jar, &parent(&uri, 3), Role::Admin).await?;
+    let sid = overview(&state, &id).await?.season.id;
+    let user = viewer_of(&state, user).await?;
+    let get = |k: &str| fields.iter().find(|f| f.0 == k).map(|f| f.1.as_str());
+    let format = match (get("playoff_format"), get("third_place")) {
+        (Some("double"), _) => PlayoffFormat::Double,
+        (Some("single"), Some(_)) => PlayoffFormat::SingleThirdPlace,
+        (Some("single"), None) => PlayoffFormat::Single,
+        _ => return Err(AppError::status(StatusCode::BAD_REQUEST, "Format inconnu")),
+    };
+    let Some(starts_at) = local_to_timestamp(get("starts_at").unwrap_or_default(), &org_timezone(&state).await?) else {
+        let e = Some((MISSING_START.to_string(), None));
+        return season_page(&state, user, &id, SeasonQuery::default(), e).await;
+    };
+    let pickban_from = match get("pickban_from").unwrap_or_default() {
+        "" => None,
+        code => Some(PickbanFrom::parse(code).ok_or_else(|| AppError::status(StatusCode::BAD_REQUEST, "Phase inconnue"))?),
+    };
+    let settings = TournamentSettings { starts_at, format, pickban_from };
+    let seeds: Result<Vec<(Uuid, usize)>, std::num::ParseIntError> =
+        fields.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).map(|(id, v)| Ok((id, v.trim().parse()?))).collect();
+    let Ok(seeds) = seeds else {
+        let e = Some(("Les places sont des nombres entiers.".to_string(), None));
+        return season_page(&state, user, &id, SeasonQuery::default(), e).await;
+    };
+    outcome(&state, user, &id, None, tournament::save_tournament_setup(&state.db, sid, settings, &reorder(&seeds)).await).await
 }
 
 /// Champs de `admin/playoff_fields.html`.
@@ -767,6 +931,9 @@ struct WeekRow {
     state: &'static str,
     /// Semaine régulière à venir, non configurée.
     warn: bool,
+    pickban: bool,
+    /// Tournoi : matchs du tour (« Demi-finales · Arbre perdant : tour 1 »).
+    matches: String,
 }
 
 #[derive(Template)]
@@ -790,26 +957,44 @@ pub async fn semaines(
     let tz = current_organization(&state).await?.timezone;
     let status = week_config::season_weeks_config_status(&state.db, overview.season.id, DivisionKind::Division).await?;
     let now = jiff::Timestamp::now();
+    let bracket = tournament_bracket(&state, &overview).await?;
     let weeks = status
         .iter()
         .map(|w| WeekRow {
             index: w.index,
             starts: fmt_date(&w.starts_at, &tz),
             ends: fmt_date(&w.ends_at, &tz),
-            kind: week_kind_label(w.kind),
+            kind: week_kind_label(w.kind, overview.season.kind),
             state: match w.state {
                 WeekConfigState::Configured => "configurée",
                 WeekConfigState::Partial => "partielle",
                 WeekConfigState::Missing => "à faire",
             },
             warn: w.kind == WeekKind::Regular && w.state != WeekConfigState::Configured && w.ends_at.to_jiff() > now,
+            pickban: matches!(w.config, Some(WeekConfig::Pickban { .. })),
+            matches: round_matches(bracket.as_ref(), w.index),
         })
         .collect();
     Ok(page(StatusCode::OK, &SemainesPage { user: Some(viewer_of(&state, user).await?), overview, weeks, saved: q.saved }))
 }
 
-fn week_kind_label(k: WeekKind) -> &'static str {
+/// Tableau d'un tournoi démarré ; `None` pour une saison.
+async fn tournament_bracket(state: &AppState, overview: &SeasonOverview) -> Result<Option<Bracket>, AppError> {
+    match overview.divisions.first() {
+        Some(d) if overview.season.kind == SeasonKind::Tournament => {
+            Ok(playoffs::bracket_state(&state.db, d.division.id).await?.map(|s| s.bracket))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn round_matches(bracket: Option<&Bracket>, round: i32) -> String {
+    bracket.map(|b| b.round_title(round)).unwrap_or_default()
+}
+
+fn week_kind_label(k: WeekKind, season: SeasonKind) -> &'static str {
     match k {
+        WeekKind::Playoff if season == SeasonKind::Tournament => "Tournoi",
         WeekKind::Regular => "Régulière",
         WeekKind::Catchup => "Rattrapage",
         WeekKind::Tiebreak => "Départage",
@@ -852,10 +1037,9 @@ struct WeekForm {
 
 impl WeekForm {
     fn blank() -> Self {
-        let modes = [Mode::SZ, Mode::TC, Mode::RM, Mode::CB, Mode::SZ, Mode::TC, Mode::RM];
         WeekForm {
             pickban: false,
-            games: modes.iter().map(|m| (m.code().to_string(), String::new())).collect(),
+            games: week_config::DEFAULT_MODES.iter().map(|m| (m.code().to_string(), String::new())).collect(),
             game0_stage: STAGES[0].id.to_string(),
             bans: "1".into(),
             pools: Mode::ALL.iter().map(|m| (*m, true, vec![])).collect(),
@@ -903,10 +1087,7 @@ impl WeekForm {
 
     /// Une carte au hasard par manche, jamais deux fois la même ; les modes ne changent pas.
     fn draw_stages(&mut self) {
-        let mut ids: Vec<&str> = STAGES.iter().map(|s| s.id).collect();
-        // Mélange par clés aléatoires (UUID v4) : pas de dépendance.
-        ids.sort_by_cached_key(|_| Uuid::new_v4());
-        for ((_, stage), id) in self.games.iter_mut().zip(ids) {
+        for ((_, stage), id) in self.games.iter_mut().zip(week_config::shuffled_stages()) {
             *stage = id.to_string();
         }
     }
@@ -958,6 +1139,8 @@ struct SemainePage {
     bans_options: Vec<(i32, bool)>,
     locked: bool,
     has_previous: bool,
+    /// « Semaine » ou « Tour ».
+    unit: &'static str,
     /// Semaine de pré-saison : cartes imposées seulement.
     preseason: bool,
     info: Option<String>,
@@ -975,6 +1158,7 @@ async fn semaine_page(
     notice: Result<Option<String>, String>,
 ) -> Result<Response, AppError> {
     let overview = overview(state, season_id).await?;
+    let tournament = overview.season.kind == SeasonKind::Tournament;
     let not_found = || AppError::status(StatusCode::NOT_FOUND, "semaine introuvable");
     let index: i32 = index.parse().map_err(|_| not_found())?;
     let tz = current_organization(state).await?.timezone;
@@ -988,18 +1172,17 @@ async fn semaine_page(
     };
     let form = match form {
         Some(f) => f,
-        None if copy => {
-            match previous.and_then(|p| p.config.as_ref()) {
-                Some(c) => {
-                    info = Some("Formulaire prérempli avec la semaine précédente : rien n'est enregistré tant que vous n'enregistrez pas.".to_string());
-                    WeekForm::from_config(c)
-                }
-                None => {
-                    info = Some("La semaine précédente n'est pas configurée : rien à copier.".to_string());
-                    current.config.as_ref().map_or_else(WeekForm::blank, WeekForm::from_config)
-                }
+        None if copy => match previous.and_then(|p| p.config.as_ref()) {
+            Some(c) => {
+                let from = if tournament { "le tour précédent" } else { "la semaine précédente" };
+                info = Some(format!("Formulaire prérempli avec {from} : rien n'est enregistré tant que vous n'enregistrez pas."));
+                WeekForm::from_config(c)
             }
-        }
+            None => {
+                info = Some("La semaine précédente n'est pas configurée : rien à copier.".to_string());
+                current.config.as_ref().map_or_else(WeekForm::blank, WeekForm::from_config)
+            }
+        },
         None => current.config.as_ref().map_or_else(WeekForm::blank, WeekForm::from_config),
     };
     let opts = |all: Vec<(&'static str, &'static str)>, chosen: &str| {
@@ -1027,13 +1210,16 @@ async fn semaine_page(
         index,
         starts: fmt_date(&current.starts_at, &tz),
         ends: fmt_date(&current.ends_at, &tz),
-        kind: week_kind_label(current.kind),
+        kind: week_kind_label(current.kind, overview.season.kind),
         state: "",
         warn: false,
+        pickban: form.pickban,
+        matches: round_matches(tournament_bracket(state, &overview).await?.as_ref(), index),
     };
     let status = if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     let t = SemainePage {
         user: Some(user),
+        unit: if tournament { "Tour" } else { "Semaine" },
         overview,
         week,
         pickban: form.pickban,
@@ -1143,6 +1329,19 @@ mod tests {
         assert_eq!(current(SeasonStatus::Registration, Some("2027-01-04")), "Pré-saison");
         assert_eq!(current(SeasonStatus::Running, Some("2027-01-04")), "En cours");
         assert_eq!(current(SeasonStatus::Finished, None), "Terminée");
+    }
+
+    #[test]
+    fn places_saisies() {
+        let ids: Vec<Uuid> = (1..=4).map(Uuid::from_u128).collect();
+        let order = |places: [usize; 4]| {
+            let seeds: Vec<_> = ids.iter().copied().zip(places).collect();
+            reorder(&seeds).into_iter().map(|id| id.as_u128()).collect::<Vec<_>>()
+        };
+        assert_eq!(order([1, 2, 3, 4]), [1, 2, 3, 4]);
+        assert_eq!(order([1, 2, 3, 1]), [4, 1, 2, 3], "la 4e passe première");
+        assert_eq!(order([3, 2, 3, 4]), [2, 3, 1, 4], "la 1re descend à la 3e place");
+        assert_eq!(order([4, 2, 3, 1]), [4, 2, 3, 1], "échange");
     }
 
     #[test]

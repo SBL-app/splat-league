@@ -208,6 +208,11 @@ pub enum Error {
 
     #[error(transparent)]
     Playoffs(PlayoffsError),
+    #[error("indisponible pour un tournoi")]
+    NotForTournament,
+    /// Minimum : `splat_core::playoffs::TOURNAMENT_MIN`.
+    #[error("un tournoi se joue avec au moins 3 équipes de 4 joueurs, il y en a {0}")]
+    TournamentSize(usize),
     #[error("import : {0}")]
     Import(String),
     #[error("jeton chiffré invalide ou clé incorrecte")]

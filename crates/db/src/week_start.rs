@@ -14,6 +14,10 @@ pub struct WeekToAnnounce {
     pub division_id: Uuid,
     pub index: i32,
     pub kind: WeekKind,
+    /// Tour d'un tournoi, dont `starts_at` est l'heure de début.
+    pub tournament: bool,
+    /// Matchs du tour (« Demi-finales »), renseigné par le bot.
+    pub round_title: Option<String>,
     pub starts_at: Ts,
     pub ends_at: Ts,
     pub weekly_channel_id: Option<String>,
@@ -37,10 +41,13 @@ pub async fn week_announcement(db: &Db, week_id: Uuid) -> Result<Option<WeekToAn
     Ok(announcements(db, jiff::Timestamp::UNIX_EPOCH, Some(week_id)).await?.pop())
 }
 
+/// Un tournoi ouvre ses fils une heure avant son début, puis dès qu'un match se crée ; un tour sans match n'est pas annoncé.
 async fn announcements(db: &Db, now: jiff::Timestamp, only: Option<Uuid>) -> Result<Vec<WeekToAnnounce>> {
     Ok(sqlx::query_as!(
         WeekToAnnounce,
-        r#"select w.id as week_id, w.division_id, w.index, w.kind as "kind: _", w.starts_at as "starts_at: Ts",
+        r#"select w.id as week_id, w.division_id, w.index,
+                  w.kind as "kind: _", s.kind = 'tournament' as "tournament!",
+                  null::text as round_title, w.starts_at as "starts_at: Ts",
                   w.ends_at as "ends_at: Ts", d.weekly_channel_id,
                   (w.announced_at is not null) as "announced!", o.timezone, w.map_mode as "map_mode: _",
                   (select t.name from preseason_byes b join season_teams st on st.id = b.season_team_id
@@ -51,14 +58,15 @@ async fn announcements(db: &Db, now: jiff::Timestamp, only: Option<Uuid>) -> Res
            join seasons s on s.id = d.season_id
            join organizations o on o.id = w.organization_id
            where case when $2::uuid is not null then w.id = $2 else w.ends_at >= $1
-             and case d.kind when 'division' then s.status = 'running' and w.starts_at <= $1
+             and case d.kind when 'division' then s.status = 'running'
+                                  and w.starts_at - case when s.kind = 'tournament' then interval '1 hour' else interval '0' end <= $1
                              else s.status in ('registration', 'running') and w.published_at is not null end
-             and (w.announced_at is null
+             and ((w.announced_at is null and s.kind = 'season')
                   or exists (select 1 from matches m where m.week_id = w.id and match_visible(m)
                                and m.preseason_origin is distinct from 'free'
                                and (m.discord_thread_id is null
                                     or not exists (select 1 from week_announcements a where a.week_id = w.id and a.match_id = m.id)))) end
-           order by w.starts_at, w.division_id"#,
+           order by w.starts_at, w.division_id, w.index"#,
         crate::ts(now) as _,
         only
     )

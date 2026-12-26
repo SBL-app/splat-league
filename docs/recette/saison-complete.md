@@ -20,9 +20,10 @@ Durée indicative : une demi-journée, plus l'installation.
 7. [L'outil `splat-recette`](#7-loutil-splat-recette)
 8. [Scénario pas à pas](#8-scénario-pas-à-pas)
 9. [Pré-saison pas à pas](#9-pré-saison-pas-à-pas-219)
-10. [Mettre à jour une recette déjà installée sans perdre ses données](#10-mettre-à-jour-une-recette-déjà-installée-sans-perdre-ses-données)
-11. [Compte rendu à poster sur #95](#11-compte-rendu-à-poster-sur-95)
-12. [Remise à zéro et nettoyage](#12-remise-à-zéro-et-nettoyage)
+10. [Tournoi pas à pas](#10-tournoi-pas-à-pas-266)
+11. [Mettre à jour une recette déjà installée sans perdre ses données](#11-mettre-à-jour-une-recette-déjà-installée-sans-perdre-ses-données)
+12. [Compte rendu à poster sur #95](#12-compte-rendu-à-poster-sur-95)
+13. [Remise à zéro et nettoyage](#13-remise-à-zéro-et-nettoyage)
 
 ## 1. Principe
 
@@ -178,6 +179,7 @@ recette                      # affiche l'aide
 |---|---|
 | `amorcer --guild-id … --admin-role-id … --staff-role-id … [--premier-lundi AAAA-MM-JJ] [--pre-saison N]` | organisation `Ligue de recette [RECETTE]` (rôles admin et staff), ligue, saison en inscription (premier lundi : le prochain par défaut, 1 semaine de rattrapage), Division 1 et Division 2, 7 équipes fictives (Alpha et Bravo à 5 joueurs, les autres à 4) et 3 agents libres. S'arrête avant le placement. Avec `--pre-saison N` : une pré-saison obligatoire de N semaines commence lundi prochain, la saison régulière la suit, et aucune division n'est créée. |
 | `nouvelle-saison --pre-saison N` | sur une base déjà amorcée : ajoute une saison en inscription avec une pré-saison de N semaines dès lundi prochain, où les équipes fictives se réinscrivent avec leur roster actuel. Ne supprime rien. |
+| `inscrire-tournoi [--equipes N]` | inscrit les équipes fictives (au plus N, par ordre alphabétique) au tournoi ouvert aux inscriptions, avec leur roster actuel. Relancée, elle ajoute celles qui manquent. Le tournoi se crée sur le site (section 10). |
 | `avancer --heures N` / `--jours N` / `--semaine N` / `--semaine-pre-saison N` / `--realigner oui` | décale les dates. `--semaine N` amène au début de la semaine N des divisions (une minute après). `--semaine-pre-saison N` avance d'un nombre entier de semaines jusque dans la semaine N de la pré-saison (section 9). `--realigner oui` avance du reste qui ramène le décalage cumulé à un multiple de 7 jours, à faire avant de lancer des playoffs (8.13). |
 | `matchs` | liste les matchs des saisons en cours, et ceux de pré-saison publiés ou libres, avec leur identifiant, à copier dans les commandes suivantes. |
 | `jouer --match <id> --score A-B` | match entre deux équipes fictives, joué jusqu'au score validé : créneau, manches ou pick/ban complet, validation adverse. Refuse un match où un compte réel est capitaine. |
@@ -437,7 +439,7 @@ Sections 2 à 7 faites, choisissez selon votre base :
 
 - **Base vide** : **[Outil]** `recette amorcer --guild-id <serveur> --admin-role-id <Admin recette> --staff-role-id <Staff recette> --pre-saison 3`,
   puis l'étape 8.1 sauf la division à renommer et les référents (aucune division n'existe encore).
-- **Base déjà amorcée** (mise à jour d'abord : section 10) : **[Outil]** `recette nouvelle-saison --pre-saison 3`. Une
+- **Base déjà amorcée** (mise à jour d'abord : section 11) : **[Outil]** `recette nouvelle-saison --pre-saison 3`. Une
   « Saison de recette 2 » s'ajoute, les équipes fictives s'y réinscrivent, rien n'est supprimé.
   **Attention** : `avancer` décale toutes les saisons. Si une autre saison est en cours, ses semaines passent aussi, avec
   leurs échéances et leurs messages Discord.
@@ -576,7 +578,74 @@ la mieux classée : regardez l'ordre avant chaque score. Pour qu'Echo gagne 4-2,
 
 La suite est la section 8, à partir de 8.4.
 
-## 10. Mettre à jour une recette déjà installée sans perdre ses données
+## 10. Tournoi pas à pas (#266)
+
+Un tournoi se joue en une fois, sur n'importe quelle base amorcée, même pendant une saison. Règles : `SPEC.md` §6.
+Comptez une demi-heure. Seule la validation automatique (10.4) demande d'attendre, cinq minutes.
+
+**N'utilisez pas `avancer`** pendant cette section si une saison est en cours : ses matchs avanceraient aussi, avec
+leurs échéances. Le tournoi n'en a pas besoin, son heure de début se règle sur le site.
+
+### 10.1 Création et inscriptions
+
+1. **[Site]** `/admin/saisons` : créez une saison de type « Tournoi », avec un nom et un **jour et une heure de début** : aujourd'hui,
+   dans 30 minutes environ. **Constater** : le premier lundi, le rattrapage et la pré-saison disparaissent du formulaire ; n'importe
+   quel jour est accepté.
+2. **Constater** (≤ 1 min) dans Discord : une catégorie pour le tournoi, avec `#résultats`, `#matchs-du-tournoi` et
+   `#discussion`.
+3. **[Site]** Page du tournoi : ouvrez les inscriptions, et ajoutez-vous comme staff référent pour être invité dans tous
+   les fils. **Constater** : « Démarrer le tournoi » est inactif, faute d'équipes.
+4. **[Site]** Inscrivez votre équipe (`/mon-equipe`), en reprenant son roster. **Constater** : c'est possible même si elle joue
+   une saison en cours. Sans équipe d'au moins 4 joueurs, passez : l'outil joue alors tout le tournoi.
+5. **[Outil]** `recette inscrire-tournoi --equipes 6`, soit 7 équipes avec la vôtre. Sans la vôtre, retirez `--equipes 6` : les
+   7 équipes fictives s'inscrivent.
+
+### 10.2 Réglages et têtes de série
+
+1. **[Site]** Page du tournoi : choisissez « Élimination simple » et le pick/ban **à partir des demi-finales**, mettez votre
+   équipe à la **place 2**, puis « Enregistrer ». **Constater** : avec 7 équipes, la première est « Exemptée » du premier tour, les
+   autres jouent.
+2. **[Site]** « Démarrer le tournoi ». **Constater** : la fenêtre annonce les équipes dans l'ordre, l'exemptée, 3 tours, l'heure de
+   début et la phase du pick/ban. Confirmez.
+3. **[Site]** « Configuration des matchs ». **Constater** : un onglet de cartes par tour, déjà tirées ; le premier tour en cartes
+   imposées, les demi-finales et la finale en pick/ban.
+
+### 10.3 Premier tour
+
+1. **Constater** (quelques secondes, l'heure de début étant dans moins d'une heure) : annonce dans `#matchs-du-tournoi` et
+   un fil privé pour chacun des 3 matchs, sans bouton de créneau ni de report.
+2. **[Outil]** `recette matchs`. **Constater** : 3 matchs « Tournoi », déjà planifiés.
+3. **[Outil]** `recette jouer --match <id> --score 4-2` pour **un** match entre équipes fictives. **Constater** : résultat dans
+   `#résultats` ; la page du tournoi donne l'avancement du tour ; `recette matchs` ne montre **aucune** demi-finale.
+
+### 10.4 Validation automatique après 5 minutes
+
+1. **[Outil]** Sur un autre match entre équipes fictives : `recette saisir-score --match <id> --equipe "<l'une des deux>" --score 4-1`,
+   sans confirmer. **Constater** : « Score proposé » dans le fil, avec une échéance dans 5 minutes.
+2. En attendant, jouez votre match : **[Discord]** **Saisir le score** dans le fil et gagnez, puis **[Outil]**
+   `recette confirmer-score --match <votre match>`. Sans équipe à vous : `recette jouer`.
+3. **Constater**, environ 5 minutes après la saisie de l'étape 1 : score validé automatiquement et annoncé.
+
+### 10.5 Tours suivants
+
+1. **Constater**, quelques secondes après le dernier résultat du premier tour : les **deux** demi-finales apparaissent ensemble,
+   avec leurs fils ; le message mentionne les capitaines et dit que le tour précédent est terminé et que vous pouvez commencer. Le
+   site affiche le nouveau tour en cours.
+2. Demi-finales en pick/ban : **[Discord]** la vôtre comme en 8.7 (étapes 3, 4 et 6) ; **[Outil]** l'autre avec `recette jouer`.
+   **Constater** : la finale ne s'ouvre qu'une fois les deux demi-finales validées.
+3. Jouez la finale de la même façon.
+
+### 10.6 Fin du tournoi
+
+1. **[Site]** Page du tournoi (menu public) : **Constater** : arbre complet, classement où le vainqueur est premier et le finaliste
+   deuxième.
+2. **[Site]** « Clore le tournoi », puis confirmez. **Constater** : statut « Terminé ».
+3. **Constater** : la saison en cours, son classement, l'accueil et `/classement` n'ont pas changé.
+
+Pour l'élimination double, recommencez avec un autre tournoi et 5 équipes (`recette inscrire-tournoi --equipes 5`) : une
+équipe battue une fois joue encore dans l'arbre des perdants, et chaque tour attend la fin du précédent dans les deux arbres.
+
+## 11. Mettre à jour une recette déjà installée sans perdre ses données
 
 Les données sont dans le volume de postgres : changer d'image n'y touche pas. **N'utilisez jamais `rc down -v`** ici.
 Depuis le dossier de la recette, avec l'alias `rc` de la section 5 :
@@ -607,9 +676,9 @@ SQLX_OFFLINE=true cargo build --release -p splat-recette
 
 **Constater** : `rc ps` montre `web` et `bot` avec la nouvelle étiquette ; `curl -s http://localhost:3000/healthz` répond
 `"status":"ok"`, le nouveau commit et `"pending":0` ; `recette matchs` liste les mêmes matchs qu'avant. Ne relancez pas
-`amorcer` : il refuse une base déjà amorcée. Pour jouer la pré-saison sur cette base : 9.0, « Base déjà amorcée ».
+`amorcer` : il refuse une base déjà amorcée. Pour jouer la pré-saison sur cette base : 9.0, « Base déjà amorcée ». Pour un tournoi : section 10.
 
-## 11. Compte rendu à poster sur #95
+## 12. Compte rendu à poster sur #95
 
 Aucune donnée personnelle : n'y mettez que les comptes fictifs et « le propriétaire ». Ne collez ni jeton ni
 identifiant réel.
@@ -625,6 +694,7 @@ identifiant réel.
 - [ ] Admin : réglages de l'organisation, saison, divisions, référents (#69) ; catégories et salons créés (#84).
 - [ ] Joueurs : `/inscription` (#85), pseudo, création d'équipe, invitation, rejoindre, capitaines (#74, #75).
 - [ ] Pré-saison (#219) : seeding, brouillon, publication, matchs libres, échange, durée modifiée, second seeding (section 9).
+- [ ] Tournoi (#266) : création, inscriptions, têtes de série, tours enchaînés, pick/ban, validation après 5 minutes, clôture (section 10).
 - [ ] Placement (#70), configuration des semaines dont une en pick/ban (#71), génération du calendrier, démarrage de la saison.
 - [ ] Début de semaine : annonce et fils privés (#86).
 - [ ] Planification par le site et par le fil (#77, #87) ; relance du jeudi et rappel 1 h (#94).
@@ -654,7 +724,7 @@ identifiant réel.
 |---|---|---|
 ```
 
-## 12. Remise à zéro et nettoyage
+## 13. Remise à zéro et nettoyage
 
 - Repartir de zéro : `rc down -v` (supprime la base de recette), puis `rc run --rm migrate`, `rc up -d web bot` et
   `recette amorcer …`. `amorcer` refuse une base qui contient déjà une organisation.

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select st.id from season_teams st join seasons s on s.id = st.season_id where st.team_id = $1\n         order by ($2 and s.kind = 'season') desc, s.first_monday desc, st.created_at desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8415aa6c0a0eb2fdfa5080fbdeb60599b5810ac0b0d3aba3ddf56c3cd71804f1"
+}

@@ -216,6 +216,7 @@ pub async fn validate_second_seeding(
     if !matches!(season.status, SeasonStatus::Registration | SeasonStatus::Running) {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    season.ensure_not_tournament()?;
     if !distribution_on(&mut tx, season_id, now).await?.open {
         return Err(Error::PreseasonDistributionClosed);
     }

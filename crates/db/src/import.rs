@@ -310,9 +310,12 @@ async fn persist(
         .await?;
     }
     if !assoc.complete {
-        sqlx::query!("update matches set status = 'in_progress' where id = $1 and status = 'scheduled'", match_id)
-            .execute(&mut *conn)
-            .await?;
+        // Aucune manche trouvée : le match n'a pas commencé, son pick/ban et ses cartes restent modifiables.
+        if !assoc.games.is_empty() {
+            sqlx::query!("update matches set status = 'in_progress' where id = $1 and status = 'scheduled'", match_id)
+                .execute(&mut *conn)
+                .await?;
+        }
         return Ok(ImportOutcome::Pending);
     }
     let decision = decide_import(assoc.wins(), ctx.manual, other_import, !assoc.unregistered.is_empty());

@@ -1,0 +1,170 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, organization_id, league_id, name, kind as \"kind: _\", status as \"status: _\", first_monday as \"first_monday: _\",\n                  starts_at as \"starts_at: _\", pickban_from, catchup_weeks, created_at as \"created_at: _\"\n           from seasons where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "organization_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "league_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "league_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_status",
+            "kind": {
+              "Enum": [
+                "draft",
+                "registration",
+                "running",
+                "finished"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "first_monday: _",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "first_monday"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "starts_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "pickban_from",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "pickban_from"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "catchup_weeks",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "catchup_weeks"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "bea379296170a390605c73e6b4faf0dc574d078c47075acfc5b9e1d9287415b1"
+}

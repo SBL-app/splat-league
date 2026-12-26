@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use poise::serenity_prelude as serenity;
-use splat_db::Db;
 use splat_db::admin::{DivisionChannel, division_discord_target, set_division_channel};
 use splat_db::bot_events::BotEventRow;
+use splat_db::{Db, SeasonKind};
 use uuid::Uuid;
 
 use crate::events::Registry;
@@ -70,6 +70,9 @@ pub async fn ensure_channels<G: GuildChannels>(db: &Db, discord: &G, division: U
     };
     let stored = [&t.division.results_channel_id, &t.division.weekly_channel_id, &t.division.chat_channel_id];
     for ((column, name), stored) in CHANNELS.into_iter().zip(stored) {
+        // Les matchs d'un tournoi s'enchaînent : il n'a pas de semaines.
+        let tournament = t.season_kind == SeasonKind::Tournament && column == DivisionChannel::Weekly;
+        let name = if tournament { "matchs-du-tournoi" } else { name };
         if let Some(ch) = stored
             && discord.exists(ch).await?
         {

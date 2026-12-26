@@ -1,7 +1,7 @@
 //! Playoffs d'une division (SPEC §6) : réglages, démarrage par un admin, création des matchs suivants.
 
 use jiff::Timestamp;
-use splat_core::playoffs::{Bracket, PlayoffConfig, PlayoffMatch, qualified};
+use splat_core::playoffs::{Bracket, PLAYOFF_SIZES, PlayoffConfig, PlayoffMatch, qualified};
 use splat_core::schedule::Pairing;
 use splat_core::time::{WeekBounds, build_season_weeks, playoffs_first_monday};
 use sqlx::PgConnection;
@@ -30,6 +30,14 @@ pub struct BracketState {
 impl BracketState {
     pub fn started(&self) -> bool {
         self.match_ids.iter().any(Option::is_some)
+    }
+
+    /// Tour en cours : (numéro, matchs conclus, matchs du tour) ; `None` avant le démarrage et une fois tout joué.
+    pub fn progress(&self) -> Option<(i32, usize, usize)> {
+        let round = self.bracket.current_round(&self.played).filter(|_| self.started())?;
+        let slots = || (0..self.played.len()).filter(|&i| self.bracket.slots[i].round == round);
+        let done = slots().filter(|&i| self.played[i].as_ref().is_some_and(|m| m.winner.is_some())).count();
+        Some((round, done, slots().count()))
     }
 }
 
@@ -90,6 +98,11 @@ pub(crate) fn check_size(config: Option<PlayoffConfig>, teams: usize) -> Result<
     }
 }
 
+/// Les playoffs d'une division se jouent à 4, 6 ou 8 équipes ; un tournoi, à tout nombre d'équipes.
+pub(crate) fn check_playoff_size(config: Option<PlayoffConfig>) -> Result<()> {
+    if config.is_some_and(|c| !PLAYOFF_SIZES.contains(&c.teams)) { Err(Error::Playoffs(P::InvalidSize)) } else { Ok(()) }
+}
+
 /// Règle les playoffs d'une division (`None` = désactivés), jusqu'à leur démarrage. Avant le calendrier, l'effectif n'est
 /// pas contrôlé : il le sera à la génération (`season::generate_division_schedule`).
 pub async fn set_division_playoffs(db: &Db, division_id: Uuid, config: Option<PlayoffConfig>) -> Result<()> {
@@ -100,9 +113,11 @@ pub async fn set_division_playoffs(db: &Db, division_id: Uuid, config: Option<Pl
     if season.status == SeasonStatus::Finished {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    season.ensure_not_tournament()?;
     if !playoff_weeks(&mut tx, division_id).await?.is_empty() {
         return Err(Error::Playoffs(P::AlreadyStarted));
     }
+    check_playoff_size(config)?;
     let scheduled = sqlx::query_scalar!(r#"select exists (select 1 from weeks where division_id = $1) as "x!""#, division_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -136,7 +151,6 @@ pub struct StartPlan {
     /// Qualifiées (`season_teams.id`, nom), la mieux classée d'abord.
     pub qualified: Vec<(Uuid, String)>,
     pub weeks: Vec<WeekBounds>,
-    bracket: Bracket,
 }
 
 #[derive(Debug, Clone)]
@@ -175,7 +189,7 @@ async fn plan(conn: &mut PgConnection, division_id: Uuid, now: Timestamp) -> Res
     let invalid = |e: splat_core::time::TimeError| Error::InvalidSetting(e.to_string());
     let monday = playoffs_first_monday(last_end, now, &tz).map_err(invalid)?;
     let weeks = build_season_weeks(&monday.to_string(), bracket.rounds(), 0, &tz).map_err(invalid)?;
-    Ok(StartPlan { qualified, weeks, bracket })
+    Ok(StartPlan { qualified, weeks })
 }
 
 /// État des playoffs d'une division réglée pour en avoir.
@@ -204,7 +218,15 @@ pub async fn start_playoffs(db: &Db, division_id: Uuid, now: Timestamp) -> Resul
     for (seed, (team, _)) in (1..).zip(&plan.qualified) {
         sqlx::query!("update season_teams set playoff_seed = $2 where id = $1", team, seed).execute(&mut *tx).await?;
     }
-    for b in &plan.weeks {
+    let created = create_weeks_and_matches(&mut tx, division_id, &plan.weeks).await?;
+    tx.commit().await?;
+    Ok((plan.weeks.len(), created))
+}
+
+/// Une semaine par tour, après celles de la division, et les matchs dont les équipes sont connues. Renvoie le nombre de
+/// matchs. Places de qualification et réglages déjà enregistrés.
+pub(crate) async fn create_weeks_and_matches(conn: &mut PgConnection, division_id: Uuid, weeks: &[WeekBounds]) -> Result<usize> {
+    for b in weeks {
         let week = sqlx::query_scalar!(
             "insert into weeks (organization_id, division_id, index, starts_at, ends_at, kind)
              select organization_id, id, (select coalesce(max(index), 0) + 1 from weeks where division_id = $1), $2, $3, 'playoff'
@@ -213,19 +235,29 @@ pub async fn start_playoffs(db: &Db, division_id: Uuid, now: Timestamp) -> Resul
             ts(b.starts_at) as _,
             ts(b.ends_at) as _
         )
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await?;
-        copy_sibling_config(&mut tx, week).await?;
+        copy_sibling_config(&mut *conn, week).await?;
     }
-    let created = create_known_matches(&mut tx, division_id).await?;
-    tx.commit().await?;
-    Ok((plan.bracket.rounds() as usize, created))
+    create_known_matches(conn, division_id).await
 }
 
-/// Crée les matchs manquants dont les deux équipes sont connues, chacun dans la semaine de son tour.
+/// Crée les matchs manquants dont les deux équipes sont connues, chacun dans la semaine de son tour. Dans un tournoi, les
+/// tours s'enchaînent : les matchs d'un tour se créent ensemble, une fois tous ceux du tour précédent conclus, et sont
+/// planifiés d'office, à l'heure de début ou, ensuite, dès leur création.
 async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Result<usize> {
     let Some(state) = bracket_state_on(&mut *conn, division_id).await? else { return Ok(0) };
-    let new = state.bracket.to_create(&state.seeds, &state.played);
+    let tournament = sqlx::query_scalar!(
+        r#"select s.kind = 'tournament' as "t!" from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
+        division_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut new = state.bracket.to_create(&state.seeds, &state.played);
+    if tournament {
+        let current = state.bracket.current_round(&state.played);
+        new.retain(|(i, _)| Some(state.bracket.slots[*i].round) == current);
+    }
     if new.is_empty() {
         return Ok(0);
     }
@@ -236,8 +268,11 @@ async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Res
             weeks.get(slot.round as usize - 1).ok_or_else(|| Error::InvalidSetting("semaine de playoffs manquante".into()))?;
         sqlx::query!(
             "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind,
-                                  playoff_round, playoff_position)
-             select organization_id, division_id, id, id, $2, $3, 'playoff', $4, $5 from weeks where id = $1",
+                                  playoff_round, playoff_position, status, scheduled_at)
+             select w.organization_id, w.division_id, w.id, w.id, $2, $3, 'playoff', $4, $5,
+                    case when s.kind = 'tournament' then 'scheduled' else 'unscheduled' end::match_status,
+                    case when s.kind = 'tournament' then greatest(w.starts_at, date_trunc('minute', now())) end
+             from weeks w join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id where w.id = $1",
             week,
             p.home,
             p.away,
@@ -246,6 +281,12 @@ async fn create_known_matches(conn: &mut PgConnection, division_id: Uuid) -> Res
         )
         .execute(&mut *conn)
         .await?;
+        if tournament {
+            // Un tournoi peut s'étaler : chaque tour a sept jours à partir de son ouverture.
+            sqlx::query!("update weeks set ends_at = greatest(ends_at, now() + interval '7 days') where id = $1", week)
+                .execute(&mut *conn)
+                .await?;
+        }
     }
     Ok(new.len())
 }

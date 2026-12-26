@@ -264,6 +264,38 @@ pub(crate) async fn copy_sibling_config(conn: &mut PgConnection, week_id: Uuid) 
     Ok(())
 }
 
+/// Modes proposés pour les manches 1 à 7.
+pub const DEFAULT_MODES: [Mode; 7] = [Mode::SZ, Mode::TC, Mode::RM, Mode::CB, Mode::SZ, Mode::TC, Mode::RM];
+
+/// Toutes les cartes du jeu, dans un ordre tiré au hasard.
+pub fn shuffled_stages() -> Vec<&'static str> {
+    let mut ids: Vec<&str> = STAGES.iter().map(|s| s.id).collect();
+    // Mélange par clés aléatoires (UUID v4) : pas de dépendance.
+    ids.sort_by_cached_key(|_| Uuid::new_v4());
+    ids
+}
+
+/// Configuration jouable telle quelle, avec les modes par défaut : cartes imposées tirées au hasard, sans doublon, ou pick/ban
+/// parmi toutes les cartes du jeu, avec un ban par tour et une carte de manche 0 tirée au hasard.
+pub(crate) async fn draw_week_config(conn: &mut PgConnection, week_id: Uuid, pickban: bool) -> Result<()> {
+    let week = load_week(&mut *conn, week_id).await?.ok_or(Error::WeekNotFound)?;
+    if pickban {
+        let config = WeekConfig::Pickban {
+            game0_stage: shuffled_stages()[0].to_string(),
+            bans_per_turn: 1,
+            games: (1..).zip(DEFAULT_MODES).collect(),
+            pools: Mode::ALL
+                .into_iter()
+                .filter(|m| DEFAULT_MODES.contains(m))
+                .map(|mode| WeekPool { mode, stages: None })
+                .collect(),
+        };
+        return write_week(conn, &week, &config).await;
+    }
+    let games = (1..).zip(DEFAULT_MODES).zip(shuffled_stages()).map(|((n, mode), stage)| (n, mode, stage.to_string()));
+    write_week(conn, &week, &WeekConfig::Imposed { games: games.collect() }).await
+}
+
 /// Remplace la configuration d'une semaine (une transaction).
 pub async fn set_week_config(db: &Db, week_id: Uuid, config: &WeekConfig) -> Result<()> {
     validate_week_config(config)?;

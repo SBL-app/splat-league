@@ -32,7 +32,7 @@
   <li><span><a class="name" href="{{ t.manage_url }}">{{ t.name }}</a> <small>{{ t.season }}{% if t.is_captain %}, capitaine{% endif %}</small></span> {% call data::season_status_badge(t.status) %}{% endcall %}</li>
   {% endfor %}
   {% for r in reregistrable %}
-  <li><span class="name">{{ r.name }}</span> <a class="btn btn-secondary" href="{{ r.url }}">Réinscrire</a></li>
+  <li><span class="name">{{ r.name }}</span> <a class="btn btn-secondary" href="{{ r.url }}">{% if r.registered %}Inscrire ailleurs{% else %}Réinscrire{% endif %}</a></li>
   {% endfor %}
 </ul>
 {% endif %}

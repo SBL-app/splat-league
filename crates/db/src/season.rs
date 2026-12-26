@@ -17,6 +17,7 @@ pub async fn generate_division_schedule(db: &Db, division_id: Uuid) -> Result<(u
     if !matches!(season.status, SeasonStatus::Draft | SeasonStatus::Registration) {
         return Err(Error::SeasonNotEditable(season.status));
     }
+    season.ensure_not_tournament()?;
     let exists = sqlx::query_scalar!("select exists (select 1 from weeks where division_id = $1)", division_id)
         .fetch_one(&mut *tx)
         .await?;

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into matches (organization_id, division_id, week_id, original_week_id, team_a_id, team_b_id, kind,\n                                  playoff_round, playoff_position, status, scheduled_at)\n             select w.organization_id, w.division_id, w.id, w.id, $2, $3, 'playoff', $4, $5,\n                    case when s.kind = 'tournament' then 'scheduled' else 'unscheduled' end::match_status,\n                    case when s.kind = 'tournament' then greatest(w.starts_at, date_trunc('minute', now())) end\n             from weeks w join divisions d on d.id = w.division_id join seasons s on s.id = d.season_id where w.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b7aeb416bccee398da589363f1be6688d62ad31ba619b8ffe6c00197f1158da7"
+}

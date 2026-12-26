@@ -855,3 +855,106 @@ async fn playoffs_reglage_et_demarrage(db: PgPool) {
         .unwrap();
     assert!(public.contains(&format!(r#"<a href="/matchs/{semi}">Match 1</a>"#)));
 }
+
+/// Tournoi (#266) : créé depuis le formulaire des saisons, têtes de série réglées, démarré à 5 équipes, page publique.
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn tournoi_de_la_creation_a_l_arbre(db: PgPool) {
+    let c = setup(db).await;
+    c.post("/admin/saisons/ligues", &c.admin, "name=Ligue").await;
+    let league: Uuid = sqlx::query_scalar("select id from leagues").fetch_one(&c.db).await.unwrap();
+    let form = format!(
+        "kind=tournament&league_id={league}&name=Coupe&first_monday=&starts_at=2099-01-10T14:00&catchup_weeks=1&preseason=1"
+    );
+    let (st, html) = c.post("/admin/saisons", &c.admin, &form.replace("2099-01-10T14:00", "")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("Indiquez le jour et"), "{html}");
+    let (st, page) = c.post("/admin/saisons", &c.admin, &form).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let id: Uuid = page.rsplit('/').next().unwrap().parse().unwrap();
+    let public = format!("/saisons/{id}");
+    assert_eq!(c.get(&public, "").await.0, StatusCode::NOT_FOUND, "brouillon");
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("Aucune équipe inscrite") && html.contains("Ouvrir les inscriptions"), "{html}");
+    assert!(!html.contains("/pre-saison") && !html.contains("/placement") && !html.contains("Démarrer le tournoi"));
+    assert!(c.get(&format!("{page}/semaines"), &c.admin).await.1.contains("Les tours sont créés au démarrage"));
+
+    c.post(&format!("{page}/statut"), &c.admin, "to=registration").await;
+    let mut teams = vec![];
+    for name in ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"] {
+        teams.push(c.registered(id, name, None, if name == "Foxtrot" { 3 } else { 4 }).await);
+    }
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("5 équipes participent, dans l'ordre : Alpha, Bravo, Charlie, Delta, Echo."), "{html}");
+    assert!(html.contains("Exemptées du premier tour : Alpha, Bravo, Charlie.") && html.contains("moins de 4 joueurs"));
+    assert!(html.contains("Début : sam. 10/01 à 14:00.") && html.contains("6 tours, joués à la suite"), "{html}");
+    let (st, html) = c.get(&public, "").await;
+    assert!(
+        st.is_success() && html.contains("Équipes inscrites") && html.contains("sam. 10/01 à 14:00") && !html.contains("Tableau"),
+        "{html}"
+    );
+
+    // Echo passe en tête ; simple, sans match pour la 3e place.
+    let seeds = |last: &str| {
+        let places = ["1", "2", "3", "4", last, "6"];
+        let fields: Vec<String> = teams.iter().zip(places).map(|(t, p)| format!("{t}={p}")).collect();
+        format!("starts_at=2099-01-11T10:30&playoff_format=single&pickban_from=final&{}", fields.join("&"))
+    };
+    let save = format!("{page}/tournoi");
+    assert_eq!(c.post(&save, &c.staff, &seeds("1")).await.0, StatusCode::FORBIDDEN);
+    let (st, html) = c.post(&save, &c.admin, &seeds("x")).await;
+    assert!(st == StatusCode::BAD_REQUEST && html.contains("nombres entiers"));
+    assert_eq!(c.post(&save, &c.admin, &seeds("1")).await.0, StatusCode::SEE_OTHER);
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("dans l'ordre : Echo, Alpha, Bravo, Charlie, Delta."), "{html}");
+    assert!(
+        html.contains("3 tours, joués à la suite. Début : dim. 11/01 à 10:30.")
+            && html.contains(r#"<option value="single" selected>"#)
+    );
+
+    assert_eq!(c.post(&format!("{page}/statut"), &c.staff, "to=running").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.post(&format!("{page}/statut"), &c.admin, "to=running").await.0, StatusCode::SEE_OTHER);
+    assert_eq!((c.count("weeks").await, c.count("matches").await), (3, 1), "Charlie-Delta ; Alpha-Bravo attend la fin du tour");
+    let (_, html) = c.get(&page, &c.admin).await;
+    assert!(html.contains("5 équipes, élimination simple") && !html.contains(&save), "{html}");
+    let (_, html) = c.get(&format!("{page}/semaines"), &c.admin).await;
+    assert!(
+        html.contains("Configuration des matchs")
+            && html.contains("Demi-finales")
+            && html.contains("configurée")
+            && html.matches("<td>Pick/ban</td>").count() == 1,
+        "{html}"
+    );
+    let (_, html) = c.get(&format!("{page}/cloture"), &c.admin).await;
+    assert!(html.contains("Clore le tournoi") && !html.contains("Clore la saison"), "{html}");
+
+    let (st, bracket) = c.get(&public, "").await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (_, html) = c.get(&bracket, "").await;
+    assert!(html.contains("Début : dim. 11/01 à 10:30.") && !html.contains("du dim."), "{html}");
+    assert!(html.contains("attend le tour 1") && !html.contains("Tour 1 en cours"), "pas commencé : {html}");
+    sqlx::query("update weeks set starts_at = now()").execute(&c.db).await.unwrap();
+    let (_, html) = c.get(&bracket, "").await;
+    assert!(html.contains("Tour 1 en cours (Premier tour). Matchs joués : 0 sur 1."), "{html}");
+    assert!(html.contains("Arbre du tournoi") && html.contains("Coupe</h1>") && html.contains("Vainqueur match 1"), "{html}");
+    assert!(!html.contains("Playoffs") && !html.contains("phase régulière") && !html.contains("Foxtrot"), "{html}");
+    let m: Uuid = sqlx::query_scalar("select id from matches where playoff_round = 1").fetch_one(&c.db).await.unwrap();
+    let (_, html) = c.get(&format!("/matchs/{m}"), "").await;
+    assert!(
+        html.contains("Tour 1") && html.contains("dim. 11/01 à 10:30") && !html.contains("Semaine") && !html.contains("Tableau,"),
+        "{html}"
+    );
+    // Consigne aux équipes et au staff : avant l'heure, pendant, puis plus rien une fois le match joué.
+    let shown = |sql: &'static str| {
+        let (c, url) = (&c, format!("/matchs/{m}"));
+        async move {
+            sqlx::query(sql).execute(&c.db).await.unwrap();
+            let (_, html) = c.get(&url, &c.staff).await;
+            (html.contains("Ne le jouez pas avant"), html.contains("vous pouvez jouer"))
+        }
+    };
+    assert_eq!(shown("select 1").await, (true, false));
+    assert_eq!(shown("update matches set scheduled_at = now()").await, (false, true));
+    assert_eq!(shown("update matches set status = 'validated'").await, (false, false));
+    let (_, html) = c.get("/", "").await;
+    assert!(html.contains("<h2>Tournois</h2>") && html.contains("5 équipes") && !html.contains("Voir la saison"), "{html}");
+    assert!(c.get("/saisons", "").await.1.contains("Tournoi</span>"));
+}

@@ -34,6 +34,7 @@ pub mod staff_queue;
 pub mod standings;
 pub mod stats;
 pub mod teams;
+pub mod tournament;
 pub mod week_config;
 pub mod week_start;
 

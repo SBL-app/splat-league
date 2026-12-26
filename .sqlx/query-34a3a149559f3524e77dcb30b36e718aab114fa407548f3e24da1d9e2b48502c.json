@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!\", name as \"name!\", season_team_id as \"season_team_id!\" from (\n             select distinct on (t.id) t.id, t.name, st.id as season_team_id\n             from teams t join season_teams st on st.team_id = t.id join seasons s on s.id = st.season_id\n             where t.organization_id = $1\n               and not exists (select 1 from season_teams x where x.team_id = t.id and x.season_id = $2)\n             order by t.id, (s.kind = 'season' and (select kind from seasons where id = $2) = 'season') desc,\n                      s.first_monday desc, st.created_at desc) d\n           order by name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "season_team_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "34a3a149559f3524e77dcb30b36e718aab114fa407548f3e24da1d9e2b48502c"
+}

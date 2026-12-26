@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% import "components/layout.html" as ui %}
+{% import "components/data.html" as data %}
+{% import "components/admin.html" as nav %}
+{% block head %}<link rel="stylesheet" href="/admin-season.css">{% endblock %}
+{% block content %}
+{% let sid = overview.season.id %}
+{% let div = d.o.division.id %}
+{% let subtitle = format!("{}. Tournoi. Début : {}.", self.overview.league.name, self.starts) %}
+{% let crumbs = crate::ui::season_crumbs(sid, "", overview.season.name.as_str()) %}
+{% call ui::page_header(overview.season.name.as_str(), subtitle.as_str(), crumbs) %}{% endcall %}
+<ol class="steps" aria-label="Statut du tournoi">
+  {% for (label, state) in steps %}<li{% if *state == "current" %} aria-current="step"{% else %} class="step-{{ state }}"{% endif %}>{{ label }}</li>{% endfor %}
+</ol>
+{% call nav::season_tabs(sid, "Réglages", true) %}{% endcall %}
+{% call ui::form_error(message=error.as_deref().unwrap_or("")) %}{% endcall %}
+
+{% if let Some(s) = setup %}
+<div class="season-status actions">
+<form method="post" action="/admin/saisons/{{ sid }}/statut">
+  {% for (value, label) in transitions %}<button class="btn btn-secondary" type="submit" name="to" value="{{ value }}">{{ label }}</button> {% endfor %}
+</form>
+{% if overview.season.status == splat_db::SeasonStatus::Registration %}
+{% if let Some(rounds) = s.rounds %}
+{% let url = format!("/admin/saisons/{}/statut", sid) %}
+{% call ui::confirm(id="demarrer", label="Démarrer le tournoi", action=url, name="to", value="running") %}
+<p><strong>Ce qui va se passer</strong></p>
+<ul>
+  <li>{{ s.playing }} équipes participent, dans l'ordre : {{ s.names.join(", ") }}.</li>
+  {% if s.exempt > 0 %}<li>Exemptées du premier tour : {{ s.names[..s.exempt].join(", ") }}.</li>{% endif %}
+  {% if s.playing < s.rows.len() %}<li><strong>{{ s.rows.len() - s.playing }} équipe(s) de moins de 4 joueurs ne participeront pas.</strong></li>{% endif %}
+  <li>{{ rounds }} tours, joués à la suite. Début : {{ s.starts }}.</li>
+  <li>Un tour commence quand tous les matchs du précédent sont joués.</li>
+  <li>{% if let Some(p) = s.pickban_title %}Pick/ban à partir de : {{ p }}. Avant, cartes{% else %}Cartes{% endif %} imposées, tirées au hasard. Tu peux tout changer dans « Configuration des matchs ».</li>
+  <li>Les inscriptions d'équipes sont closes.</li>
+  <li>Le bot ouvre les fils du premier tour une heure avant le début, puis ceux de chaque tour dès qu'il peut commencer.</li>
+</ul>
+<p><strong>Encore possible ensuite</strong></p>
+<ul><li>Changer les cartes ou le pick/ban d'un tour tant qu'aucun de ses matchs n'a commencé.</li></ul>
+<p><strong>Plus possible</strong></p>
+<ul>
+  <li>Revenir aux inscriptions ou au brouillon.</li>
+  <li>Changer l'heure de début, le format, les équipes ou leur ordre.</li>
+</ul>
+{% endcall %}
+{% else %}
+{% call ui::button(type="button", disabled=true) %}Démarrer le tournoi{% endcall %}
+<p class="field-hint">Il faut au moins {{ s.min }} équipes de 4 joueurs. Il y en a {{ s.playing }}.</p>
+{% endif %}
+{% endif %}
+</div>
+
+<section class="card" aria-labelledby="tableau">
+  <h2 id="tableau">Début, format et têtes de série</h2>
+  <form method="post" action="/admin/saisons/{{ sid }}/tournoi">
+    <div class="playoff-fields">
+      <label>Jour et heure de début <input name="starts_at" type="datetime-local" value="{{ s.starts_input }}" required></label>
+      <label>Format <select name="playoff_format">
+        <option value="double"{% if s.format.double %} selected{% endif %}>Élimination double</option>
+        <option value="single"{% if !s.format.double %} selected{% endif %}>Élimination simple</option>
+      </select></label>
+      <label class="check playoff-single"><input type="checkbox" name="third_place" value="1"{% if s.format.third_place %} checked{% endif %}> Match pour la 3e place</label>
+      <label>Pick/ban <select name="pickban_from">
+        <option value="">Jamais : cartes imposées</option>
+        {% for (code, label, selected) in s.pickban %}<option value="{{ code }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+    </div>
+    <div class="tournament-seeds">
+    {% if s.rows.is_empty() %}<p>Aucune équipe inscrite pour l'instant.</p>{% else %}
+    <p>Les mieux classées rencontrent les moins bien classées. Si le tableau n'est pas complet, les premières sont exemptées du premier tour{% if s.exempt > 0 %} : {{ s.exempt }} pour l'instant{% endif %}. Ordre proposé : la dernière saison terminée, puis l'ordre d'inscription.</p>
+    {% call data::table(caption="Têtes de série") %}
+    <thead><tr><th scope="col">Place</th><th scope="col">Équipe</th><th scope="col">Dernière saison</th><th scope="col">Joueurs</th><th scope="col">Premier tour</th></tr></thead>
+    <tbody>
+      {% for r in s.rows %}
+      <tr>
+        <td><input type="number" name="{{ r.id }}" min="1" max="{{ s.rows.len() }}" value="{{ loop.index }}" required aria-label="Place de {{ r.name }}"></td>
+        <td>{{ r.name }}</td><td>{{ r.previous }}</td><td>{{ r.players }}</td>
+        <td>{% if !r.eligible %}Ne participe pas : moins de 4 joueurs{% else if r.exempt %}Exemptée{% else %}Joue{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endcall %}
+    {% endif %}
+    </div>
+    {% call ui::button(variant="secondary") %}Enregistrer{% endcall %}
+  </form>
+</section>
+{% else %}
+{% if let Some(p) = progress %}<p class="notice" role="status">{{ p }}</p>{% endif %}
+<p>{{ d.o.team_count }} équipes, élimination {% if d.playoffs.double %}double{% else %}simple{% endif %}. <a href="/divisions/{{ div }}">Voir l'arbre</a>{% if overview.season.status == splat_db::SeasonStatus::Running %} · <a href="/admin/saisons/{{ sid }}/semaines">Configurer les matchs</a> · <a href="/admin/saisons/{{ sid }}/cloture">Clore le tournoi</a>{% endif %}</p>
+{% endif %}
+
+<section class="card" aria-labelledby="div-{{ div }}">
+  <h2 id="div-{{ div }}">Staff référent</h2>
+  {% if let Some(e) = d.error %}<p role="alert" class="error">{{ e }}</p>{% endif %}
+  {% include "admin/referents.html" %}
+</section>
+{% endblock %}

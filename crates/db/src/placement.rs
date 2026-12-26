@@ -67,7 +67,7 @@ pub async fn placement_board(db: &Db, season_id: Uuid) -> Result<PlacementBoard>
     let prev_rows = sqlx::query!(
         "select st.team_id, s.name as season_name, d.name as division_name, d.rank
          from season_teams st join seasons s on s.id = st.season_id join divisions d on d.id = st.division_id
-         where st.organization_id = $1 and s.first_monday < $2 and st.team_id = any($3)
+         where st.organization_id = $1 and s.kind = 'season' and s.first_monday < $2 and st.team_id = any($3)
          order by s.first_monday desc",
         season.organization_id,
         season.first_monday as _,

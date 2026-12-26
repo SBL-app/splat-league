@@ -15,7 +15,7 @@ use splat_db::moves::{self, MoveInfo};
 use splat_db::players::search_players;
 use splat_db::standings::{list_seasons_with_divisions, user_by_id};
 use splat_db::teams::{self, InviteInfo, SkipReason};
-use splat_db::{Error, RosterMoveStatus, SeasonStatus};
+use splat_db::{Error, RosterMoveStatus, SeasonKind, SeasonStatus};
 use uuid::Uuid;
 
 use crate::admin::{fmt_date, parent};
@@ -59,17 +59,20 @@ struct SeasonOpt {
     closes: Option<String>,
 }
 
-async fn open_seasons(state: &AppState) -> Result<Vec<SeasonOpt>, AppError> {
+/// `registered` : saisons où l'équipe est déjà inscrite, à ne pas proposer. `only_tournaments` : elle est engagée dans une saison.
+async fn open_seasons(state: &AppState, registered: &[Uuid], only_tournaments: bool) -> Result<Vec<SeasonOpt>, AppError> {
     let org = current_organization(state).await?;
     let mut open = vec![];
     for s in list_seasons_with_divisions(&state.db, org.id).await? {
-        if s.status != SeasonStatus::Registration {
+        let excluded = only_tournaments && s.kind == SeasonKind::Season;
+        if s.status != SeasonStatus::Registration || registered.contains(&s.id) || excluded {
             continue;
         }
         let closes_at = teams::registration_closes_at(&state.db, s.id).await?;
         if closes_at.is_none_or(|at| Timestamp::now() < at) {
             let closes = closes_at.map(|at| fmt_date(&splat_db::ts(at), &org.timezone));
-            open.push(SeasonOpt { id: s.id, name: s.name, closes });
+            let name = if s.kind == SeasonKind::Tournament { format!("{} (tournoi)", s.name) } else { s.name };
+            open.push(SeasonOpt { id: s.id, name, closes });
         }
     }
     Ok(open)
@@ -112,7 +115,7 @@ async fn new_page(
 ) -> Result<Response, AppError> {
     let viewer = viewer_of(state, user).await?;
     let name_link = name_link(&viewer, "/mon-equipe/nouvelle");
-    let seasons = open_seasons(state).await?;
+    let seasons = open_seasons(state, &[], false).await?;
     Ok(page(status, &NewTeam { user: Some(viewer), seasons, season_value, name_value, name_link, error }))
 }
 
@@ -202,7 +205,10 @@ async fn reregister_page(
     };
     let viewer = viewer_of(state, user).await?;
     let name_link = name_link(&viewer, &format!("/mon-equipe/reinscription/{team_id}"));
-    let seasons = open_seasons(state).await?;
+    // Après un refus, la saison choisie reste proposée à côté du motif.
+    let registered: Vec<Uuid> = current.iter().filter(|c| c.team_id == team_id && error.is_none()).map(|c| c.season_id).collect();
+    let in_season = current.iter().any(|c| c.team_id == team_id && c.season_kind == SeasonKind::Season);
+    let seasons = open_seasons(state, &registered, in_season).await?;
     Ok(page(
         status,
         &Reregister { user: Some(viewer), team_id, team_name, seasons, season_value, copy_previous, name_link, error },

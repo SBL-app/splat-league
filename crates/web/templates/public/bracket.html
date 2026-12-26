@@ -1,7 +1,7 @@
 {% import "components/icon.html" as ic %}
-{# Arbre des playoffs (`t` : bracket::Tree). Les traits sont décoratifs : chaque place inconnue dit d'où viendra l'équipe. #}
+{# Arbre des playoffs ou d'un tournoi (`t` : bracket::Tree). Les traits sont décoratifs : chaque place inconnue dit d'où viendra l'équipe. #}
 <div class="bracket-frame">
-<div class="bracket" role="region" aria-label="Arbre des playoffs" tabindex="0">
+<div class="bracket" role="region" aria-label="{% if t.tournament %}Arbre du tournoi{% else %}Arbre des playoffs{% endif %}" data-group="{% if t.tournament %}Matchs{% else %}Playoffs{% endif %}" tabindex="0">
   <div class="bracket-canvas" style="width:{{ t.width }}rem;height:{{ t.height }}rem">
     <svg class="bracket-lines" viewBox="0 0 {{ t.width }} {{ t.height }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ t.lines }}"/></svg>
     {% for p in t.parts %}

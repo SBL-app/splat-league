@@ -1,0 +1,144 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.id, d.kind as \"kind: _\", d.name, d.rank, s.id as season_id, s.name as season_name,\n                  s.kind as \"season_kind: _\", s.status as \"season_status: _\"\n           from divisions d join seasons s on s.id = d.season_id where d.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "division_kind",
+            "kind": {
+              "Enum": [
+                "division",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rank",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "divisions",
+            "name": "rank"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "season_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "season_kind: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "season_status: _",
+        "type_info": {
+          "Custom": {
+            "name": "season_status",
+            "kind": {
+              "Enum": [
+                "draft",
+                "registration",
+                "running",
+                "finished"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "be3b4129719607beff2307bbfce3449be762ef8591cc70da566c46c4cbe487e2"
+}

@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.id as season_id, s.name as season_name, s.kind as \"kind: SeasonKind\", st.id as season_team_id, st.division_id,\n                  t.id as team_id, t.name as team_name\n           from (select season_team_id, joined_at from roster_entries where user_id = $1\n                 union all\n                 select lr.season_team_id, null from legacy_roster lr\n                 join legacy_claims c on c.organization_id = lr.organization_id and c.legacy_player_id = lr.legacy_player_id\n                 where c.user_id = $1 and c.status = 'approved') re\n           join season_teams st on st.id = re.season_team_id\n           join seasons s on s.id = st.season_id\n           join teams t on t.id = st.team_id\n           where s.status <> 'draft'\n           group by s.id, s.first_monday, st.id, t.id\n           order by s.first_monday desc, min(re.joined_at) desc, st.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind: SeasonKind",
+        "type_info": {
+          "Custom": {
+            "name": "season_kind",
+            "kind": {
+              "Enum": [
+                "season",
+                "tournament"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "season_team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "division_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "season_teams",
+            "name": "division_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "team_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "225d92678d75d9f73c18501af11e3071b07451e1ef16275081248f6224127365"
+}

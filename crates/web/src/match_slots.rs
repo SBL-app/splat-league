@@ -15,7 +15,7 @@ use splat_db::bot_events::Origin;
 use splat_db::public::MatchPage;
 use splat_db::slots::{SlotView, accept_slot, match_slots, propose_slot, staff_set_schedule, withdraw_slot};
 use splat_db::teams::captain_side;
-use splat_db::{Error, MatchStatus, SlotStatus};
+use splat_db::{Error, MatchStatus, SeasonKind, SlotStatus};
 use uuid::Uuid;
 
 use crate::auth::{Role, User, current_organization, require_role, require_user};
@@ -46,6 +46,10 @@ pub struct SlotsSection {
     pub(crate) can_set: bool,
     /// Match libre : jouable jusqu'à la fin de la pré-saison.
     pub(crate) free: bool,
+    /// Tournoi : heure fixée d'office, les matchs s'enchaînent.
+    pub(crate) tournament: bool,
+    /// Tournoi, match à jouer mais pas encore commencé : heure de début.
+    pub(crate) starts: Option<String>,
     pub(crate) week: String,
     pub(crate) min: String,
     pub(crate) max: String,
@@ -63,7 +67,7 @@ pub fn local_to_timestamp(input: &str, tz: &TimeZone) -> Option<Timestamp> {
 }
 
 /// Valeur d'un `<input type="datetime-local">` pour cet instant.
-fn input_value(t: Timestamp, tz: &TimeZone) -> String {
+pub(crate) fn input_value(t: Timestamp, tz: &TimeZone) -> String {
     let z = t.to_zoned_datetime(tz.clone());
     format!("{:04}-{:02}-{:02}T{:02}:{:02}", z.year(), z.month(), z.day(), z.hour(), z.minute())
 }
@@ -93,6 +97,11 @@ pub async fn section(
     if side.is_none() && !staff {
         return Ok(None);
     }
+    let tournament = m.season.kind == SeasonKind::Tournament;
+    // Tournoi : ni créneau ni report, rien à dire d'un match terminé.
+    if tournament && !matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled | MatchStatus::InProgress) {
+        return Ok(None);
+    }
     let my_team = side.map(|s| if s == Side::A { m.team_a.team_id } else { m.team_b.team_id });
     let unscheduled = m.status == MatchStatus::Unscheduled;
     let slots = match_slots(&state.db, m.id)
@@ -119,6 +128,8 @@ pub async fn section(
         can_propose: side.is_some() && unscheduled,
         can_set: staff && matches!(m.status, MatchStatus::Unscheduled | MatchStatus::Scheduled),
         free: m.free,
+        tournament,
+        starts: m.scheduled_at.as_ref().filter(|t| t.to_jiff() > Timestamp::now()).map(|t| fmt_datetime(t, tz)),
         week: format!("du {} au {}", fmt_date(&m.week.starts_at, tz), fmt_date(&m.deadline, tz)),
         min: input_value(start, tz),
         max: input_value(end, tz),

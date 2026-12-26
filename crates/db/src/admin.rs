@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::bot_events::enqueue_bot_event;
 use crate::preseason::check_rounds;
-use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonStatus, SqlDate, UserRef};
+use crate::{Db, Division, Error, League, MatchStatus, Organization, Result, Season, SeasonKind, SeasonStatus, SqlDate, UserRef};
 
 fn is_snowflake(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -42,8 +42,8 @@ pub(crate) async fn load_organization(conn: &mut PgConnection, id: Uuid) -> Resu
 pub(crate) async fn load_season(conn: &mut PgConnection, id: Uuid) -> Result<Season> {
     sqlx::query_as!(
         Season,
-        r#"select id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
-                  catchup_weeks, created_at as "created_at: _"
+        r#"select id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
+                  starts_at as "starts_at: _", pickban_from, catchup_weeks, created_at as "created_at: _"
            from seasons where id = $1"#,
         id
     )
@@ -222,8 +222,8 @@ pub async fn create_season(
         r#"insert into seasons (organization_id, league_id, name, first_monday, catchup_weeks, status,
                                 preseason_rounds, preseason_first_monday, preseason_required)
            values ($1, $2, $3, $4, $5, 'draft', $6, $4::date - 7 * $6::int, $6::int is not null)
-           returning id, organization_id, league_id, name, status as "status: _", first_monday as "first_monday: _",
-                     catchup_weeks, created_at as "created_at: _""#,
+           returning id, organization_id, league_id, name, kind as "kind: _", status as "status: _", first_monday as "first_monday: _",
+                     starts_at as "starts_at: _", pickban_from, catchup_weeks, created_at as "created_at: _""#,
         org,
         league_id,
         name,
@@ -262,6 +262,10 @@ pub async fn update_season(db: &Db, season_id: Uuid, patch: SeasonPatch) -> Resu
     }
     let mut tx = db.begin().await?;
     let mut season = load_season(&mut tx, season_id).await?;
+    if first_monday.is_some() {
+        // Date contrôlée comme un lundi : réservé aux saisons.
+        season.ensure_not_tournament()?;
+    }
     if (first_monday.is_some() || patch.catchup_weeks.is_some()) && season_has_schedule(&mut tx, season_id).await? {
         return Err(Error::ScheduleExists);
     }
@@ -295,11 +299,15 @@ const ALLOWED: [(SeasonStatus, SeasonStatus); 3] = [
 
 pub async fn set_season_status(db: &Db, season_id: Uuid, to: SeasonStatus) -> Result<Season> {
     let mut tx = db.begin().await?;
+    // Exclut un démarrage de tournoi simultané, qui prend le même verrou.
+    lock_season_registration(&mut tx, season_id).await?;
     let mut season = load_season(&mut tx, season_id).await?;
     if !ALLOWED.contains(&(season.status, to)) {
         return Err(Error::InvalidTransition(format!("{:?} -> {to:?}", season.status)));
     }
     if to == SeasonStatus::Running {
+        // Un tournoi démarre par `tournament::start_tournament`.
+        season.ensure_not_tournament()?;
         let divs = sqlx::query!(
             r#"select d.name,
                       (select count(*) from weeks w where w.division_id = d.id) as "weeks!",
@@ -418,7 +426,9 @@ pub async fn create_division_with_playoffs(
     let mut tx = db.begin().await?;
     let season = load_season(&mut tx, season_id).await?;
     editable(season.status)?;
+    season.ensure_not_tournament()?;
     let id = create_division_on(&mut tx, &season, name, rank).await?.id;
+    crate::playoffs::check_playoff_size(playoffs)?;
     crate::playoffs::write_config(&mut tx, id, playoffs).await?;
     let division = load_division(&mut tx, id).await?;
     tx.commit().await?;
@@ -492,6 +502,7 @@ pub async fn update_division(db: &Db, division_id: Uuid, name: Option<&str>, ran
 pub struct DivisionDiscordTarget {
     pub division: Division,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub guild_id: String,
 }
 
@@ -503,9 +514,9 @@ pub async fn division_discord_target(db: &Db, division_id: Uuid) -> Result<Optio
         Err(Error::DivisionNotFound) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let season_name = load_season(&mut conn, division.season_id).await?.name;
+    let season = load_season(&mut conn, division.season_id).await?;
     let guild_id = load_organization(&mut conn, division.organization_id).await?.discord_guild_id;
-    Ok(Some(DivisionDiscordTarget { division, season_name, guild_id }))
+    Ok(Some(DivisionDiscordTarget { division, season_name: season.name, season_kind: season.kind, guild_id }))
 }
 
 /// Enregistre un identifiant de salon ; `column` est l'une des quatre colonnes Discord de `divisions`.
@@ -530,7 +541,8 @@ pub enum DivisionChannel {
 
 pub async fn delete_division(db: &Db, division_id: Uuid) -> Result<()> {
     let mut tx = db.begin().await?;
-    load_division(&mut tx, division_id).await?;
+    let division = load_division(&mut tx, division_id).await?;
+    load_season(&mut tx, division.season_id).await?.ensure_not_tournament()?;
     let busy = sqlx::query_scalar!(
         "select exists (select 1 from weeks where division_id = $1) or exists (select 1 from season_teams where division_id = $1)",
         division_id

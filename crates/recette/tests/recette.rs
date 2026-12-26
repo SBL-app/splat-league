@@ -5,12 +5,12 @@ use std::future::Future;
 
 use jiff::{SignedDuration, Timestamp};
 use splat_core::Mode;
-use splat_core::playoffs::{PlayoffConfig, PlayoffFormat};
+use splat_core::playoffs::{PickbanFrom, PlayoffConfig, PlayoffFormat};
 use splat_core::splatoon::STAGES;
 use splat_db::week_config::{WeekConfig, WeekPool, set_season_week_config};
 use splat_db::{
-    DivisionKind, MatchStatus, SeasonStatus, admin, moves, players, playoffs, postponements, preseason,
-    preseason_challenges as challenges, season, second_seeding, seeding, slots, standings, teams,
+    DivisionKind, MatchStatus, SeasonStatus, admin, closing, moves, players, playoffs, postponements, preseason,
+    preseason_challenges as challenges, season, second_seeding, seeding, slots, standings, teams, tournament,
 };
 use splat_recette as r;
 use sqlx::postgres::PgConnectOptions;
@@ -566,6 +566,83 @@ async fn nouvelle_saison_sur_une_base_deja_amorcee() {
         r::avancer(&rec, secs).await.unwrap();
         r::defier(&rec, "Fictifs Alpha", "Fictifs Bravo", Timestamp::now()).await.unwrap();
         r::repondre_defi(&rec, "Fictifs Bravo", None, true, Timestamp::now()).await.unwrap().unwrap();
+    })
+    .await;
+}
+
+/// Tournoi à 7 équipes (nombre impair) joué par l'outil pendant qu'une saison est en cours : inscription, exemption, tours
+/// qui s'attendent, pick/ban à partir des demi-finales, clôture. La saison n'est pas touchée.
+#[tokio::test]
+async fn tournoi_complet_pendant_une_saison() {
+    avec_base_recette(|db| async move {
+        let db = &db;
+        let Saison { rec, season: saison, .. } =
+            preparer(db, ["Équipe du proprio", "Fictifs Alpha", "Fictifs Bravo", "Fictifs Charlie"]).await;
+        let now = Timestamp::now();
+        assert!(r::inscrire_tournoi(&rec, None, now).await.unwrap_err().to_string().contains("aucun tournoi"));
+
+        // Ce que le propriétaire fait sur le site.
+        let ligue: Uuid = sqlx::query_scalar("select id from leagues").fetch_one(db).await.unwrap();
+        let debut = now + SignedDuration::from_mins(30);
+        let t = tournament::create_tournament(db, ligue, "Coupe de recette", debut).await.unwrap().id;
+        admin::set_season_status(db, t, SeasonStatus::Registration).await.unwrap();
+        let (nom, equipes) = r::inscrire_tournoi(&rec, Some(5), now).await.unwrap();
+        assert_eq!((nom.as_str(), equipes.len()), ("Coupe de recette", 5));
+        let (_, suite) = r::inscrire_tournoi(&rec, None, now).await.unwrap();
+        assert_eq!(suite, ["Fictifs Foxtrot", "Fictifs Golf"], "les équipes déjà inscrites sont ignorées");
+        let plan = tournament::tournament_setup(db, t, now).await.unwrap().unwrap();
+        let ordre: Vec<Uuid> = plan.teams.iter().map(|e| e.season_team_id).collect();
+        let reglages = tournament::TournamentSettings {
+            starts_at: debut,
+            format: PlayoffFormat::Single,
+            pickban_from: Some(PickbanFrom::Semis),
+        };
+        tournament::save_tournament_setup(db, t, reglages, &ordre).await.unwrap();
+        assert_eq!(tournament::start_tournament(db, t, now).await.unwrap(), (3, 3), "7 équipes : 3 matchs, 1 exemptée");
+
+        // Le temps avance pour le tournoi comme pour le reste ; `--semaine` ignore ses tours.
+        r::avancer(&rec, 3600).await.unwrap();
+        let commence: i64 = sqlx::query_scalar("select count(*) from weeks w join divisions d on d.id = w.division_id where d.season_id = $1 and w.starts_at < now()")
+            .bind(t)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        assert_eq!(commence, 3);
+        let tour = async || -> Vec<(Uuid, String)> {
+            sqlx::query_as(
+                "select m.id, w.map_mode::text from matches m join weeks w on w.id = m.week_id join divisions d on d.id = m.division_id
+                 where d.season_id = $1 and m.status = 'scheduled' order by m.playoff_position",
+            )
+            .bind(t)
+            .fetch_all(db)
+            .await
+            .unwrap()
+        };
+        for (matchs, mode) in [(3, "imposed"), (2, "pickban"), (1, "pickban")] {
+            let a_jouer = tour().await;
+            assert_eq!(a_jouer.len(), matchs);
+            let listes = r::lister_matchs(&rec).await.unwrap();
+            for (i, (m, mode_du_match)) in a_jouer.iter().enumerate() {
+                assert_eq!(mode_du_match, mode);
+                assert!(listes.iter().any(|l| l.contains("Tournoi/") && l.contains(&m.to_string())), "{listes:?}");
+                r::jouer(&rec, *m, "4-2", Timestamp::now()).await.unwrap();
+                assert_eq!(statut(db, *m).await, MatchStatus::Validated);
+                playoffs::advance_playoffs(db, plan.division_id).await.unwrap();
+                if i + 1 < matchs {
+                    assert_eq!(tour().await.len(), matchs - i - 1, "le tour suivant attend la fin de celui-ci");
+                }
+            }
+        }
+        assert!(tour().await.is_empty());
+        closing::finish_season(db, t, Timestamp::now()).await.unwrap();
+        let restants: i64 = sqlx::query_scalar(
+            "select count(*) from matches m join divisions d on d.id = m.division_id where d.season_id = $1 and m.status = 'unscheduled'",
+        )
+        .bind(saison)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert_eq!(restants, 12, "la saison en cours est intacte");
     })
     .await;
 }

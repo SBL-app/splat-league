@@ -10,7 +10,7 @@
 <section>
   <div class="section-head">
     <h2><a class="name-link" href="/saisons/{{ s.season.id }}">{{ s.season.name }}</a></h2>
-    {% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else %}<span>Pas encore de division</span>{% endif %}
+    {% if let Some(d) = s.division %}<a href="/divisions/{{ d.id }}">{{ d.name }}</a>{% else if s.season.kind == splat_db::SeasonKind::Season %}<span>Pas encore de division</span>{% endif %}
   </div>
   {% if let Some(r) = s.standing %}
   <dl class="stats">
@@ -18,7 +18,7 @@
     <div><dt>{% if r.wins > 1 %}Victoires{% else %}Victoire{% endif %}</dt><dd>{{ r.wins }}</dd></div>
     <div><dt>{% if r.losses > 1 %}Défaites{% else %}Défaite{% endif %}</dt><dd>{{ r.losses }}</dd></div>
     <div><dt>Manches</dt><dd>{{ r.games_won }}–{{ r.games_lost }}</dd></div>
-    <div><dt>{% if r.points > 1 %}Points{% else %}Point{% endif %}</dt><dd>{{ r.points }}</dd></div>
+    {% if s.season.kind == splat_db::SeasonKind::Season %}<div><dt>{% if r.points > 1 %}Points{% else %}Point{% endif %}</dt><dd>{{ r.points }}</dd></div>{% endif %}
   </dl>
   {% endif %}
   {% let active = self.active(s) %}

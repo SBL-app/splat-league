@@ -6,9 +6,9 @@ use axum::extract::{OriginalUri, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
-use splat_db::SeasonStatus;
 use splat_db::closing::{self, ClosingReport, PendingMatch};
 use splat_db::standings::StandingLine;
+use splat_db::{SeasonKind, SeasonStatus};
 use uuid::Uuid;
 
 use crate::admin::{page, parent, svc, uuid};
@@ -46,6 +46,8 @@ struct ClosingPage {
     crumbs: Vec<BreadcrumbItem>,
     season_id: Uuid,
     season_name: String,
+    tournament: bool,
+    close_label: &'static str,
     running: bool,
     status_label: &'static str,
     divisions: Vec<DivisionView>,
@@ -99,6 +101,7 @@ fn render_page(user: Viewer, r: ClosingReport, error: Option<String>) -> Respons
         })
         .collect();
     let s = r.season;
+    let tournament = s.kind == SeasonKind::Tournament;
     let t = ClosingPage {
         user: Some(user),
         crumbs: vec![
@@ -109,6 +112,8 @@ fn render_page(user: Viewer, r: ClosingReport, error: Option<String>) -> Respons
         ],
         season_id: s.id,
         season_name: s.name,
+        tournament,
+        close_label: if tournament { "Clore le tournoi" } else { "Clore la saison" },
         running: s.status == SeasonStatus::Running,
         status_label: s.status.label(),
         divisions,

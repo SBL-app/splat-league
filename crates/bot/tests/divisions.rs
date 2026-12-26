@@ -116,3 +116,13 @@ fn nom_de_categorie_tronque_a_100_caracteres() {
     assert_eq!(category_name("S1", "D1"), "S1 — D1");
     assert_eq!(category_name(&"é".repeat(150), "D").chars().count(), 100);
 }
+
+/// Tournoi (#266) : pas de « matchs de la semaine ».
+#[sqlx::test(migrator = "splat_db::MIGRATOR")]
+async fn salons_d_un_tournoi(db: PgPool) {
+    let (_, ev) = setup(&db).await;
+    sqlx::query("update seasons set kind = 'tournament', starts_at = now()").execute(&db).await.unwrap();
+    let fake = Fake::default();
+    handle_created(&db, &fake, &ev).await.unwrap();
+    assert_eq!(fake.names(), ["S1 — D1", "résultats", "matchs-du-tournoi", "discussion"]);
+}

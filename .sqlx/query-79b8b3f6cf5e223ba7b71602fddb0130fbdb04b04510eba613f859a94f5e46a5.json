@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update divisions set playoff_format = $2 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "79b8b3f6cf5e223ba7b71602fddb0130fbdb04b04510eba613f859a94f5e46a5"
+}

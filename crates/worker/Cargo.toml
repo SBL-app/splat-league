@@ -1,6 +1,6 @@
 [package]
 name = "splat-worker"
-description = "Worker d'import SplatNet 3 : cycle de 5 minutes sur les matchs en fenêtre d'import."
+description = "Worker d'import SplatNet 3 : cycle d'une minute sur les matchs en fenêtre d'import."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

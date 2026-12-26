@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update weeks set ends_at = greatest(ends_at, now() + interval '7 days') where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "039516e6257f1ea3e772606b03fd56b6c3131d78fb0624ae8e458dfd3e6e2b43"
+}

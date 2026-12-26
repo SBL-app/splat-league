@@ -48,6 +48,8 @@ struct TeamRow {
 
 struct RegisterRow {
     name: String,
+    /// Déjà engagée : seuls les autres tournois ou saisons ouverts sont proposés.
+    registered: bool,
     url: String,
 }
 
@@ -116,6 +118,7 @@ async fn build(
     let org = current_organization(state).await?;
     let tz = TimeZone::get(&org.timezone).unwrap_or(TimeZone::UTC);
     let (current, to_register) = my_teams(&state.db, user.id, org.id).await?;
+    let registered: Vec<Uuid> = current.iter().map(|t| t.team_id).collect();
     let teams = current
         .into_iter()
         .map(|t| TeamRow {
@@ -128,7 +131,11 @@ async fn build(
         .collect();
     let reregistrable = to_register
         .into_iter()
-        .map(|r| RegisterRow { name: r.team_name, url: format!("/mon-equipe/reinscription/{}", r.team_id) })
+        .map(|r| RegisterRow {
+            registered: registered.contains(&r.team_id),
+            name: r.team_name,
+            url: format!("/mon-equipe/reinscription/{}", r.team_id),
+        })
         .collect();
     let history =
         profile.history.iter().map(|h| Row { name: h.name.clone(), since: format_date(h.valid_from.to_jiff(), &tz) }).collect();

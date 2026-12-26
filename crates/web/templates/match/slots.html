@@ -2,6 +2,9 @@
 {% if let Some(sec) = slots %}
 {% call ui::card(class="match-slots") %}
 <h2>Planification</h2>
+{% if sec.tournament %}
+<p>{% if let Some(at) = sec.starts %}Début du match : {{ at }}. Ne le jouez pas avant.{% else %}Le tour est ouvert : vous pouvez jouer.{% endif %} Le suivant commence quand tous les matchs de celui-ci sont joués, alors saisissez le score sans attendre.</p>
+{% else %}
 <p>{% if sec.free %}Match libre, à jouer pendant la pré-saison{% else %}Semaine du match{% endif %} : {{ sec.week }} (heure de l'organisation).</p>
 {% if sec.slots.is_empty() %}
 <p>Aucun créneau proposé pour le moment.</p>
@@ -24,6 +27,7 @@
   {% endfor %}
 </ul>
 {% endif %}
+{% endif %}
 {% call ui::form_error(sec.error.as_str()) %}{% endcall %}
 {% if sec.can_propose %}
 <form method="post" action="/matchs/{{ sec.match_id }}/creneaux">
@@ -35,7 +39,7 @@
 {% endif %}
 {% if sec.can_set %}
 <form method="post" action="/matchs/{{ sec.match_id }}/creneaux/fixer">
-  {% call ui::field("Fixer l'heure (staff)", "slot-set-at", hint="Sans contrainte de semaine ; retire les créneaux ouverts.") %}
+  {% call ui::field("Fixer l'heure (staff)", "slot-set-at", hint="Sans contrainte de date ; retire les créneaux ouverts.") %}
   <input id="slot-set-at" type="datetime-local" name="starts_at" value="{{ sec.value }}" required aria-describedby="slot-set-at-hint">
   {% endcall %}
   {% call ui::button(variant="secondary") %}Fixer l'heure{% endcall %}

@@ -20,12 +20,15 @@
 </nav>
 {% endmacro %}
 
-{% macro season_tabs(season_id, current) %}
-<nav class="tabs" aria-label="Saison">
+{# tournament : ni pré-saison, ni placement en divisions. #}
+{% macro season_tabs(season_id, current, tournament=false) %}
+<nav class="tabs" aria-label="{% if tournament %}Tournoi{% else %}Saison{% endif %}">
   {% call season_tab(season_id, "", "Réglages", current) %}{% endcall %}
+  {% if !tournament %}
   {% call season_tab(season_id, "/pre-saison", "Semaines de pré-saison", current) %}{% endcall %}
   {% call season_tab(season_id, "/placement", "Placement des équipes", current) %}{% endcall %}
-  {% call season_tab(season_id, "/semaines", "Configuration des semaines", current) %}{% endcall %}
+  {% endif %}
+  {% if tournament %}{% call season_tab(season_id, "/semaines", "Configuration des matchs", current) %}{% endcall %}{% else %}{% call season_tab(season_id, "/semaines", "Configuration des semaines", current) %}{% endcall %}{% endif %}
   {% call season_tab(season_id, "/cloture", "Clôture", current) %}{% endcall %}
 </nav>
 {% endmacro %}

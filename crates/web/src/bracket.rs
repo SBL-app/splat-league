@@ -1,4 +1,4 @@
-//! Arbre des playoffs d'une division (SPEC §12) : place de chaque match et traits, calculés côté serveur.
+//! Arbre des playoffs d'une division ou d'un tournoi (SPEC §12) : place de chaque match et traits, calculés côté serveur.
 //!
 //! Une colonne par tour, l'arbre gagnant en haut, celui des perdants en dessous, la finale à droite. Toutes les
 //! mesures sont en `rem` : l'arbre suit la taille du texte.
@@ -59,6 +59,7 @@ pub struct TreePart {
 }
 
 pub struct Tree {
+    pub tournament: bool,
     pub summary: String,
     pub width: f32,
     pub height: f32,
@@ -80,6 +81,14 @@ fn summary(state: &BracketState) -> String {
     format!("{} équipes, {rule}.", state.config.teams)
 }
 
+/// « Tour 2 en cours (Demi-finales). Matchs joués : 1 sur 2. »
+pub fn progress(state: &BracketState) -> Option<String> {
+    let (round, done, total) = state.progress()?;
+    let title = state.bracket.round_title(round);
+    let next = if round < state.bracket.rounds() { " Le tour suivant commence quand tous sont joués." } else { "" };
+    Some(format!("Tour {round} en cours ({title}). Matchs joués : {done} sur {total}.{next}"))
+}
+
 /// Numéro affiché de chaque case : par tour, puis par position.
 fn numbers(b: &Bracket) -> Vec<usize> {
     let rank = |i: usize| (b.slots[i].round, b.slots[i].position);
@@ -97,31 +106,46 @@ fn hint(source: Source, numbers: &[usize]) -> String {
 }
 
 /// Hauteur du centre de chaque case dans son tableau, en nombre d'écarts : au milieu des matchs dont elle reçoit les
-/// vainqueurs, sinon à la suite dans sa colonne.
+/// vainqueurs, sinon à la suite. Chaque tableau se parcourt depuis sa dernière case, donc sans croiser les traits.
 fn rows(b: &Bracket) -> Vec<f32> {
-    let losers = |i: usize| b.slots[i].part == Part::Losers;
-    let mut rows: Vec<f32> = vec![];
-    for (i, s) in b.slots.iter().enumerate() {
-        let from: Vec<f32> = [s.home, s.away]
-            .into_iter()
-            .filter_map(|x| if let Source::Winner(w) = x { Some(w) } else { None })
-            .filter(|&w| losers(w) == losers(i))
-            .map(|w| rows[w])
-            .collect();
-        let above = (0..i).filter(|&j| b.slots[j].round == s.round && losers(j) == losers(i));
-        rows.push(if s.part == Part::ThirdPlace {
-            rows[i - 1] + 1.0
-        } else if from.is_empty() {
-            above.count() as f32 + 0.5
+    fn place(b: &Bracket, i: usize, next: &mut f32, rows: &mut [f32]) -> f32 {
+        let losers = |i: usize| b.slots[i].part == Part::Losers;
+        let mut from = vec![];
+        for source in [b.slots[i].home, b.slots[i].away] {
+            if let Source::Winner(w) = source
+                && losers(w) == losers(i)
+            {
+                from.push(place(b, w, next, rows));
+            }
+        }
+        rows[i] = if from.is_empty() {
+            *next += 1.0;
+            *next - 0.5
         } else {
             from.iter().sum::<f32>() / from.len() as f32
-        });
+        };
+        rows[i]
+    }
+    let mut rows = vec![0.0; b.slots.len()];
+    for part in [Part::Final, Part::Losers] {
+        if let Some(last) = b.slots.iter().rposition(|s| s.part == part) {
+            place(b, last, &mut 0.0, &mut rows);
+        }
+    }
+    if let Some(third) = b.slots.iter().position(|s| s.part == Part::ThirdPlace) {
+        rows[third] = rows[third - 1] + 1.0;
     }
     rows
 }
 
 /// `by_id` : équipes de la division, par inscription (`season_teams.id`) ; `weeks` : semaines de la division, dans l'ordre.
-pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[ScheduleWeek], tz: &TimeZone) -> Tree {
+pub fn tree(
+    state: &BracketState,
+    by_id: &HashMap<Uuid, TeamRef>,
+    weeks: &[ScheduleWeek],
+    tz: &TimeZone,
+    tournament: bool,
+) -> Tree {
     let b = &state.bracket;
     let (numbers, rows) = (numbers(b), rows(b));
     let weeks: Vec<&ScheduleWeek> = weeks.iter().filter(|w| w.kind == splat_db::WeekKind::Playoff).collect();
@@ -163,6 +187,8 @@ pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[Sched
             }
         });
         let when = match m {
+            // Équipes connues : le match attend la fin du tour précédent.
+            None if tournament && teams.iter().all(|t| t.team.is_some()) => format!("attend le tour {}", s.round - 1),
             None => "à venir".into(),
             Some(m) if m.status == MatchStatus::Forfeit => match_status_label(m.status).into(),
             Some(m) => m.scheduled_at.map_or_else(|| match_status_label(m.status).into(), |t| fmt_datetime(&t, tz)),
@@ -186,9 +212,15 @@ pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[Sched
                 let first = *slots.first()?;
                 Some(TreeRound {
                     title: b.title(first),
-                    period: weeks
-                        .get(round as usize - 1)
-                        .map_or_else(|| format!("semaine {round} des playoffs"), |w| week_period(&w.starts_at, &w.ends_at, tz)),
+                    // Les tours d'un tournoi s'enchaînent : pas de dates par tour.
+                    period: if tournament {
+                        String::new()
+                    } else {
+                        weeks.get(round as usize - 1).map_or_else(
+                            || format!("semaine {round} des playoffs"),
+                            |w| week_period(&w.starts_at, &w.ends_at, tz),
+                        )
+                    },
                     left: left(first),
                     top: top + part_title,
                     matches: slots.into_iter().map(tree_match).collect(),
@@ -201,7 +233,11 @@ pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[Sched
         parts.push(part("Arbre perdant", true, losers_top));
     }
     Tree {
-        summary: summary(state),
+        tournament,
+        summary: match weeks.first().filter(|_| tournament) {
+            Some(w) => format!("{} Début : {}.", summary(state), fmt_datetime(&w.starts_at, tz)),
+            None => summary(state),
+        },
         width: b.rounds() as f32 * (BOX_WIDTH + GAP) - GAP,
         height: if b.is_double() { losers_top + head + depth(true) } else { head + depth(false) },
         parts,
@@ -209,9 +245,10 @@ pub fn tree(state: &BracketState, by_id: &HashMap<Uuid, TeamRef>, weeks: &[Sched
     }
 }
 
-/// Colonne « Parcours » du classement de la division.
-pub fn outcome_label(o: PlayoffOutcome, b: &Bracket) -> String {
+/// Colonne « Parcours » du classement de la division ou du tournoi.
+pub fn outcome_label(o: PlayoffOutcome, b: &Bracket, tournament: bool) -> String {
     match o {
+        PlayoffOutcome::Champion if tournament => "Vainqueur du tournoi".into(),
         PlayoffOutcome::Champion => "Vainqueur des playoffs".into(),
         PlayoffOutcome::Finalist => "Finaliste".into(),
         PlayoffOutcome::Third => "Vainqueur du match pour la 3e place".into(),
@@ -230,18 +267,18 @@ pub fn outcome_label(o: PlayoffOutcome, b: &Bracket) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_core::playoffs::{PLAYOFF_SIZES, PlayoffConfig};
+    use splat_core::playoffs::{PlayoffConfig, TOURNAMENT_MIN};
 
     /// Aucune boîte n'en recouvre une autre, dans tous les formats.
     #[test]
     fn matchs_sans_recouvrement() {
-        for teams in PLAYOFF_SIZES {
+        for teams in (TOURNAMENT_MIN..=33).chain([64, 100]) {
             for format in PlayoffFormat::ALL {
                 let config = PlayoffConfig { teams, format };
                 let bracket = Bracket::new(config).unwrap();
                 let n = bracket.slots.len();
                 let state = BracketState { config, bracket, seeds: vec![], played: vec![None; n], match_ids: vec![None; n] };
-                let t = tree(&state, &HashMap::new(), &[], &TimeZone::UTC);
+                let t = tree(&state, &HashMap::new(), &[], &TimeZone::UTC, true);
                 let boxes: Vec<&TreeMatch> = t.parts.iter().flat_map(|p| &p.rounds).flat_map(|r| &r.matches).collect();
                 assert_eq!(boxes.len(), n);
                 for (i, a) in boxes.iter().enumerate() {

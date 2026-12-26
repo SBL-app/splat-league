@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::match_scores::{division_matches, scores};
 use crate::playoffs::bracket_state_on;
-use crate::{Db, DivisionKind, Organization, Result, SeasonStatus, SqlDate};
+use crate::{Db, DivisionKind, MatchKind, Organization, Result, SeasonKind, SeasonStatus, SqlDate, Ts};
 
 #[derive(Debug, Clone)]
 pub struct DivisionHead {
@@ -17,6 +17,7 @@ pub struct DivisionHead {
     pub rank: i32,
     pub season_id: Uuid,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub season_status: SeasonStatus,
 }
 
@@ -53,7 +54,8 @@ pub async fn division_head(db: &Db, division_id: Uuid) -> Result<Option<Division
 async fn division_head_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionHead>> {
     Ok(sqlx::query_as!(
         DivisionHead,
-        r#"select d.id, d.kind as "kind: _", d.name, d.rank, s.id as season_id, s.name as season_name, s.status as "season_status: _"
+        r#"select d.id, d.kind as "kind: _", d.name, d.rank, s.id as season_id, s.name as season_name,
+                  s.kind as "season_kind: _", s.status as "season_status: _"
            from divisions d join seasons s on s.id = d.season_id where d.id = $1"#,
         division_id
     )
@@ -112,7 +114,12 @@ pub async fn regular_standings(db: &Db, division_id: Uuid) -> Result<Option<Divi
 pub(crate) async fn final_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(mut st) = division_standings_on(&mut *conn, division_id).await? else { return Ok(None) };
     let Some(state) = bracket_state_on(conn, division_id).await?.filter(|s| s.started()) else { return Ok(Some(st)) };
-    let regular: Vec<_> = st.rows.iter().map(|l| (l.row.team_id, l.row.rank)).collect();
+    // Un tournoi n'a pas de phase régulière : ses têtes de série départagent les équipes éliminées au même tour.
+    let regular: Vec<_> = if st.division.season_kind == SeasonKind::Tournament {
+        state.seeds.iter().copied().zip(1..).collect()
+    } else {
+        st.rows.iter().map(|l| (l.row.team_id, l.row.rank)).collect()
+    };
     for (id, rank, outcome) in state.bracket.ranking(&regular, &state.seeds, &state.played) {
         let i = st.rows.iter().position(|l| l.row.team_id == id).expect("équipe du classement");
         let mut line = st.rows.remove(i);
@@ -124,7 +131,8 @@ pub(crate) async fn final_standings_on(conn: &mut PgConnection, division_id: Uui
     Ok(Some(st))
 }
 
-/// Classement de la phase régulière (départage compris ; playoffs et pré-saison exclus), sur une connexion donnée
+/// Classement de la phase régulière (départage compris ; playoffs et pré-saison exclus), sur une connexion donnée. Dans un
+/// tournoi : bilan de tous ses matchs.
 pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: Uuid) -> Result<Option<DivisionStandings>> {
     let Some(division) = division_head_on(conn, division_id).await? else { return Ok(None) };
     let rows = historical_rows(conn, division_id).await?;
@@ -137,16 +145,18 @@ pub(crate) async fn division_standings_on(conn: &mut PgConnection, division_id: 
     )
     .fetch_all(&mut *conn)
     .await?;
+    let tournament = division.season_kind == SeasonKind::Tournament;
     let counted: Vec<_> = division_matches(&mut *conn, division_id)
         .await?
         .into_iter()
-        .filter(|m| matches!(m.kind, crate::MatchKind::Regular | crate::MatchKind::Tiebreak) && m.is_concluded())
+        .filter(|m| tournament || matches!(m.kind, MatchKind::Regular | MatchKind::Tiebreak))
+        .filter(|m| m.is_concluded())
         .collect();
     let by_id = scores(conn, &counted).await?;
     let played: Vec<_> = counted
         .iter()
         .map(|m| PlayedMatch {
-            kind: m.kind.to_core(),
+            kind: if tournament { MatchKind::Regular } else { m.kind }.to_core(),
             team_a: m.team_a_id,
             team_b: m.team_b_id,
             score_a: by_id[&m.id].a,
@@ -185,15 +195,19 @@ pub struct DivisionLink {
 pub struct SeasonWithDivisions {
     pub id: Uuid,
     pub name: String,
+    pub kind: SeasonKind,
     pub status: SeasonStatus,
     pub first_monday: SqlDate,
+    /// Tournoi seulement.
+    pub starts_at: Option<Ts>,
     pub divisions: Vec<DivisionLink>,
 }
 
 /// Saisons de l'organisation (plus récente d'abord) avec leurs divisions triées par rang.
 pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Result<Vec<SeasonWithDivisions>> {
     let seasons = sqlx::query!(
-        r#"select id, name, status as "status: SeasonStatus", first_monday as "first_monday: SqlDate"
+        r#"select id, name, kind as "kind: SeasonKind", status as "status: SeasonStatus", first_monday as "first_monday: SqlDate",
+                  starts_at as "starts_at: Ts"
            from seasons where organization_id = $1 order by first_monday desc"#,
         organization_id
     )
@@ -216,8 +230,10 @@ pub async fn list_seasons_with_divisions(db: &Db, organization_id: Uuid) -> Resu
                 .collect(),
             id: s.id,
             name: s.name,
+            kind: s.kind,
             status: s.status,
             first_monday: s.first_monday,
+            starts_at: s.starts_at,
         })
         .collect())
 }

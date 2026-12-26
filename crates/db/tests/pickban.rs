@@ -190,6 +190,8 @@ async fn demarrage(db: PgPool) {
     let config = pickban_config_for_match(&c.s.db, c.m).await.unwrap();
     assert_eq!((config.game0_mode, config.modes.len(), config.pools[&Mode::SZ].len()), (Mode::TW, 7, 4));
     assert_eq!(pickban_state(&c.s.db, c.m).await.unwrap().1, None);
+    // Passé « en cours » par l'import avant le lancement : encore lançable, une seule fois.
+    sqlx::query("update matches set status = 'in_progress' where id = $1").bind(c.m).execute(&c.s.db).await.unwrap();
     start_pickban_match(&c.s.db, c.m, c.cap_a, t0()).await.unwrap();
     assert!(matches!(start_pickban_match(&c.s.db, c.m, c.cap_a, t0()).await, Err(Error::InvalidTransition(_))));
 

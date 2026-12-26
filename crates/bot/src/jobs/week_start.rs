@@ -9,6 +9,8 @@ use jiff::tz::TimeZone;
 use poise::serenity_prelude as serenity;
 use splat_core::splatoon::stage_name;
 use splat_db::admin::division_discord_target;
+use splat_db::notices::team_target;
+use splat_db::playoffs::bracket_state;
 use splat_db::week_config::{WeekConfig, week_config};
 use splat_db::week_start::{
     WeekMatch, WeekToAnnounce, current_match_threads, mark_week_announced, match_thread, match_thread_members,
@@ -20,7 +22,7 @@ use uuid::Uuid;
 use super::JobCtx;
 use crate::divisions::{GuildChannels, SerenityChannels, ensure_channels};
 use crate::match_thread::first_message_buttons;
-use crate::messages::{Message, SerenityMessenger, ThreadMessenger, UnknownMessage, neutralize};
+use crate::messages::{Message, SerenityMessenger, ThreadMessenger, UnknownMessage, neutralize, user_mention};
 
 /// Fils privés en plus des messages ; les identifiants sont des snowflakes en texte (comme en base).
 pub trait ThreadGateway: ThreadMessenger {
@@ -42,6 +44,12 @@ pub async fn run(ctx: JobCtx) -> anyhow::Result<()> {
     announce_due(&ctx.db, &SerenityMessenger(http), &channels, &site_url(), ctx.now).await.map(|_| ())
 }
 
+pub async fn run_tournaments(ctx: JobCtx) -> anyhow::Result<()> {
+    let Some(http) = ctx.http.clone() else { return Ok(()) };
+    let channels = SerenityChannels(http.clone());
+    announce_tournaments(&ctx.db, &SerenityMessenger(http), &channels, &site_url(), ctx.now).await.map(|_| ())
+}
+
 /// Heure (depuis l'époque) du dernier passage de `thread-members` : un passage par heure, le premier au démarrage.
 static LAST_SYNC_HOUR: AtomicI64 = AtomicI64::new(-1);
 
@@ -60,7 +68,7 @@ pub async fn run_members(ctx: JobCtx) -> anyhow::Result<()> {
     result.map(|_| ())
 }
 
-/// Annonce chaque semaine due. Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.
+/// Annonce chaque semaine due, tournois exclus ([`announce_tournaments`]). Une semaine en échec n'empêche pas les autres ; renvoie le nombre de semaines annoncées.
 pub async fn announce_due<G: ThreadGateway, C: GuildChannels>(
     db: &Db,
     gw: &G,
@@ -68,14 +76,40 @@ pub async fn announce_due<G: ThreadGateway, C: GuildChannels>(
     site_url: &str,
     now: jiff::Timestamp,
 ) -> anyhow::Result<usize> {
+    announce(db, gw, channels, site_url, now, false).await
+}
+
+/// Comme [`announce_due`], pour les tours de tournoi : à part, sur une boucle rapide, car le match suivant se joue tout de
+/// suite. Les deux ne traitent jamais la même semaine, donc aucun fil en double.
+pub async fn announce_tournaments<G: ThreadGateway, C: GuildChannels>(
+    db: &Db,
+    gw: &G,
+    channels: &C,
+    site_url: &str,
+    now: jiff::Timestamp,
+) -> anyhow::Result<usize> {
+    announce(db, gw, channels, site_url, now, true).await
+}
+
+async fn announce<G: ThreadGateway, C: GuildChannels>(
+    db: &Db,
+    gw: &G,
+    channels: &C,
+    site_url: &str,
+    now: jiff::Timestamp,
+    tournaments: bool,
+) -> anyhow::Result<usize> {
     let (mut done, mut failed) = (0, 0);
-    for mut w in weeks_to_announce(db, now).await? {
+    for mut w in weeks_to_announce(db, now).await?.into_iter().filter(|w| w.tournament == tournaments) {
         let announced = async {
             if w.kind == WeekKind::Preseason {
                 // Conteneur créé sans `division.created` : salons créés au premier besoin (#226).
                 ensure_channels(db, channels, w.division_id).await?;
                 w.weekly_channel_id =
                     division_discord_target(db, w.division_id).await?.and_then(|t| t.division.weekly_channel_id);
+            }
+            if w.tournament {
+                w.round_title = bracket_state(db, w.division_id).await?.map(|s| s.bracket.round_title(w.index));
             }
             announce_week(db, gw, site_url, &w, now).await
         };
@@ -114,20 +148,26 @@ async fn announce_week<G: ThreadGateway>(
     now: jiff::Timestamp,
 ) -> anyhow::Result<bool> {
     let Some(channel) = &w.weekly_channel_id else {
-        tracing::info!("division {} sans salon #matchs-de-la-semaine : annonce différée", w.division_id);
+        tracing::info!("division {} sans salon des matchs : annonce différée", w.division_id);
         return Ok(false);
     };
     let tz = TimeZone::get(&w.timezone).unwrap_or(TimeZone::UTC);
     let config = week_config(db, w.week_id).await?;
     for m in week_matches(db, w.week_id).await?.iter().filter(|m| m.thread_id.is_none()) {
         // Relu : ouvrir les fils précédents prend du temps, le match a pu être remplacé depuis.
-        if match_thread(db, m.match_id).await?.is_none_or(|t| t.thread_id.is_some()) {
-            continue;
-        }
-        let first = Message {
+        let Some(t) = match_thread(db, m.match_id).await?.filter(|t| t.thread_id.is_none()) else { continue };
+        let mut first = Message {
             buttons: first_message_buttons(m.match_id, m.status, w.map_mode == MapMode::Imposed, m.postponable),
             ..Message::new(first_message(w, &week_dates(w, &tz), config.as_ref(), link(site_url, m.match_id)))
         };
+        if w.tournament && w.index > 1 {
+            // Le match se joue tout de suite : les capitaines sont mentionnés.
+            for team in [t.team_a_id, t.team_b_id] {
+                first.users.extend(team_target(db, team).await?.captains.into_iter().filter(|c| user_mention(c).is_some()));
+            }
+            let mentions: Vec<String> = first.users.iter().filter_map(|c| user_mention(c)).collect();
+            first.content = format!("{} {}", mentions.join(" "), first.content).trim_start().to_string();
+        }
         open_thread(db, gw, channel, m.match_id, None, &thread_name(m, w), &first).await?;
     }
 
@@ -178,6 +218,12 @@ pub(crate) async fn refresh_announcement<G: ThreadMessenger>(
 }
 
 fn week_dates(w: &WeekToAnnounce, tz: &TimeZone) -> String {
+    if w.tournament {
+        return match w.index {
+            1 => format!("début {}", at(&zoned(w.starts_at, tz))),
+            _ => "le tour précédent est terminé, vous pouvez commencer".into(),
+        };
+    }
     format!("du {} au {}", day(&zoned(w.starts_at, tz)), day(&zoned(w.ends_at, tz)))
 }
 
@@ -277,6 +323,10 @@ pub async fn sync_members<G: ThreadGateway>(db: &Db, gw: &G, now: jiff::Timestam
 
 fn week_title(w: &WeekToAnnounce) -> String {
     match w.kind {
+        _ if w.tournament => match &w.round_title {
+            Some(t) => format!("Tour {} : {t}", w.index),
+            None => format!("Tour {}", w.index),
+        },
         WeekKind::Catchup => "Rattrapage".into(),
         WeekKind::Tiebreak => "Barrage".into(),
         WeekKind::Playoff => "Playoffs".into(),
@@ -287,8 +337,12 @@ fn week_title(w: &WeekToAnnounce) -> String {
 
 /// `<A> vs <B> — S<index>` (`— pré-saison S<index>`), 100 caractères au plus (limite Discord).
 fn thread_name(m: &WeekMatch, w: &WeekToAnnounce) -> String {
-    let phase = if w.kind == WeekKind::Preseason { "pré-saison " } else { "" };
-    format!("{} vs {} — {phase}S{}", m.team_a, m.team_b, w.index).chars().take(100).collect()
+    let week = match w.kind {
+        _ if w.tournament => format!("tour {}", w.index),
+        WeekKind::Preseason => format!("pré-saison S{}", w.index),
+        _ => format!("S{}", w.index),
+    };
+    format!("{} vs {} — {week}", m.team_a, m.team_b).chars().take(100).collect()
 }
 
 fn link(site_url: &str, match_id: Uuid) -> Option<String> {
@@ -297,6 +351,9 @@ fn link(site_url: &str, match_id: Uuid) -> Option<String> {
 
 fn first_message(w: &WeekToAnnounce, dates: &str, config: Option<&WeekConfig>, link: Option<String>) -> String {
     let mut text = format!("**{}**, {dates}.\n{}", week_title(w), config_text(config));
+    if w.tournament {
+        text += "\nLe tour suivant commence quand tous les matchs de celui-ci sont joués : saisissez le score sans attendre.";
+    }
     if let Some(url) = link {
         text += &format!("\nPage du match : {url}");
     }

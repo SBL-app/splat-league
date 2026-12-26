@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use splat_core::Side;
 use splat_core::preseason::eligibility;
 use splat_core::roster::{LeaveBy, PlayerSeasonCtx, ROSTER_MAX, RosterPhase, SeasonTeamCtx, classify_join, classify_leave};
-use splat_core::time::build_season_weeks;
+use splat_core::time::build_weeks;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -13,7 +13,7 @@ use crate::admin::{load_organization, load_season, lock_season_registration, sea
 use crate::nintendo::{check_import_requirement, enqueue_teams_without_link, is_linked};
 use crate::preseason::preseason_config;
 use crate::preseason_placement::required_matches;
-use crate::{Db, Division, Error, Result, Season, SeasonStatus, Ts, ts};
+use crate::{Db, Division, Error, Result, Season, SeasonKind, SeasonStatus, Ts, ts};
 
 /// Phase de roster d'une saison ; `None` = fermée (hors inscription ou en cours).
 pub fn roster_phase(status: SeasonStatus, first_week_starts_at: Timestamp, now: Timestamp) -> Option<RosterPhase> {
@@ -36,8 +36,7 @@ async fn first_week_starts_at(conn: &mut PgConnection, season: &Season, timezone
     if let Some(at) = at {
         return Ok(at.to_jiff());
     }
-    let weeks =
-        build_season_weeks(&season.first_monday_str(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
+    let weeks = build_weeks(season.first_monday.to_jiff(), 1, 1, timezone).map_err(|e| Error::InvalidSetting(e.to_string()))?;
     Ok(weeks[0].starts_at)
 }
 
@@ -321,11 +320,14 @@ pub enum SkipReason {
     RosterFull,
 }
 
-async fn last_season_team_id(conn: &mut PgConnection, team_id: Uuid) -> Result<Option<Uuid>> {
+/// Inscription dont repart une inscription à une saison ou à un tournoi (`target`) : la plus récente. Pour une saison, un
+/// tournoi ne compte que si l'équipe n'a jamais joué de saison : son roster est propre à lui.
+async fn last_season_team_id(conn: &mut PgConnection, team_id: Uuid, target: SeasonKind) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar!(
         "select st.id from season_teams st join seasons s on s.id = st.season_id where st.team_id = $1
-         order by s.first_monday desc, st.created_at desc limit 1",
-        team_id
+         order by ($2 and s.kind = 'season') desc, s.first_monday desc, st.created_at desc limit 1",
+        team_id,
+        target == SeasonKind::Season
     )
     .fetch_optional(conn)
     .await?)
@@ -358,7 +360,7 @@ pub async fn register_team_for_season(
         return Err(Error::TeamNotFound);
     }
     check_registration(&mut tx, &season, link, now).await?;
-    let last_id = last_season_team_id(&mut tx, team_id).await?.ok_or(Error::NotCaptain)?;
+    let last_id = last_season_team_id(&mut tx, team_id, season.kind).await?.ok_or(Error::NotCaptain)?;
     assert_captain(&mut tx, by_user_id, last_id).await?;
     let already = sqlx::query_scalar!(
         "select exists (select 1 from season_teams where season_id = $1 and team_id = $2)",
@@ -490,6 +492,7 @@ pub struct MyTeam {
     pub team_name: String,
     pub season_id: Uuid,
     pub season_name: String,
+    pub season_kind: SeasonKind,
     pub season_status: SeasonStatus,
     pub season_team_id: Uuid,
     pub is_captain: bool,
@@ -504,13 +507,14 @@ pub struct ReregistrableTeam {
 }
 
 /// Équipes du joueur dans les saisons ouvertes/en cours de l'organisation, plus les équipes dont il était capitaine
-/// à leur dernière saison (réinscriptibles).
+/// à leur dernière saison (réinscriptibles). Une équipe engagée dans une saison reste inscriptible à un tournoi, et
+/// inversement.
 pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(Vec<MyTeam>, Vec<ReregistrableTeam>)> {
     let mut conn = db.acquire().await?;
     let current = sqlx::query_as!(
         MyTeam,
         r#"select t.id as team_id, t.name as team_name, s.id as season_id, s.name as season_name,
-                  s.status as "season_status: _", st.id as season_team_id, re.is_captain
+                  s.kind as "season_kind: _", s.status as "season_status: _", st.id as season_team_id, re.is_captain
            from roster_entries re join season_teams st on st.id = re.season_team_id
            join teams t on t.id = st.team_id join seasons s on s.id = st.season_id
            where re.user_id = $1 and re.left_at is null and s.organization_id = $2
@@ -529,16 +533,30 @@ pub async fn my_teams(db: &Db, user_id: Uuid, organization_id: Uuid) -> Result<(
     )
     .fetch_all(&mut *conn)
     .await?;
+    let open = sqlx::query!(
+        r#"select id, kind as "kind: SeasonKind" from seasons where organization_id = $1 and status = 'registration'"#,
+        organization_id
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let mut reregistrable = vec![];
     for team_id in captained {
-        // Déjà inscrite dans une saison ouverte/en cours : pas réinscriptible.
-        if current.iter().any(|c| c.team_id == team_id) {
-            continue;
+        let entries: Vec<&MyTeam> = current.iter().filter(|c| c.team_id == team_id).collect();
+        let in_season = entries.iter().any(|e| e.season_kind == SeasonKind::Season);
+        let offered = |kind| open.iter().any(|o: &_| o.kind == kind && !entries.iter().any(|e| e.season_id == o.id));
+        // Déjà inscrite dans une saison ouverte/en cours : pas réinscriptible à une autre saison.
+        let season = entries.is_empty() || (!in_season && offered(SeasonKind::Season));
+        let mut last_id = None;
+        for (kind, possible) in [(SeasonKind::Season, season), (SeasonKind::Tournament, offered(SeasonKind::Tournament))] {
+            if last_id.is_none()
+                && possible
+                && let Some(id) = last_season_team_id(&mut conn, team_id, kind).await?
+                && is_captain(&mut conn, user_id, id).await?
+            {
+                last_id = Some(id);
+            }
         }
-        let Some(last_id) = last_season_team_id(&mut conn, team_id).await? else { continue };
-        if !is_captain(&mut conn, user_id, last_id).await? {
-            continue;
-        }
+        let Some(last_id) = last_id else { continue };
         let last = sqlx::query!(
             "select st.season_id, t.name from season_teams st join teams t on t.id = st.team_id where st.id = $1",
             last_id

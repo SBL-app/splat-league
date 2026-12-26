@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.kind = 'tournament' as \"t!\" from divisions d join seasons s on s.id = d.season_id where d.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "t!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0eef93343467cbc3849200666a3c4526d8231681dd62a785a0f675c25b740ad3"
+}

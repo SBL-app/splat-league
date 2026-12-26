@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 use splat_core::score::{Score, compute_score, forfeit_score};
-use splat_core::time::SCORE_AUTO_VALIDATION;
+use splat_core::time::{SCORE_AUTO_VALIDATION, TOURNAMENT_SCORE_AUTO_VALIDATION};
 use splat_core::{Game, Side};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -56,11 +56,14 @@ pub(crate) async fn enqueue_result_final(conn: &mut PgConnection, org: Uuid, mat
 /// (message du score dans le fil, #88), dans la transaction de l'appelant.
 pub async fn mark_awaiting_validation(conn: &mut PgConnection, match_id: Uuid, by_user_id: Uuid, now: Timestamp) -> Result<()> {
     let org = sqlx::query_scalar!(
-        "update matches set status = 'awaiting_validation', reported_by = $2, validation_deadline = $3 where id = $1
-         returning organization_id",
+        "update matches m set status = 'awaiting_validation', reported_by = $2,
+                validation_deadline = case when s.kind = 'tournament' then $4::timestamptz else $3 end
+         from divisions d join seasons s on s.id = d.season_id where m.id = $1 and d.id = m.division_id
+         returning m.organization_id",
         match_id,
         by_user_id,
-        ts(now + SCORE_AUTO_VALIDATION) as _
+        ts(now + SCORE_AUTO_VALIDATION) as _,
+        ts(now + TOURNAMENT_SCORE_AUTO_VALIDATION) as _
     )
     .fetch_one(&mut *conn)
     .await?;

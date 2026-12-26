@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select min(w.starts_at) as \"debut: Ts\" from weeks w join divisions d on d.id = w.division_id\n           join seasons s on s.id = d.season_id\n           where w.organization_id = $1 and s.kind = 'season' and d.kind = $3 and w.index = $2 and w.starts_at > $4\n             and (s.status = 'running' or (d.kind = 'preseason' and s.status = 'registration'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "debut: Ts",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        {
+          "Custom": {
+            "name": "division_kind",
+            "kind": {
+              "Enum": [
+                "division",
+                "preseason"
+              ]
+            }
+          }
+        },
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9ba4bf8fbb81a00d80b97fc90e550abc07422d12a4222cc6093f5d88218f9adf"
+}

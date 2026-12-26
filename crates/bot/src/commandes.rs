@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 use poise::serenity_prelude as serenity;
-use splat_db::{Db, SeasonStatus, players, standings, teams};
+use splat_db::{Db, SeasonKind, SeasonStatus, players, standings, teams};
 use uuid::Uuid;
 
 use crate::{Context, Error, NOT_CONFIGURED};
@@ -150,6 +150,11 @@ pub(crate) fn standings_text(st: &standings::DivisionStandings) -> String {
     if st.outcomes.is_empty() { table } else { table + "Rangs : playoffs. J, V, D, points et différence : phase régulière." }
 }
 
+/// Un tournoi en cours ne masque pas la saison : son classement est sur sa page.
+fn is_running_season(s: &standings::SeasonWithDivisions) -> bool {
+    s.kind == SeasonKind::Season && s.status == SeasonStatus::Running
+}
+
 /// `/classement [division]` : publique. Sans option, division de l'équipe du joueur (saison en cours).
 pub async fn classement_reply(
     db: &Db,
@@ -160,7 +165,7 @@ pub async fn classement_reply(
 ) -> splat_db::Result<Reply> {
     let Some(org) = standings::organization_by_guild_id(db, guild_id).await? else { return Ok(Reply::private(NOT_CONFIGURED)) };
     let seasons = standings::list_seasons_with_divisions(db, org.id).await?;
-    let Some(season) = seasons.iter().find(|s| s.status == SeasonStatus::Running) else {
+    let Some(season) = seasons.iter().find(|s| is_running_season(s)) else {
         return Ok(Reply::private(NO_RUNNING_SEASON));
     };
     let division_id = match division {
@@ -196,7 +201,7 @@ pub async fn division_choices(db: &Db, guild_id: &str, partial: &str) -> splat_d
     let needle = partial.trim().to_lowercase();
     Ok(seasons
         .into_iter()
-        .find(|s| s.status == SeasonStatus::Running)
+        .find(is_running_season)
         .map(|s| s.divisions)
         .unwrap_or_default()
         .into_iter()

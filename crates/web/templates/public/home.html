@@ -6,7 +6,7 @@
 {% block head %}<meta name="description" content="Classements, calendriers et résultats de {{ organization }}.">{% endblock %}
 {% block content %}
 {% call ui::page_header(organization) %}{% endcall %}
-{% if running.is_none() && summary.registration.is_none() && summary.finished.is_empty() %}
+{% if running.is_none() && summary.registration.is_none() && summary.finished.is_empty() && tournaments.is_empty() %}
 {% call ui::empty_state() %}Aucune saison pour le moment.{% endcall %}
 {% endif %}
 {% if let Some(s) = running %}
@@ -36,6 +36,14 @@
 {% if s.teams.is_empty() %}{% call ui::empty_state() %}Aucune équipe inscrite pour l'instant.{% endcall %}{% else %}
 <div class="plates">{% for t in s.teams %}<a class="plate" href="/equipes/{{ t.team_id }}">{{ t.name }}</a>{% endfor %}</div>
 {% endif %}
+{% endif %}
+{% if !tournaments.is_empty() %}
+<h2>Tournois</h2>
+<div class="card"><ul class="list">
+  {% for (t, starts) in tournaments %}
+  <li><span><a class="name" href="/saisons/{{ t.id }}">{{ t.name }}</a> <small>{{ starts }}, {{ t.teams }} équipe{% if t.teams > 1 %}s{% endif %}</small></span> {% call data::season_status_badge(t.status) %}{% endcall %}</li>
+  {% endfor %}
+</ul></div>
 {% endif %}
 {% if !summary.finished.is_empty() %}
 <h2>Saisons passées</h2>
